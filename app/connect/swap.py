@@ -1084,6 +1084,7 @@ def look(steps, ledger, language, store_id=None, anki=None, files=None):
             _finish(ledger, language, row, out, anki=anki)
         except Exception:
             log.warning("Swap: swap %s wasn't finished this look", row["id"], exc_info=True)
+    _put_back(anki, ledger, language)
     state_of = None
     for entry in waiting:
         try:
@@ -1357,6 +1358,8 @@ def _utc(text):
 
 def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_of=None):
     from app.connect import ledger as ledger_mod
+    if row.get("kind") == IN_PLACE and row.get("wrote"):
+        return                              # its card isn't put back yet (`_put_back`): the next look
     if _made_before(ledger, language, row, anki, out):
         return
     if not row.get("old_note") and row.get("by") in (BY_ADD_NOW, BY_JOURNEY, BY_CHOSEN):
@@ -1546,7 +1549,7 @@ def _kind_of(ledger, row, anki, settings=None):
         model = next((n.get("modelName") for n in got if ours and int(n["noteId"]) == ours), None)
         fits = model is None or info.get("modelName") == model
         return (IN_PLACE, None) if fits else (NEW_CARD, NOT_FITS)
-    if not sentences.same_line(now, made) and _own_write(ledger, row, info) is None:
+    if not sentences.same_line(now, made):
         return NEW_CARD, HAND_EDITED
     return IN_PLACE, None
 
@@ -1820,29 +1823,38 @@ def _first_in_place(ledger, row, info):
                                    (int(row["old_note"]), IN_PLACE, UNDONE, int(row["id"]))).fetchone()
 
 
-def _own_write(ledger, row, info):
-    """The record of the swap's own write on its card (`info`, notesInfo's note), while the card still holds all it wrote
-    (but its `loose` furigana, as Undo reads it), else None. Connect ended between that write and its batch's record
-    leaves a sentence no outcome names: Surasura's own, never the learner's edit."""
+def written(anki, ledger, row):
+    """Did the swap's job rewrite its card already, Connect ended before the batch was on record -> the note's id (only to
+    be recorded: never written twice, never a second card), else None. The card still holds all the swap's own record
+    wrote (but its `loose` furigana, as Undo reads it): a sentence no outcome names yet, but no hand edit either."""
     from app.connect import sentence_audio
     rec = sentence_audio.record(ledger, row["wrote"]) if row.get("wrote") else None
-    if rec is None or rec.get("mode") != sentence_audio.REPLACE or rec.get("state") == sentence_audio.UNDONE:
+    if rec is None or rec.get("state") != sentence_audio.DONE:
         return None
-    value, have = (rec.get("notes") or {}).get(str(int(row["old_note"]))), _values(info)
-    return rec if value and all(have.get(f) == v for f, v in value.items() if f not in (rec.get("loose") or ())) else None
+    note = int(row["old_note"])
+    info = next((n for n in anki.notes([note]) or () if isinstance(n, dict) and n.get("noteId")), None)
+    value, have = (rec.get("notes") or {}).get(str(note)), _values(info or {})
+    return note if value and all(have.get(f) == v for f, v in value.items() if f not in (rec.get("loose") or ())) else None
 
 
-def written(anki, ledger, row):
-    """Did the swap rewrite its card on its line already, Connect ended before the batch was on record -> the note's id
-    (its batch only to be recorded: never written twice, never a second card), else None."""
+def _put_back(anki, ledger, language):
+    """Each card a job left rewritten but never recorded (Connect ended in between, and the job never went on: its video
+    gone, the ask moved or dropped) put back as it was, before its ask goes on — else the new sentence, which no outcome
+    names, reads as a hand edit (a second card) and no Undo knows it. A card changed by hand since stays. Anki closed or
+    busy, or you reviewing: at a later look, and the ask waits for it (`wrote` stands until then)."""
     from app.connect import sentence_audio
-    info = next((n for n in anki.notes([int(row["old_note"])]) or () if isinstance(n, dict) and n.get("noteId")),
-                None) if row.get("wrote") else None
-    rec = _own_write(ledger, row, info) if info is not None else None
-    if rec is None or rec["state"] != sentence_audio.DONE:
-        return None
-    wrote = _sentence_of({"fields": rec["notes"][str(int(row["old_note"]))]})
-    return int(row["old_note"]) if sentences.same_line(wrote or "", [row.get("line") or ""]) else None
+    rows = _rows(ledger, "language = ? AND kind = ? AND wrote IS NOT NULL AND state IN (?, ?, ?)",
+                 (language, IN_PLACE, ASKED, WAITS, DROPPED))
+    for row in rows if anki is not None else ():
+        if row.get("job_id") and any(o.get("outcome") == "made" for o in ledger.outcomes(row["job_id"])):
+            continue                        # dropped once made (`_follow`): on record, its card is the learner's to keep
+        try:
+            writer = anki.field_writer() if hasattr(anki, "field_writer") else anki
+            if not sentence_audio.settle(writer, ledger, row["wrote"], verb=VERB):
+                sentence_audio.undo(writer, ledger, row["wrote"], verb=VERB)
+            _set(ledger, row["id"], wrote=None)
+        except Exception:
+            log.info("Swap: swap %s's card wasn't put back this look", row["id"], exc_info=True)
 
 
 def write_in_place(anki, ledger, row, rendered, mapping, keep_dir, learned=None, sentence=None):
@@ -1864,9 +1876,6 @@ def write_in_place(anki, ledger, row, rendered, mapping, keep_dir, learned=None,
     if row.get("wrote"):
         sentence_audio.settle(writer, ledger, row["wrote"])     # a write a kill or an error stopped: put back first
     info = next((n for n in writer.notes([note]) or () if isinstance(n, dict) and n.get("noteId")), None)
-    if info is not None and _own_write(ledger, row, info):      # written whole on another line, its batch never on
-        sentence_audio.undo(writer, ledger, row["wrote"], verb=VERB)       # record: back first, as a half write is
-        info = next((n for n in writer.notes([note]) or () if isinstance(n, dict) and n.get("noteId")), None)
     if info is None:
         return NEW_CARD, CARD_GONE
     if _another_word(ledger, row, info):

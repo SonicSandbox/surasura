@@ -3540,7 +3540,9 @@ def _beside_suspended(steps, ledger, lang, job, picked, todo, attempt, got):
             return
         except (Needs, Skip):
             return                              # an Anki Miner with no `render`: refused, as before
-        if done is not None and not done.get("doubt"):
+        if done is not None and any(o["outcome"] == "uncertain" for o in done["outcomes"]) and not done.get("doubt"):
+            row["outcome"] = "uncertain"        # its card's answer was lost: found by the job's tag before a new try
+        elif done is not None and not done.get("doubt"):
             got["outcomes"] = _merge(got["outcomes"], done["outcomes"], ("duplicate",))
             log.info("Connect: job %s: a new card beside note %s, which you suspended", job["id"], old)
 

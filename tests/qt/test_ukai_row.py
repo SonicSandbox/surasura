@@ -214,6 +214,50 @@ def test_a_closed_page_leaves_nothing_listening_on_the_bridge(qapp, fakes, tmp_p
     QApplication.processEvents()
 
 
+class _Heard:
+    """One of the bridge's signals, as a page connects to it: which were heard, and which let go of too late."""
+
+    def __init__(self, bridge, name, signal):
+        self.bridge, self.name, self.signal = bridge, name, signal
+
+    def connect(self, slot):
+        self.bridge.heard.append(self.name)
+        self.signal.connect(slot)
+
+    def disconnect(self, slot):
+        from PyQt6 import sip
+        if sip.isdeleted(self.bridge):
+            self.bridge.late.append(self.name)          # (the real call here reads freed memory: never made)
+        else:
+            self.signal.disconnect(slot)
+
+
+class _WatchedBridge(Bridge):
+    def __init__(self):
+        super().__init__()
+        self.heard, self.late = [], []
+        self.signals = {name: _Heard(self, name, getattr(super(_WatchedBridge, self), name))
+                        for name in ("ukai_paired", "phone_changed")}
+
+    ukai_paired = property(lambda self: self.signals["ukai_paired"])
+    phone_changed = property(lambda self: self.signals["phone_changed"])
+
+
+def test_a_page_that_goes_after_its_windows_bridge_calls_no_signal_of_it(qapp, fakes, tmp_path, monkeypatch):
+    """A window's children go in the order they were made: here the bridge first, then the page. The page's Ukai and
+    phone rows then let go of a signal whose object was freed: an access violation, once in many runs."""
+    import sys
+    from PyQt6 import sip
+    monkeypatch.setattr(sys.modules[__name__], "Bridge", _WatchedBridge)
+    page, shell = _make(fakes, tmp_path, up.Pairing(None, where=str(tmp_path / "roaming" / up.FILE)))
+    gone = shell.bridge
+    assert sorted(gone.heard) == ["phone_changed", "ukai_paired"]
+    page.close()
+    sip.delete(gone)
+    sip.delete(page)
+    assert gone.late == []
+
+
 @pytest.mark.parametrize("lines, words", [(2, "paired · 1.0.0 · 2 lines to record"),
                                           (1, "paired · 1.0.0 · 1 line to record"), (0, "paired · 1.0.0")])
 def test_the_row_says_how_many_lines_wait_for_ukai_to_record(qapp, fakes, tmp_path, lines, words):

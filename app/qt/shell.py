@@ -284,7 +284,8 @@ class Services:
         if self.replan is None:
             from app.services import replan_host as replan_module
             self.replan = replan_module.Replan(self.registry, self.controller, self.settings, self.language,
-                                               on_line=self._replan_line)
+                                               on_line=self._replan_line,
+                                               keeper_options={"freeze_gc": getattr(self.library, "freeze_gc", False)})
         self._provide()
         return self
 
@@ -5152,6 +5153,9 @@ class ShellWindow(QMainWindow):
         self.offline_hidden = (self.offline_hidden | set(summary.get("kept_lines") or ())) & \
             standing_service.not_back(self.sources)       # round 8 row 54: a folder back lets its ✕ go
         self._show_offline()
+        if getattr(self, "needs_you", None) is not None:  # 06: the manga volumes with no text yet
+            self.needs_you.manga_in([dict(v, root=r["id"]) for r in self.sources if r.get("on", True)
+                                     for v in r.get("raw") or ()], self.language)
         self._show_kept_out()                             # alpha 4 (Mattias #8): New arrivals' kept-out foot
         looks = getattr(self.services.library, "play", None)
         if looks is not None and summary.get("moved"):   # row 55: a video come beside an original: ▶ looked again

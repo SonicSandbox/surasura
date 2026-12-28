@@ -7,11 +7,14 @@ piece is tested here on made-up counts and tiny word lists, with real Japanese w
 unidic-lite — never the reference corpora, which the build alone reads.
 """
 
+import base64
 import copy
 import importlib.util
+import inspect
 import json
 import os
 import sys
+import zlib
 from collections import Counter
 
 import pytest
@@ -616,6 +619,41 @@ def test_the_compact_tables_come_back_as_the_seam_shapes(brd):
     assert joins["上層部"][0] == "" and joins["予定どおり"][0] == "予定通り"
     parts = brd.compact_parts(table)
     assert len(parts["parts"]) == 6 and [parts["parts"][i] for i in parts["of"]["上層部"]] == table["上層部"][4]
+
+
+def test_the_shipped_joins_are_read_in_small_steps_and_come_back_whole(monkeypatch):
+    """Why: the first word looked up in the library reads the affix joins, and one read of the whole table held Python's
+    lock 9 ms (compounds: 30): the window stood still through it. A read cut wrongly would be an empty table, silently."""
+    spec = importlib.util.spec_from_file_location("reference_data_fresh", reference_data.__file__)
+    fresh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fresh)
+    whole = {name: json.loads(zlib.decompress(base64.b64decode(getattr(fresh, name))).decode("utf-8"))
+             for name in ("_AFFIX_JOINS_B64", "_COMPOUND_JOINS_B64")}
+    asked, loads = [], json.loads
+
+    def counted(text, *args, **kw):
+        asked.append(len(text))
+        return loads(text, *args, **kw)
+    monkeypatch.setattr(json, "loads", counted)
+    affix = fresh.affix_joins()
+    assert list(affix.items()) == [(word, tuple(entry)) for word, entry in whole["_AFFIX_JOINS_B64"].items()]
+    compounds = fresh.compound_joins()
+    assert list(compounds) == list(whole["_COMPOUND_JOINS_B64"]) and len(compounds) > 40000
+    assert all(compounds[word] == (entry[0] or word, *entry[1:]) for word, entry in whole["_COMPOUND_JOINS_B64"].items())
+    assert max(asked) < fresh._SLICE + 500 and len(asked) > 20
+
+
+def test_a_flat_table_is_cut_only_between_two_entries(brd, monkeypatch):
+    """A quote, a bracket or a comma inside a word, a last entry of any length, an empty table: read as the whole is."""
+    shipped = inspect.getsource(reference_data._in_slices)
+    assert shipped in brd.MODULE_TEMPLATE.replace("{{", "{").replace("}}", "}"), "the build writes the same"
+    table = {"上層部": ["", "ジョウソウブ", "N", 0], "\"引用\"": ["］", "a,\"b"], "[x]": ["y]", "[z"], "終": ["終わり", "オワリ"]}
+    for size in range(1, 80):
+        monkeypatch.setattr(reference_data, "_SLICE", size)
+        for asked in (table, {}, dict(list(table.items())[:1])):
+            for text in (json.dumps(asked, ensure_ascii=True, separators=(",", ":")),
+                         json.dumps(asked, ensure_ascii=False, separators=(",", ":"))):
+                assert list(reference_data._in_slices(text).items()) == list(asked.items()), (size, text)
 
 
 # --- Aliases ------------------------------------------------------------------------------------------------------ #

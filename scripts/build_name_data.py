@@ -284,11 +284,19 @@ REVISION = "{revision}"
 _KATAKANA_HEADWORDS = (
     "{katakana_hex}"
 )
-''' + _DECODE + '''
+
+_SLICE = 1 << 14        # bytes of the table read in one step
+
 
 def katakana_headwords():
-    """The katakana spellings, a list (app/names.py keeps them as hashes)."""
-    return _lines(_KATAKANA_HEADWORDS)
+    """The katakana spellings, one after another (app/names.py keeps them as hashes), read _SLICE bytes at a time: one
+    read of them all is one call that holds the interpreter's lock, and the window's thread, through it."""
+    data, at = zlib.decompress(bytes.fromhex(_KATAKANA_HEADWORDS)), 0
+    while at <= len(data):
+        cut = data.find(b"\\n", at + _SLICE)
+        cut = len(data) if cut < 0 else cut
+        yield from data[at:cut].decode("utf-8").split("\\n")
+        at = cut + 1
 '''
 
 NAMES_TEMPLATE = '''"""Person names distilled from JMnedict — GENERATED, DO NOT EDIT BY HAND.

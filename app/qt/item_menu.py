@@ -61,8 +61,8 @@ above it, its lower half below (the gap shows it); a join or a group only after 
 row's middle where the row stays under it (`holds_on`: never on the half the gap opens under, never its top and bottom
 `JOIN_EDGE`), and only a release then; moving off lets the hold go. A quick release there places it by halves.
 **Drop-to-join (G3):** a part held on another part of the same title: the rows hold still (the gap closes), that part
-shows a green dashed outline and *Join as one show*; the drop joins them in episode order, opens the result and toasts
-*Joined Ep x–y* with Undo.
+shows a green dashed outline and *Join as one*; the drop joins them in episode order, opens the result and toasts
+*Joined Ep x–y* (a book's *Parts x–y*) with Undo.
 **Drop to group (LM11b G2; Sonic's answers: a drop on another show makes a group, no question):** held on another
 show's part, or a group (either side a group), that row is outlined with *Drop to group* (a passing drag still
 reorders); the drop is one `Writer.join(..., how="group")`, the row dropped on
@@ -99,13 +99,13 @@ from app.services import stone_plan, view_rows
 # try): its upper half places above it, its lower half below; a join or a group only after the hand holds on its middle
 # this long, where the row stays under the hand (`holds_on`)
 JOIN_EDGE = 0.25                                    # a part's top and bottom 25 %: never a hold, a move beside it
-JOIN_REST_MS = 500                                  # the hold before *Join as one show* / *Drop to group* shows
+JOIN_REST_MS = 500                                  # the hold before *Join as one* / *Drop to group* shows
 
 Entry = namedtuple("Entry", "name label tip ok children checked payload writes", defaults=(None, None, None, False))
 HOOKED = "row-"                                     # TOP-UP: a row hook's entry names (`row_hooks`): its payload runs
 #   writes: a hook's entry that asks the store for a write — greyed by the menu, with the store's reason, while the
 #   store is read-only (`_refused_tip`: one rule, the menu's)
-Part = namedtuple("Part", "key piece_id ids numbers tier place title")
+Part = namedtuple("Part", "key piece_id ids numbers tier place title media", defaults=(None,))
 Show = namedtuple("Show", "key work_id title where")
 #   LM11b G3: a show *Same show as…* offers — `work_id` the title it merges into, `where` its section as *Join with…*
 #   names it
@@ -113,21 +113,23 @@ SAME_SHOW_MAX = 20                                  # (from each section: a full
 MENU_PAGE = 12                                      # a submenu's entries before its *More…* (each page fits an
 #   800 px window at every text size, and at 150 % on a laptop's screen: Qt split a longer one into columns)
 #   a part of a title as ⋯ and the drop see it: `ids` its files' item ids in order, `numbers` their episode numbers
-#   (None where it has none), `tier` the store's, `place` its 1-based place in Current (None elsewhere)
+#   (None where it has none), `tier` the store's, `place` its 1-based place in Current (None elsewhere), `media` its
+#   title's kind (what its files are called: `view_rows.span_text`)
 
 
 def part_of(row, place=None):
     return Part(key=row.key, piece_id=row.piece_id, ids=tuple(e.id for e in row.episodes),
-                numbers=tuple(e.number for e in row.episodes), tier=row.tier, place=place, title=row.title)
+                numbers=tuple(e.number for e in row.episodes), tier=row.tier, place=place, title=row.title,
+                media=row.media)
 
 
 def range_text(*parts):
-    """*Ep x–y* over the parts' files (every file numbered), else *N files*."""
+    """*Ep x–y* over the parts' files (every file numbered), a book's *Parts x–y* as its row says it; else *N files*."""
     nums = [n for p in parts for n in p.numbers]
-    if nums and all(n is not None for n in nums):
-        lo, hi = min(nums), max(nums)
-        return strings.ITEM_RANGE.format(a=lo, b=hi) if lo != hi else strings.ITEM_RANGE_ONE.format(a=lo)
-    return strings.ITEM_RANGE_FILES.format(n=sum(len(p.ids) for p in parts))
+    if nums and all(n is not None for n in nums) and parts[0].media != "youtube":     # (a channel's row counts videos)
+        return view_rows.span_text(parts[0].media, min(nums), max(nums))
+    n = sum(len(p.ids) for p in parts)
+    return strings.ITEM_RANGE_FILES_ONE if n == 1 else strings.ITEM_RANGE_FILES.format(n=n)
 
 
 def comes_first(part, target):
@@ -447,7 +449,8 @@ class ItemActions(QObject):
         for a in view.arrivals or ():
             if a.key != row.key and a.work_id == row.work_id and a.piece_id is not None:
                 out.append((Part(key=a.key, piece_id=a.piece_id, ids=tuple(a.item_ids),
-                                 numbers=tuple(_numbers(a)), tier="arrivals", place=None, title=a.title),
+                                 numbers=tuple(_numbers(a)), tier="arrivals", place=None, title=a.title,
+                                 media=a.media),
                             strings.ITEM_JOIN_WHERE["arrivals"]))
         return out
 

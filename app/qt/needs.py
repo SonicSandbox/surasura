@@ -171,7 +171,7 @@ class _Card(QWidget):
 class _Words(QLabel):
     """A card's words. Its height for a width is worked out once per width (alpha 4 B: under the app's style sheet a
     wrapping label measures its text again at every layout pass, and every pass asks every card — 3,000 cards made each
-    pass ~0.6 ms a card, the page frozen while it grew); its words never change once made."""
+    pass ~0.6 ms a card, the page frozen while it grew); its words change through `setText` only."""
 
     def __init__(self, text, parent):
         super().__init__(text, parent)
@@ -184,6 +184,10 @@ class _Words(QLabel):
                 self._hfw.clear()
             h = self._hfw[width] = super().heightForWidth(width)
         return h
+
+    def setText(self, text):
+        self._hfw.clear()
+        super().setText(text)
 
     def changeEvent(self, event):
         self._hfw.clear()                       # (a font or style change measures it again)
@@ -313,6 +317,7 @@ ANSWERS = ("mark_known", "leave_known", "keep_all", "leave_them", "mine_anyway",
 PRESSED = ANSWERS + ("voice_setup", "keep_words", "ask_hato", "choose_folder", "open_logs", "save_logs", "generate_again",
                      "pick_audiobook",
                      "open_anki", "find_book", "choose_video", "choose_file",      # a7: a picker's start looked for
+                     "read_pages", "stop_pages",                                   # 06: a volume read by Anki Miner
                      "use_profile",                                                # ANKI-PROFILE: Anki, Anki Miner asked
                      "make_from_audio", "find_with_hato", "find_with_hato_zh",     # Michi-NS: each a long ask
                      "add_audio",                                                  # Kura-AB3 A2: a line-up asked
@@ -353,6 +358,8 @@ class NeedsCards(QWidget):
         self.adopt = lambda button, name, entry: None   # a button made again while its press is live: it shows it
         self.has_more = lambda entry: False     # alpha 4 D2: whether a card shows a ⋯ (`NeedsYou.more_entries`)
         self.addon = lambda card, box, entry: None  # Mado-N: the Anki line's *Copy code* + steps (`NeedsYou._addon`)
+        self.running = lambda line_key: None    # 06: what a line's row says while its work runs (`NeedsYou.reading`)
+        self.stoppable = lambda line_key: True  # ... and whether it still runs: its *Stop* is there
         self._owed = None                       # C1: the entries given while the page is hidden, built when it shows
         self._want = ()                         # alpha 4 B: every entry, in order (built or not)
         self._found, self._looking = {}, ()
@@ -488,8 +495,20 @@ class NeedsCards(QWidget):
                 motion.wash(card, theme.RADII["r"])
         return card
 
+    def say_line(self, line_key):
+        """06: line `line_key`'s row as its work stands: what runs in place of its own words, its *Stop* beside it."""
+        for _sig, card in self.cards.values():
+            if line_key in card.lines:
+                self._say_line(card, line_key)
+
+    def _say_line(self, card, line_key):
+        label, text, stop = card.lines[line_key]
+        now = self.running(line_key)
+        label.setText(text if now is None else now)
+        stop.setVisible(now is not None and self.stoppable(line_key))
+
     def buttons(self, key=None):
-        """The shown buttons (of one card, or of every card built) -> [QPushButton]."""
+        """The buttons (of one card, or of every card built) -> [QPushButton]."""
         self.flush()
         cards = [self.card(key)] if key is not None else [w for _s, w in self.cards.values()]
         return [b for c in cards if c is not None for b in c.findChildren(QPushButton)]
@@ -517,6 +536,7 @@ class NeedsCards(QWidget):
         card = style.styled(_Card(self), "needscard")
         card.setProperty("kind", e.kind)
         card.setAccessibleName(e.title)
+        card.lines = {}                             # 06: a line whose row says what runs -> (its label, its words, *Stop*)
         f = theme.text_factor(style.current()[1])
         pad = [round(v * f) for v in toast.PAD]
         pad[0] += 3                                 # clear of the amber edge
@@ -555,7 +575,8 @@ class NeedsCards(QWidget):
             row.setSpacing(round(8 * f))
             words = QVBoxLayout()
             words.setSpacing(0)
-            words.addWidget(_label(ln.text, "sheetline", card))
+            said = _label(ln.text, "sheetline", card)
+            words.addWidget(said)
             hit = by_line.get(ln.key)
             if hit is not None:
                 why = _label(hit[2], "needswhy", card)
@@ -568,6 +589,11 @@ class NeedsCards(QWidget):
             for name in names:
                 if name == "choose_video" and hit is not None and hit[1] is not None:
                     continue                          # found: *Link these* takes it
+                if name == "read_pages":              # 06: beside the press, which stays where it is
+                    stop = self._button(card, "stop_pages", e, ln)
+                    row.addWidget(stop)
+                    card.lines[ln.key] = said, ln.text, stop
+                    self._say_line(card, ln.key)
                 if self.shown(name, e, ln):
                     row.addWidget(self._button(card, name, e, ln))
             box.addLayout(row)
@@ -688,6 +714,16 @@ def _connect_callable(module, name):
         mod = __import__(f"app.connect.{module}", fromlist=[name])
         return getattr(mod, name, None)
     except Exception:
+        return None
+
+
+def _manga_offered(language, volumes, settings):
+    """(A worker.) 06: `manga_pages.offered`; a failure is no card, never the gather's."""
+    from app import manga_pages
+    try:
+        return manga_pages.offered(language, volumes, settings)
+    except Exception as e:
+        print(f"Needs you: the manga volumes with no text couldn't be read: {e!r}")
         return None
 
 
@@ -826,6 +862,45 @@ def _default_make(opener, registry, language, item_ids, settings, title, install
         if job is not None:
             job.finish(ok=ok or cancel.is_set(), cancelled=cancel.is_set(),
                        message=None if ok else strings.NEEDS_SUBS_FAILED)
+
+
+def _pages_pressed(language, settings):
+    """(A worker.) 06: what a press on *Read its pages* meets (`manga_pages.pressed`)."""
+    from app import manga_pages
+    from app.services.settings import thaw
+    return manga_pages.pressed(language, thaw(settings))
+
+
+def _default_read_pages(registry, language, volume, settings, title, yes, cancel, on_row=lambda _what, _pct: None):
+    """(A worker.) 06: one volume's pages read (`manga_pages.read`) as ONE `read-pages` job in `registry` — *Reading
+    its pages*, its percent, its Cancel (quitting cancels it) — with the download the learner said `yes` to (`read`'s)
+    first. `on_row(what runs, its percent or None)`: the same for its volume's row. -> `read`'s answer."""
+    from app import manga_pages
+    from app.services.settings import thaw
+    settings, job, got = thaw(settings), None, {}
+    label = strings.NEEDS_PAGES_JOB.format(title=title)
+    if registry is not None:
+        job = registry.record(manga_pages.JOB_KIND, label, cancel=lambda _job: cancel.set(), on_quit="cancel")
+
+    def step(words, row):
+        def said(pct):
+            if job is not None:
+                job.progress(words, *(() if pct is None else (pct, 100)))
+            on_row(row, pct)
+        return said
+    reads = step(label, strings.NEEDS_PAGES_ROW_READ)
+    try:
+        reads(None)
+        got = manga_pages.read(language, volume, settings, stop=cancel.is_set, on_progress=reads, yes=yes,
+                               on_install=step(strings.NEEDS_PAGES_JOB_INSTALL, strings.NEEDS_PAGES_ROW_INSTALL),
+                               on_copy=step(strings.NEEDS_PAGES_JOB_COPY.format(title=title),
+                                            strings.NEEDS_PAGES_ROW_COPY))
+        return got
+    finally:
+        if job is not None:
+            ok = bool(got.get("done") or got.get("has_text"))
+            why = got.get("failed") or got.get("not_installed")
+            job.finish(ok=ok or cancel.is_set(), cancelled=cancel.is_set() and not ok, message=why)
 
 
 def _default_asks(opener):
@@ -1079,6 +1154,7 @@ class NeedsYou(QObject):
         self._miner = None                       # Michi-U: the Anki Miner the last gather knew of (the feed's `miner`)
         self.gathers = 0                         # entries worked out (tests: N9)
         self.gone_folders = None                 # T6: the looks' gone rows (None: no look has said yet)
+        self.manga = ()                          # 06: the looks' manga volumes with no text ({"path", "pages", "root", …})
         self._waited = False                     # SUBS-ASK-2: the last gather held what a folder's look may settle
         self._gone_judged = False                # ... and whether every folder was looked at (else no key is pruned)
         self._stopping = set()                   # T6: the gone folders whose *Stop reading it* was given (one each)
@@ -1110,6 +1186,7 @@ class NeedsYou(QObject):
         # Michi-NS: *Make them from the audio*'s two steps, each on a worker (tests replace them)
         self.subs_ready = _subs_ready
         self.make_subs = lambda *args: _default_make(opener, *args)
+        self.pages_pressed, self.read_pages = _pages_pressed, _default_read_pages   # 06 (tests replace them)
         self.open_extract = None                 # a5-2: + Add's EPUB door for a book from disk (tests replace it)
         self.find_offline = service.find_offline
         self.read_settings = win.services.settings.get
@@ -1147,6 +1224,11 @@ class NeedsYou(QObject):
         self.cards.shown = self.available
         self.cards.has_more = service.later_offered
         self.cards.addon = self._addon
+        # 06: a line's key -> {"says", "cancel", "stop", "read"}: its volume is read now; "read", once it was: the
+        # gather that leaves its line out (`_asked`) — the row says so until then, never *No text yet* again
+        self.reading = {}
+        self.cards.running = lambda key: (self.reading.get(key) or {}).get("says")
+        self.cards.stoppable = lambda key: (self.reading.get(key) or {}).get("read") is None
         self.cards.more.connect(self.more_menu)
         self.cards.adopt = lambda b, name, entry: qpress.adopt(b, self._press_key(name, entry, b.property("line")),
                                                                win=self.win)
@@ -1229,6 +1311,7 @@ class NeedsYou(QObject):
         self.language = getattr(self.win, "language", None) or self.language
         self.backlog = None                      # ONB-4: the left language's count; the bar's next tick says this one's
         self.ai_waiting = None                   # VOICE-SETUP: the same (Card sound counts this library's again)
+        self.manga = ()                          # 06: the same (this library's looks name its volumes)
 
     def view_in(self, view):
         old, self.view = self.view, view
@@ -1324,6 +1407,15 @@ class NeedsYou(QObject):
         self._stopping &= {r["id"] for r in rows}
         self.refresh()
 
+    def manga_in(self, volumes, language=None):
+        """06: the manga volumes with no text, as the looks' last summary says, each once (`manga_pages.one_each`) —
+        gathered again only when they moved (S19)."""
+        from app import manga_pages
+        volumes = manga_pages.one_each(volumes) if (language or self.language) == self.language else ()
+        if volumes != self.manga:
+            self.manga = volumes
+            self.refresh()
+
     def _looked(self):
         looked = getattr(self.win, "folders_looked", None)
         return looked is None or looked()
@@ -1390,6 +1482,7 @@ class NeedsYou(QObject):
                                                                  self.find_offline, self.read_settings)
         find_miner = self.find_miner
         gone_folders = self.gone_folders
+        manga = self.manga
         library = self._library()
         emptied = self._emptied()
         gone_judged = gone_folders if self._gone_judged else None     # never pruned by a summary that judged none
@@ -1438,6 +1531,7 @@ class NeedsYou(QObject):
                                   backlog=service.backlog_offer(lang, settings),   # Michi-C: the backlog's shows
                                   miner_update=service.miner_update(view),    # Michi-U: Anki Miner out of date
                                   no_subs=service.no_subs_offer(view, settings),   # Michi-NS: videos, no subtitle
+                                  manga=_manga_offered(lang, manga, settings) if manga else None,   # 06
                                   strays=service.deck_strays(lang, settings),      # Michi-DK: outside its deck
                                   generate_log=generate_log,                  # Kantan-B1: its path, in the hover
                                   asking=asking,                              # Kyou-DW 3: Parsing mistake's ask
@@ -1477,6 +1571,9 @@ class NeedsYou(QObject):
             self.refresh()
         if asked != self._asked:
             return
+        for key in [k for k, held in self.reading.items() if held["read"] is not None and asked >= held["read"]]:
+            del self.reading[key]                   # 06: read, and this gather looked for its text: its line is gone,
+            self.cards.say_line(key)                # or says as it stands
         running = _voice_run()
         if running is not None:                     # a step heard since this gather read the run: the run as it is
             entries = _with_voice(entries, running)  # now (the trial says no more steps: an older one would stay)
@@ -2755,6 +2852,127 @@ class NeedsYou(QObject):
             self.refresh()
         self._press("make_from_audio", entry, lambda: make(registry, lang, ids, read_settings() or {}, title, install,
                                                            cancel), line=line, then=done, goes=False)
+
+    # 06 (manga): a volume that is only its page images
+    def _do_read_pages(self, entry, line):
+        """*Read its pages* on a volume's line: asked on a worker what it meets (`_pages_pressed`). Anki Miner's page
+        reader or its reading models missing: asked once in the window (nothing downloaded before the yes); then
+        `_read_pages`. The library is the press's to the end, whatever is shown meanwhile."""
+        from app import manga_pages
+        from app.qt import confirm
+        volume = ((entry.data or {}).get("paths") or {}).get(line.key) if line is not None else None
+        held = next((v for v in self.manga if v["path"] == volume), None)
+        if held is None or line.key in self.reading:     # a card of the library left, on screen until the next gather;
+            return                                       # or read now, its card made again since (another press's key)
+        lang, read_settings, root = self.language, self.read_settings, held.get("root")
+        asks = {manga_pages.NO_READER: (strings.NEEDS_PAGES_ASK, strings.NEEDS_PAGES_BODY, strings.NEEDS_PAGES_YES,
+                                        strings.NEEDS_PAGES_YES_TIP),
+                manga_pages.NO_MODELS: (strings.NEEDS_PAGES_MODELS_ASK, strings.NEEDS_PAGES_MODELS_BODY,
+                                        strings.NEEDS_PAGES_MODELS_YES, strings.NEEDS_PAGES_MODELS_YES_TIP)}
+
+        def met(answer):
+            if answer == manga_pages.READY:
+                self._read_pages(entry, line, volume, lang, root)
+            elif answer in asks:
+                self.confirming = confirm.ask(
+                    self.win, *asks[answer], no=strings.NEEDS_PAGES_NO, no_tip=strings.NEEDS_PAGES_NO_TIP,
+                    on_answer=lambda yes: yes and self._read_pages(entry, line, volume, lang, root, yes=answer))
+            else:
+                self._say({manga_pages.BUSY: strings.NEEDS_PAGES_BUSY,
+                           manga_pages.BY_HAND: strings.NEEDS_PAGES_BY_HAND}.get(answer, strings.NEEDS_PAGES_NO_READER))
+        self._press("read_pages", entry, lambda: self.pages_pressed(lang, read_settings() or {}), line=line, then=met,
+                    goes=False)
+
+    def _read_pages(self, entry, line, volume, lang, root, yes=None):
+        """The volume (of the library `lang`, its source `root`) read on a worker as ONE job in the bottom bar (its
+        Cancel stops it), with the download said `yes` to first. Done: its source folder looked at once its `.mokuro` has settled (`sources.SETTLE_S`: a
+        file just written waits), so it comes in with nothing pressed; the bar says how it ended."""
+        registry = getattr(getattr(self.win, "services", None), "registry", None)
+        read_settings, cancel = self.read_settings, threading.Event()
+        title, run, relay = line.label or "", self.read_pages, bridge.Relay(self)
+        last = [None]
+
+        def says(now):
+            """The volume's row says what runs — nothing more once it stops, or is over."""
+            if self.reading.get(line.key) is held and held["read"] is None and not cancel.is_set() and self._alive():
+                what, pct = now
+                held["says"] = (strings.NEEDS_PAGES_ROW if pct is None else strings.NEEDS_PAGES_ROW_PCT).format(
+                    title=title, what=what, pct=pct)
+                self.cards.say_line(line.key)
+
+        def on_row(what, pct):                       # (the worker's: each step told once)
+            if last[0] != (what, pct):
+                last[0] = (what, pct)
+                relay.call(last[0])
+
+        def over(read=False):
+            if read:                                 # its text is there: said so until the next gather finds it
+                held["says"] = strings.NEEDS_PAGES_ROW.format(title=title, what=strings.NEEDS_PAGES_ROW_IN)
+                held["read"] = self._asked + 1
+            else:
+                self.reading.pop(line.key, None)
+            relay.deleteLater()
+            if held["stop"] is not None:
+                qpress.end(held["stop"], self.win)
+            if self._alive():
+                self.cards.say_line(line.key)
+
+        def broke(info):
+            over()
+            self._failed(info)
+
+        def done(got):
+            from app.services import view_rows
+            got = got or {}
+            over(read=bool(got.get("done") or got.get("has_text")))
+            lost = view_rows.pages_said(got.get("pages_failed"))
+            if got.get("done"):
+                self._say(strings.NEEDS_PAGES_DONE_LOST.format(title=title, lost=lost) if lost else
+                          strings.NEEDS_PAGES_DONE.format(title=title))
+            elif got.get("not_installed") or got.get("failed"):
+                self._say(strings.NEEDS_PAGES_NOT_INSTALLED.format(why=got["not_installed"]) if got.get("not_installed")
+                          else strings.NEEDS_PAGES_FAILED.format(title=title, why=got["failed"]))
+            else:
+                self._say(next((words for said, words in (
+                    ("stopped", strings.NEEDS_PAGES_STOPPED), ("busy", strings.NEEDS_PAGES_BUSY),
+                    ("has_text", strings.NEEDS_PAGES_HAS_TEXT), ("gone", strings.NEEDS_PAGES_GONE),
+                    ("no_miner", strings.NEEDS_PAGES_NO_MINER)) if got.get(said)),
+                    strings.NEEDS_PAGES_NO_READER).format(title=title))
+            if got.get("done") or got.get("has_text") or got.get("gone"):
+                self._look_soon(root, lang)
+            self.refresh()
+        from app import manga_pages
+        held = {"says": None, "cancel": cancel, "stop": None, "read": None}
+        relay.said.connect(says)
+        if self._press("read_pages", entry, lambda: run(registry, lang, volume, read_settings() or {}, title, yes, cancel,
+                                                        on_row), line=line, then=done, goes=False, failed=broke) is None:
+            relay.deleteLater()
+            return                                   # one is live
+        self.reading[line.key] = held
+        says((strings.NEEDS_PAGES_ROW_INSTALL if yes == manga_pages.NO_READER else strings.NEEDS_PAGES_ROW_READ, None))
+
+    def _do_stop_pages(self, entry, line):
+        """06: *Stop* on the row of a volume being read: the row says so at once, and its job is asked to end as from the
+        bar's own *Stop*."""
+        from app import manga_pages
+        held = self.reading.get(line.key)
+        if held is None or held["read"] is not None or held["cancel"].is_set():
+            return
+        held["cancel"].set()
+        held["says"] = strings.NEEDS_PAGES_ROW.format(title=line.label or "", what=strings.NEEDS_PAGES_ROW_STOPS)
+        self.cards.say_line(line.key)
+        held["stop"] = qpress.begin(self._control("stop_pages", entry, line), self._press_key("stop_pages", entry, line.key),
+                                    win=self.win)
+        registry = getattr(getattr(self.win, "services", None), "registry", None)
+        for job in registry.live(manga_pages.JOB_KIND) if registry is not None else ():
+            registry.cancel(job.id)                  # (one volume at a time: this one's)
+
+    def _look_soon(self, root, language):
+        """One quick look of the source `root`, once a file written just now is old enough to be taken in."""
+        from app import sources
+        looks = getattr(self.win, "looks", None)
+        if root is not None and hasattr(looks, "look_at"):
+            QTimer.singleShot(int((sources.SETTLE_S + 1) * 1000), lambda: looks.look_at(root, language, full=False))
 
     def _do_find_with_hato(self, entry, _line, press="find_with_hato", language="ja"):
         """*Find them with hato* (NS-2: the one press, the first time): its card's library's yes kept

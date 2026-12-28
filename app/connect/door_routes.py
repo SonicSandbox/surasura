@@ -254,6 +254,19 @@ def _why_it_waits(steps, lang, item, got):
 
 
 def _found(lang, word, line_id, body, settings):
+    """`_find`; where the library kept the press from its line (busy, or read as gone) and needs a repair, it says so in
+    ▷'s own words (`play.unread`), as `clip_route` does."""
+    from app import door
+    from app.services import play
+    try:
+        return _find(lang, word, line_id, body, settings)
+    except door.RouteError as e:
+        if e.kind in ("busy", "gone"):
+            raise play.unread(lang, e.message, e.kind) from None
+        raise
+
+
+def _find(lang, word, line_id, body, settings):
     """The line a press names, in its file now -> (its line id, (item id, its text), the steps it was read with); refused
     in words when it has no time in any file (NO_LINE) or isn't there now (GONE)."""
     from app import door

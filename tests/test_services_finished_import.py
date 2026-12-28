@@ -572,6 +572,33 @@ def test_the_same_epub_imported_again_adds_nothing_twice(lib, tmp_path):
     assert lib.graduated_files() == files and sorted(lib.finished()) == rows, "no name_1 copies, no second rows"
 
 
+def test_a_manga_volume_picked_is_marked_as_manga_and_never_shares_a_book_of_its_names_folder(lib, tmp_path):
+    # Sonic's review of #890: a volume came into Finished as a plain text. An EPUB of its name, before or after it,
+    # keeps its own folder: the mark is the folder's, so either would be taken for the other's kind.
+    from tests.test_manga_mokuro import _mokuro, _pages
+    title = BOOK[lib.language]
+    downloads = tmp_path / "Downloads"
+    epub_path = _book(downloads / f"{title}.epub", title, lib.language)
+    volume = _mokuro(str(downloads / f"{title}.mokuro"), _pages(45, lib.language))
+
+    def kinds():
+        rows = lib.store.conn.execute("SELECT rel_path, source_type FROM items WHERE tier = 'graduated'").fetchall()
+        return {k: {os.path.dirname(r) for r, t in rows if (t == "manga") == (k == "manga")} for k in ("manga", "book")}
+    job = lib.run([volume])
+    assert job.outcome == "imported" and job.left == [] and len(job.copied) == 2
+    assert kinds() == {"manga": {f"Graduated/{title}"}, "book": set()}
+    lib.run([epub_path])
+    assert kinds() == {"manga": {f"Graduated/{title}"}, "book": {f"Graduated/{title} (2)"}}
+    files = lib.graduated_files()
+    for again in ([volume], [epub_path], [str(downloads)]):
+        lib.run(again)
+        both = {k: {f for f in v if f.startswith(f"Graduated/{title}")} for k, v in kinds().items()}
+        assert both == {"manga": {f"Graduated/{title}"}, "book": {f"Graduated/{title} (2)"}}
+        assert [f for f in lib.graduated_files() if f.startswith(f"Graduated/{title}")] == files, "nothing twice"
+    inside = {k: v - both[k] for k, v in kinds().items()}
+    assert len(inside["manga"]) == len(inside["book"]) == 1 and inside["manga"] != inside["book"], "a folder picked"
+
+
 def test_a_book_with_no_text_in_the_librarys_language_is_named_with_why_never_nothing_new(lib, tmp_path):
     # An English translation (K6: no text of the library's language) can't be taken: said by its name, and the job
     # says what it couldn't take, never "nothing new" as if it were in Finished already.

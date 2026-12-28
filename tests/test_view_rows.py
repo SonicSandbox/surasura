@@ -73,6 +73,8 @@ def test_episode_numbers_come_from_the_file_names_in_every_common_shape():
 
 def test_ranges_say_the_parts_a_row_holds_with_gaps():
     assert vr.range_text("anime", [1, 2, 3, 4], 4) == "Ep 1–4"
+    assert [vr.range_text(media, [], n) for media in ("manga", "book", "anime", "podcast", "youtube") for n in (1, 2)] == [
+        "1 part", "2 parts", "1 part", "2 parts", "1 episode", "2 episodes", "1 episode", "2 episodes", "1 video", "2 videos"]
     assert vr.range_text("anime", [5], 1) == "Ep 5"
     assert vr.range_text("anime", [1, 2, 3, 4, 6], 5) == "Ep 1–4, 6"
     assert vr.range_text("podcast", [28, 29, 30, 31, 32, 33, 34, 36], 8) == "#28–34, 36"

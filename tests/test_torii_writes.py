@@ -350,6 +350,29 @@ def test_a_card_rewritten_in_place_gets_its_old_sentence_back_with_anki_closed(s
     assert set(cards.calls) <= ac.SHUT_WRITES
 
 
+def test_a_clip_another_card_still_plays_stays_when_a_swap_is_undone_with_anki_closed(shut, swaps, tmp_path):
+    """Two cards on one line share its clip. The Undo asks who names it first: still played, it is not deleted."""
+    from app.connect import sentence_audio, swap
+    cards = Cards(借りる=["mined"], 本=["mined"])
+    cards.notes[1]["fields"].update(Sentence="傘を借りる。", SentenceAudio="[sound:old.mp3]")
+    cards.notes[2]["fields"].update(Sentence="本を借りる。", SentenceAudio="[sound:new.mp3]")
+    cards.media.update({"old.mp3": "b2xk", "new.mp3": "bmV3"})
+    book, row = swaps(kind=swap.IN_PLACE, new_note=1)
+    _either(shut, cards, "open")
+    clip = tmp_path / "new.mp3"
+    clip.write_bytes(b"new")
+    got = sentence_audio.replace(sentence_audio.AnkiConnectNotes(ANKI), book, 1,
+                                 {"Sentence": "本を借りる。", "SentenceAudio": "[sound:new.mp3]"},
+                                 dict(cards.notes[1]["fields"]), media={"new.mp3": str(clip)}, keep_dir=str(tmp_path),
+                                 tag=swap.SWAP_TAG)
+    swap._set(book, row, wrote=got["id"], job_id=1)
+    cards.calls.clear()
+    wire = _either(shut, cards, "shut")
+    assert swap.act_undo({"anki_connect_url": ANKI}, "ja", row)["undone"] is True
+    assert cards.notes[1]["fields"]["SentenceAudio"] == "[sound:old.mp3]" and wire.writes(18765) == []
+    assert cards.media["new.mp3"] == "bmV3" and "deleteMediaFile" not in cards.calls
+
+
 def test_undo_of_a_swap_that_made_a_card_asks_for_an_open_anki_before_anything_changes(shut, swaps):
     """Its new card goes with a backup Anki alone can make (Tidy's export)."""
     from app.connect import swap, tidy

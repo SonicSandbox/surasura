@@ -774,7 +774,8 @@ def test_playing_a_youtube_line_is_one_switch_beside_the_hearing_on_by_default()
     for language in ("ja", "zh"):
         assert "youtube_line_sound" in _shown({}, language), language
     label, help_, tip, _words = S.ROWS["youtube_line_sound"]
-    assert label and help_ and "risk tick" in tip and "5 GB" in tip and "Downloads" in tip
+    assert label and help_ and "risk tick" in tip and "5 GB" in tip and "downloads" in tip
+    assert "Ukai" in tip and "only on this computer" in tip                 # LINE-SOUND 2: what it keeps of Netflix
 
 
 def test_the_youtube_preview_is_retired_no_row_door_words_or_default_left():

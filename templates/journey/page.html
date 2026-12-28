@@ -943,6 +943,8 @@ async function sayHello() {
     await flushQueue();
     if (changed || had !== JSON.stringify(routes)) { drawWord(); rail.update("all"); }   // only what the answers changed
     LOOKED.clear(); lostSoon();                          // (come back to: its folder may have been shown meanwhile)
+    for (const [lid, kept] of RECORDED) if (!kept) RECORDED.delete(lid);
+    recordedSoon();                                      // (… or a line recorded)
     await carryOldIgnores();
   } finally { drawScope(); D.heard++; }
 }
@@ -1503,9 +1505,9 @@ function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, sho
   const label = src ? src[0] : "", kind = src ? src[1] : "", play = src ? src[3] : "";
   const named = Number.isInteger(ln[5]) ? `${label} · p.${ln[5]}` : label;   // M2: a manga line's page (ln[5])
   const pg = Number.isInteger(ln[5]) ? `<span class="pg"><span class="pd">· </span>p.${ln[5]}</span>` : "";   // shown with Icon too
-  const heard = videoLine(src);                        // LINE-SOUND: a YouTube line, its video's own sound
-  const can = heard || play && (PLAYABLE.test(play) || built("clip/cut") && D.routes != null) && ln[2] != null;
   const lid = lineId(ln, src), lit = FLAGGED.has(lid), fw = shownWait(FWAIT.get(lid));
+  const heard = videoLine(src) || RECORDED.get(lid) === true;   // LINE-SOUND: a YouTube line, its video's own sound; a line Ukai recorded
+  const can = heard || play && (PLAYABLE.test(play) || built("clip/cut") && D.routes != null) && ln[2] != null;
   const flag = !OUTSIDE && built("line/flag") ? `<button class="fl ${lit ? "lit" : ""} ${fw}" data-flag="${k}" aria-label="Flag this sentence" data-tip="${lit ? "Flagged for Send report" : "Flag this sentence for Send report"}${fw === "queued" ? "\n" + waitWord() : ""}">⚑</button>` : "";
   // an ask made from this line: its card's now (the render's card line, older, gives way); one waiting: its own tag
   const ask = askOf(w, lid);
@@ -1749,7 +1751,7 @@ function drawWord() {
   setHtml(st, html);
   drawDesk();
   wantCards(i, i >= 0 && on == null);
-  aheadSoon(); lostSoon();
+  aheadSoon(); lostSoon(); recordedSoon();
 }
 function resetSeqEp(i) { SEQ.delete(i); }
 function emptyHtml() {
@@ -2233,7 +2235,7 @@ async function playLine(k) {
   if (!ln) return;
   const src = srcOf(id, ln[1]); if (!src) return;
   playFor = lineId(ln, src);
-  if (videoLine(src)) { playSound(id, k, ln, src); return; }
+  if (videoLine(src) || RECORDED.get(playFor)) { playSound(id, k, ln, src); return; }
   if (lostLine(src)) { showVideo(id, k, src); return; }
   if (!src[3]) return;
   let url = mediaUrl(src[3]), from = ln[2] || 0, end = ln[3];
@@ -2263,19 +2265,47 @@ function soundWait(lid, on) {
 }
 async function playSound(id, k, ln, src) {
   if (!live()) { toast("Surasura is closed: this line plays when the journey is open from Surasura."); return; }
-  const lid = lineId(ln, src), until = Date.now() + SOUND_MS;
+  const lid = lineId(ln, src), until = Date.now() + SOUND_MS, web = !videoLine(src);
   if (SOUNDING.has(lid)) return;                       // (already on its way)
   soundWait(lid, true);
-  const told = setTimeout(() => { if (curWordId() === id) toast("Getting this video's sound from YouTube… only this first time."); }, SOUND_TOLD_MS);
+  const told = setTimeout(() => { if (!web && curWordId() === id) toast("Getting this video's sound from YouTube… only this first time."); }, SOUND_TOLD_MS);
   let a = null;
   try {
-    do { a = await doorCall("line/sound", { item: lineItem(src), text: ln[0] }, CLIP_MS); }
+    do { a = web ? await recordingOf(ln, src) : await doorCall("line/sound", { item: lineItem(src), text: ln[0] }, CLIP_MS); }
     while (a && a.ok && a.wait && Date.now() < until);
   } finally { clearTimeout(told); soundWait(lid, false); }
   const here = curWordId() === id;
   if (!a || !a.ok || !a.found) { if (here) toast(a && a.error || (a && a.wait ? "Its sound is still coming: press ▶ again in a while." : "Surasura couldn't play that line.")); return; }
   if (!here || playFor !== lid) return;
   playFrom(...a.found);
+}
+/* ▶ a Netflix or Disney+ line (LINE-SOUND 2): the recording Ukai made of it, kept by Surasura. The render knows of none:
+   the page asks which of the word's shown lines have one (line/video, once a visit), and only those get a ▶ */
+const RECORDED = new Map(), RECORDED_MS = 150;         // a line (`lineId`): is its recording kept; the rest on a word before it is asked
+const webLine = (src) => !!src && (src[1] === "netflix" || src[1] === "disneyplus") && !src[3] && !OUTSIDE && lineItem(src) != null;
+async function recordingOf(ln, src) {                   // the press's answer, as line/sound's; one gone meanwhile (the 5 GB, Remove): its ▶ goes too
+  const a = await doorCall("line/video", { item: lineItem(src), lines: [ln[0]], play: true }, CLIP_MS);
+  if (!a || !a.ok || a.recorded && a.recorded[0]) return a && a.ok ? { ok: true, found: a.recorded[0] } : a;
+  RECORDED.set(lineId(ln, src), false); drawPart("lines");
+  return { ok: false, error: "This line's recording isn't kept any more." };
+}
+let recordedTimer = 0;
+function recordedSoon() {
+  clearTimeout(recordedTimer);
+  if (!live() || D.routes == null || !built("line/video")) return;
+  recordedTimer = setTimeout(async () => {
+    const id = curWordId(), w = id != null && wordNow(id), asks = new Map(); if (!w) return;
+    for (const k of shownLines(id, w).ks) {
+      const ln = w[9][k], src = srcOf(id, ln[1]), item = lineItem(src);
+      if (webLine(src) && !RECORDED.has(lineId(ln, src))) asks.set(item, [...(asks.get(item) || []), [ln[0], lineId(ln, src)]]);
+    }
+    for (const [item, lines] of asks) {
+      const a = await doorCall("line/video", { item, lines: lines.map((x) => x[0]), ahead: true }, CLIP_MS);
+      if (!a || !a.ok || !a.recorded) continue;        // (busy just now: asked again at the next rest)
+      lines.forEach(([, lid], j) => RECORDED.set(lid, !!a.recorded[j]));
+      if (a.recorded.some(Boolean)) drawPart("lines");
+    }
+  }, RECORDED_MS);
 }
 async function playFrom(url, from, end) {
   try { player.src = url; player.currentTime = from; playEnd = end; await player.play(); }
@@ -3024,7 +3054,7 @@ function afterFirstWord() {
 window.__J = { S, page, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, SHOWN_NEW, isNew, newCount, FLAGGED, ASKS, CHOSEN, setAsks, readSwaps, ASK_POLL_MS, BUSY_RETRY_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
   RC, go, step, walk, walkNext, epStep, markWord, pickLine, selLine, chooseLine, hasCard, pickOff, srcOf, shownLines, drawPart, drawActs, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
   openSettings, openKeys, openFlag, flagLine, closeLayer, doAction, curWordId, wordNow, seq, loadEp, epReady, blob, blobNow, kanjiTip, lineId, lineItem, stoneSvg, setDoor, mediaUrl, playWord,
-  CHUNKS, SIDX, WORDS, SLN, buildSearch, findLines, goBack, placeNow, goPlace, restoreBack, backView, FOUND: () => ({ F, RES, RESI }), tipText, nextEp, listScrolled, D14_MS, get SWAP_SHOWN() { return SWAP_SHOWN; }, get OUTSIDE() { return OUTSIDE; }, MSIZES, msize, meaningSize, toggleMeaning, worthHtml, drawWorth };
+  CHUNKS, RECORDED, SIDX, WORDS, SLN, buildSearch, findLines, goBack, placeNow, goPlace, restoreBack, backView, FOUND: () => ({ F, RES, RESI }), tipText, nextEp, listScrolled, D14_MS, get SWAP_SHOWN() { return SWAP_SHOWN; }, get OUTSIDE() { return OUTSIDE; }, MSIZES, msize, meaningSize, toggleMeaning, worthHtml, drawWorth };
 start();
 </script>
 </body>

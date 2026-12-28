@@ -900,6 +900,36 @@
         delete window.__J_DOOR_HOOK;
         src.splice(0, src.length, ...was); ln[2] = at; ln[3] = til; J.drawWord(); await settle();
       }
+      /* ▶ a Netflix or Disney+ line (LINE-SOUND 2): only one Ukai's recording is kept of */
+      if (!OFFLINE && wi >= 0 && other >= 0) {
+        await goWord(E, wi);
+        const id = J.curWordId(), ln = J.wordNow(id)[9][0], src = J.srcOf(id, ln[1]), was = src.slice(), at = ln[2], til = ln[3];
+        src[1] = "netflix"; src[3] = ""; src[4] = ""; src.length = 6; src[5] = src[5] == null ? 77 : src[5]; ln[2] = ln[3] = null;   // as a render writes one
+        const btn = () => $('#stage [data-play="0"]'), LV = () => CALLS.slice(n0).filter(([, rt]) => rt === "line/video").map((c) => c[2]);
+        const REC = ["file:///C:/s/ja-netflix-81234567.704290-709840.webm", 0.75, 3.6];
+        let n0 = CALLS.length, p0 = PLAYS.length, has = false;
+        window.__J_DOOR_HOOK = async (route, body) => (route === "line/video" ? { ok: true, recorded: body.lines.map((t) => (has && t === ln[0] ? REC : null)) } : null);
+        const rest = () => new Promise((r) => setTimeout(r, 400));
+        const back = async () => { await goWord(E, other); await goWord(E, wi); await rest(); };
+        J.RECORDED.clear(); await back();
+        ok("a Netflix line with no recording kept looks as it did: no ▶, no ▷", btn().classList.contains("none") && !btn().classList.contains("lost"));
+        ok("…it was asked quietly, by its item and its words", LV().length >= 1 && LV().every((b) => b.ahead === true && !b.play && !b.ask) && LV().some((b) => b.item === src[5] && b.lines.includes(ln[0])), JSON.stringify(LV()).slice(0, 200));
+        const n1 = LV().length; await back();
+        ok("…once a visit", LV().length === n1, LV().length - n1);
+        btn().click(); await settle(6);
+        ok("…and its press (the key's too) plays nothing and asks nothing", PLAYS.length === p0 && LV().length === n1);
+        has = true; J.RECORDED.clear(); await back();
+        ok("a recorded line has its ▶", !btn().classList.contains("none") && !btn().classList.contains("lost") && getComputedStyle(btn()).visibility === "visible");
+        const r = await press(() => btn().click());
+        budget(ok, "▶ a recorded line", r, ["lines"], { lines: 2 });
+        await settle(8);
+        const c = LV().pop();
+        ok("▶ a recorded line: its recording plays from the line's place in it, once, as played now", PLAYS.length === p0 + 1 && PLAYS[p0][0] === REC[0] && PLAYS[p0][1] === 0.75 && c.play === true && c.lines.length === 1 && c.lines[0] === ln[0] && !$$("#stage .pl.wait").length, JSON.stringify([PLAYS.slice(p0), c]));
+        has = false; btn().click(); await settle(8);
+        ok("a recording gone meanwhile: said in plain words, and its ▶ goes", PLAYS.length === p0 + 1 && /recording isn't kept any more/.test($("#toast").textContent) && btn().classList.contains("none"), $("#toast").textContent);
+        delete window.__J_DOOR_HOOK; J.RECORDED.clear();
+        src.splice(0, src.length, ...was); ln[2] = at; ln[3] = til; J.drawWord(); await settle();
+      }
       pl.play = play0; pl.removeAttribute("src");
     }
 

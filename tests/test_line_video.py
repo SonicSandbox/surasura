@@ -135,6 +135,27 @@ def test_a_library_that_needs_a_repair_says_repair_and_where_it_is(language, mar
     assert e.value.message == play.NEEDS_REPAIR and "Repair at the top of Current" in e.value.message and not asked
 
 
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize("marked", [True, False], ids=["marked", "met by this press"])
+@pytest.mark.parametrize("table", ["items", "pairings"])        # (its line looked up, then its video)
+def test_play_on_a_line_that_is_cut_says_repair_too_when_the_library_needs_one(language, marked, table, monkeypatch):
+    # an .mkv's line is cut on the press (`clip/cut`): it looks its file up in the same library as ▷ and ▶ on YouTube
+    from app import cues, settings_manager
+    from app.connect import door_routes
+    store, data_dir = _empty(language)
+    with store:
+        item, _rel = _finished(store, data_dir, language, f"{_SHOWS[language][0]} - 18.{language}.srt")
+        db = store.db_path
+    corrupt_table(db, table)
+    if marked:
+        library_store.mark_damaged(db, "a test")
+    start = round(cues.seconds(next(iter(cues.read(REAL[language], language))).start) * 1000)
+    monkeypatch.setattr(settings_manager, "load_settings", lambda *a, **k: {"connect_enabled": True})
+    with pytest.raises(door.RouteError) as e:
+        door_routes.clip_route({"lang": language, "line_id": f"{item}:{start}"}, None)
+    assert (e.value.kind, e.value.message) == ("damaged", play.NEEDS_REPAIR)
+
+
 def test_a_library_only_busy_never_says_repair(monkeypatch):
     _store, _data_dir = _empty("ja")
     _store.close()
@@ -182,3 +203,64 @@ def test_the_folder_shown_turns_the_line_playable_with_no_generate_and_adds_no_r
         found = play.door_route(dict(body, ahead=True), app)["found"]
         assert found[0] == f"{show} - 18.mkv" and found[2] == [list(LINE[language][1:])]
         assert store.conn.execute("SELECT COUNT(*) FROM items").fetchone()[0] == 1
+
+
+# --- LINE-SOUND 2: a Netflix or Disney+ title's lines, from what Ukai recorded ---------------------------------------- #
+@pytest.mark.parametrize("language,site", [("ja", "netflix"), ("zh", "disneyplus")])
+def test_a_recorded_line_is_told_to_the_page_and_a_press_makes_it_the_last_to_go(language, site, tmp_path):
+    """The page asks which shown lines have a recording (nothing counts as played by it); the press gets the file and
+    the line's place in it. Off in Settings: none."""
+    import json
+
+    from app import line_sounds, settings_manager
+    store, data_dir = _empty(language)
+    said = {"ja": ["昨日の文化祭、楽しかったね。", "また来年も行こう。"], "zh": ["今天我们去夜市。", "明天见。"]}[language]
+    rel = f"Processed/第3話 [{site}-80000003].txt"
+    path = os.path.join(data_dir, *rel.split("/"))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(said))
+    with open(path[:-4] + path_utils.SIDECAR_SUFFIX, "w", encoding="utf-8") as f:
+        json.dump({"cues": [[said[0], 10.5, 13.0], [said[1], 20.0, 22.0]]}, f, ensure_ascii=False)
+    clip = tmp_path / "clip.webm"
+    clip.write_bytes(b"\x1aE\xdf\xa3")
+    with store:
+        store.register(path, {"schema": 1, "producer": "browser", "language": language, "title": "第3話",
+                              "content_key": f"{site}:80000003", "show": {"title": "番組"}})
+        item = store.item_id(rel)
+        assert item is not None
+        body = {"lang": language, "item": item, "lines": said, "ahead": True}
+        assert play.door_route(body, _app([], language)) == {"recorded": [None, None]}
+        line_sounds.keep_recordings(language, site, "80000003", [(str(clip), 9.5, 14.0)])
+        (kept,) = [os.path.join(line_sounds.root(), n) for n in os.listdir(line_sounds.root())]
+        os.utime(kept, (1000, 1000))
+        (uri, start, end), other = play.door_route(body, _app([], language))["recorded"]
+        assert uri.startswith("file:///") and (start, end) == (0.75, 3.6) and other is None
+        assert os.path.getmtime(kept) == 1000, "asked, not played"
+        assert play.door_route(dict(body, lines=said[:1], play=True), _app([], language))["recorded"][0] == [uri, start, end]
+        assert os.path.getmtime(kept) > 1000
+        with patch.object(settings_manager, "load_settings", lambda *a, **k: {line_sounds.SETTING: False}):
+            assert play.door_route(body, _app([], language)) == {"recorded": [None, None]}
+
+
+@pytest.mark.parametrize("language,site", [("ja", "netflix"), ("zh", "disneyplus")])
+@pytest.mark.parametrize("marked", [True, False], ids=["marked", "met by this press"])
+def test_a_recorded_line_in_a_library_that_needs_a_repair_says_the_same_as_every_other_play(language, site, marked):
+    # its recording is a file of its own, but its title is looked up in the library: one sentence, wherever the sound is
+    store, data_dir = _empty(language)
+    rel = f"Processed/第3話 [{site}-80000003].txt"
+    path = os.path.join(data_dir, *rel.split("/"))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    line = {"ja": "昨日の文化祭、楽しかったね。", "zh": "今天我们去夜市。"}[language]
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(line)
+    with store:
+        store.register(path, {"schema": 1, "producer": "browser", "language": language, "title": "第3話",
+                              "content_key": f"{site}:80000003", "show": {"title": "番組"}})
+        item, db = store.item_id(rel), store.db_path
+    corrupt_table(db, "items")
+    if marked:
+        library_store.mark_damaged(db, "a test")
+    with pytest.raises(door.RouteError) as e:
+        play.door_route({"lang": language, "item": item, "lines": [line], "play": True}, _app([], language))
+    assert (e.value.kind, e.value.message) == ("damaged", play.NEEDS_REPAIR)

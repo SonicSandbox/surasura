@@ -89,15 +89,23 @@ def test_a_press_with_anki_closed_goes_to_torii_named_and_only_into_its_own_prof
 
 
 def test_only_a_named_action_and_only_under_the_write_lock(shut):
-    wire = shut({"addNote": 5, "multi": [], "changeDeck": None})
-    hidden = [{"action": "changeDeck", "params": {"cards": [1], "deck": "日本語"}}, {"action": "addNote", "params": {}}]
-    for action, params in (("addNote", {"note": {}}), ("multi", {"actions": hidden})):
+    wire = shut({"addNotes": [5], "deleteNotes": None, "multi": [], "changeDeck": None})
+    hidden = [{"action": "changeDeck", "params": {"cards": [1], "deck": "日本語"}}, {"action": "addNotes", "params": {}}]
+    for action, params in (("addNotes", {"notes": []}), ("deleteNotes", {"notes": [5]}), ("multi", {"actions": hidden})):
         with pytest.raises(anki_connect.AnkiError) as said:
             _press(action=action, **params)
         assert said.value.kind == "refused"
     with torii.writing(ANKI, "ja"), pytest.raises(anki_connect.AnkiError) as said:
         anki_connect.invoke("changeDeck", ANKI, cards=[1], deck="日本語")
     assert said.value.kind == "refused" and wire.writes() == []
+
+
+def test_a_new_note_goes_and_the_media_folder_is_read_without_the_lock(shut):
+    wire = shut({"addNote": 1700000000000, "getMediaFilesNames": ["借りる.mp3"]})
+    assert _press(action="addNote", note={"fields": {"Front": "借りる"}}) == 1700000000000
+    with torii.writing(ANKI, "ja"):
+        assert anki_connect.invoke("getMediaFilesNames", ANKI, pattern="借りる.mp3") == ["借りる.mp3"]
+    assert [a["action"] for a, _ in wire.writes()] == ["addNote"]
 
 
 def test_a_read_through_it_still_writes_nothing(shut):

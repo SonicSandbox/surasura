@@ -991,10 +991,11 @@ def _waiting_all(ledger, lang, parked, out, reason, look, tried=()):
 
 
 @anki_miner.card_session()
-def _language(steps, ledger, lang, prepared, parked, out):
+def _language(steps, ledger, lang, prepared, parked, out, shut=False):
     """Every open job of one language, once -> True when one waits on something outside Connect (look again). The top
     20 and the inbox are read again before each job (adversary P2.4-A #2): an episode moved out mid-burst is dropped,
-    a new first one goes next."""
+    a new first one goes next. `shut` (`_swaps_shut`): Anki is closed and the way through Torii is open — the swaps
+    alone, each as far as its card: no session, known-sync or Generate, and what comes after a card is Anki's."""
     if lang not in CARD_LANGUAGES:      # E24: a language Connect makes no cards in waits (none since Zh-C)
         return _waiting_all(ledger, lang, parked, out, CHINESE, False)
     wait = store_now = None
@@ -1012,7 +1013,7 @@ def _language(steps, ledger, lang, prepared, parked, out):
             with _held():                   # two store reads, one open
                 steps.mine_line(lang)       # the store answers first: never an empty top 20 for a busy one
                 store_now = steps.store_id(lang)
-            if lang not in prepared:
+            if lang not in prepared and not shut:
                 steps.prepare(lang, ledger)
                 prepared.add(lang)
                 _fixed(ledger, lang, kinds=PREPARE_KINDS)     # the sync, known-sync and Generate went through
@@ -1023,6 +1024,8 @@ def _language(steps, ledger, lang, prepared, parked, out):
             out["needs"].append(n.say)
         wait = Wait(n.say, look=False)
     if wait is not None:
+        if not shut:
+            _swaps_shut(steps, ledger, lang, prepared, parked, out, wait)
         return _waiting_all(ledger, lang, parked, out, wait.reason, wait.look)
     _swap_look(steps, ledger, lang, store_now)     # Kantan-SL: the swap queue's asks become jobs before the rest
     _spoiler_offer(steps, ledger, lang)             # SPOILER-SAFE D2: switched on, its one offer worked out once
@@ -1036,6 +1039,10 @@ def _language(steps, ledger, lang, prepared, parked, out):
         if look and _swap_due(ledger, lang):        # PRESS-POWER: pressed while a job ran: it goes next, not after all
             _swap_look(steps, ledger, lang, store_now)
         jobs = _open_jobs(ledger, lang, parked, tried)
+        if shut:
+            jobs = [j for j in jobs if _made_shut(ledger, j)]
+            if not jobs:
+                break
         if not jobs:
             # B-6: the episodes are through — the Generate after mining and F11's re-order are no episode's turn (a job
             # the window queues meanwhile never reads "Connect is making another episode's cards"); the next job marks
@@ -1105,7 +1112,9 @@ def _language(steps, ledger, lang, prepared, parked, out):
                 # unfinished after it waits for the next Generate, never a Generate every look)
                 prepared.discard(lang)
                 prepared.add(("again", lang))
-            if holds_every(w.reason):
+            if shut and _resume_of(ledger.job_by_id(job["id"]) or job) == "filling":
+                _swap_look(steps, ledger, lang, store_now)      # its card is made: the swap's record, at once
+            elif holds_every(w.reason):
                 # on battery, or a wait on Anki: every episode keeps its place and the next look starts from the top
                 # (laptop round 5 #24) — never a later one (or the next show) before the one that waited
                 return _waiting_all(ledger, lang, parked, out, w.reason, w.look, tried) or outside
@@ -1138,6 +1147,29 @@ def _language(steps, ledger, lang, prepared, parked, out):
         if _stop(steps):
             break
     return outside
+
+
+def _swaps_shut(steps, ledger, lang, prepared, parked, out, wait):
+    """TORII-9B: Anki is closed (`wait`) and a ⇄ waits for its card — where Torii may write this language's collection
+    (`app/torii.writing`), the swaps' own pass (`_language`, `shut`); without it, nothing. What a pass leaves waits for
+    Anki with the rest."""
+    from app import anki_connect
+    from app.connect import anki_session
+    way = getattr(steps, "anki_shut", None)
+    if way is None or wait.reason != anki_session.CLOSED or not (_swap_due(ledger, lang) or any(
+            _made_shut(ledger, j) for j in _open_jobs(ledger, lang, parked))):
+        return
+    with way(lang):
+        if anki_connect.writes_shut():
+            _language(steps, ledger, lang, prepared, parked, out, shut=True)
+
+
+def _made_shut(ledger, job):
+    """Is this a swap whose card Surasura writes itself — in place, or beside its old one (never `mine`, whose Anki
+    Miner asks Anki at its own address) — and not made yet?"""
+    from app.connect import swap
+    return (job.get("kind") == SWAP and _resume_of(job) not in ("filling", "ordering")
+            and (swap.in_place_row(ledger, job["id"]) or swap.new_card_row(ledger, job["id"])) is not None)
 
 
 def _swap_update_gone(ledger, lang):
@@ -3568,6 +3600,10 @@ def _mine_batch(steps, ledger, lang, job, picked, todo, attempt):
         done = steps.swap_new_card(lang, job, _part_read(steps, lang, job, picked), todo, attempt, ledger, row)             if row is not None else None
         if done is not None:
             return done                     # None: mined as any card (Anki takes it: another note type, or gone)
+    from app import anki_connect
+    if anki_connect.writes_shut():          # Anki Miner's own way to Anki is closed
+        from app.connect import anki_session
+        raise Wait(anki_session.CLOSED, resume="mining")
     if not _alone(ledger, job["id"]):
         return steps.mine(lang, job, _part_read(steps, lang, job, picked), todo, attempt)
     got, out, refused = {}, None, []
@@ -4085,6 +4121,10 @@ def _fill(steps, ledger, lang, job):
         ledger.set_state(jid, "ordering")
         return
     _queue_sound(ledger, lang, ids, _rewritten(ledger, job))     # AUDIO-FILL: Card sound's automatic pass looks at them
+    from app import anki_connect
+    if anki_connect.writes_shut():          # TORII-9B: the card is recorded; what fills and orders it asks for Anki
+        from app.connect import anki_session
+        raise Wait(anki_session.CLOSED, resume="filling")
     if _circle_paused(steps, "junban"):     # Kantan-G: 順 paused — its cards made, Backfill and the re-order wait
         raise Wait(JUNBAN_PAUSED, look=False, resume="filling")
     wait = _blocked(steps, lang, "filling", asked=bool(job.get("asked_at")))
@@ -4970,6 +5010,11 @@ class Steps:
         if os.environ.get("SURASURA_NO_ANKI_SYNC"):
             return Wait(ANKI_OFF, look=False)
         return anki_session.waiting(self.url, self.loaded)
+
+    def anki_shut(self, lang):
+        """Anki closed: the way through Torii for a block, where there is one (`app/torii.writing`)."""
+        from app import torii
+        return torii.writing(self.url, lang)
 
     def on_battery(self):
         from app.connect import power
@@ -6808,6 +6853,9 @@ class Steps:
         except locks.Busy as e:
             raise Wait(anki_connect.busy_message(e), True, "mining") from None
         except anki_connect.AnkiError as e:
+            if getattr(e, "maybe_added", False):    # TORII-9B: in doubt, as Anki Miner's: looked for by the job's tag
+                return {"outcomes": [_unsure(w) for w in words], "app": None, "doubt": False,      # before it is sent again
+                        "deck": getattr(mapping, "deck", None)}
             raise _anki_wait(self.url, "mining", e) from None
         outcome = dict(_unsure(word), outcome="made", note_id=int(note), mined_form=word["word"])
         return {"outcomes": [outcome], "app": None, "doubt": False, "deck": getattr(mapping, "deck", None)}

@@ -115,6 +115,7 @@ READ_ACTIONS = frozenset({
     "modelTemplates",                       # Piyo's translations: which field a card's front shows (card_translations)
     "getReviewsOfCards",                    # KNOWN-AGAIN: a swapped card's answers since its swap (Anki's review log)
     "retrieveMediaFile",                    # a media file's bytes (Anki's and Torii's own: its name alone, never a path)
+    "getMediaFilesNames",                   # is a clip's name taken (`connect/media_names`): names alone
     "getDecks",                             # Michi-DK: which deck each of Connect's cards is in (connect/decks.py)
     "toriiStatus",                          # `app/torii.py`: may its collection be read now
     "reloadCollection", "guiDeckBrowser",
@@ -124,13 +125,15 @@ READ_ACTIONS = frozenset({
 
 
 # What may be written with Anki closed, through Torii (`through`): each sets a value, so the same press again can't double
-# it, and each is tried on a real collection, Anki closed and open (tests/test_torii_writes.py; TORII-9B's register). An
+# it — but `addNote`, a swap's new card: looked for by its job's tag before it is sent again (`swap.add_new_card`), and
+# Torii says no error of a note that landed — and each is tried on a real collection, Anki closed and open (tests/test_torii_writes.py; TORII-9B's register). An
 # action comes in here with its writer and its test, never before.
 SHUT_WRITES = frozenset({
     "changeDeck",                                                       # cards moved to a deck (`connect/decks`)
     "suspend", "unsuspend", "setSpecificValueOfCard",                   # a pair put away, a swap undone (`connect/swap`);
                                                                         # *Card order* and its Undo (`junban_view`)
     "updateNoteFields", "addTags", "removeTags", "storeMediaFile", "deleteMediaFile",       # ... one made in place
+    "addNote",                                                          # ... its new card (`connect/runner._language`)
 })
 SHUT_CARD_KEYS = frozenset({"flags", "due"})        # of a card's values (`setSpecificValueOfCard` reaches its whole
                                             # schedule); `due` a new card's place alone: Torii refuses any other's

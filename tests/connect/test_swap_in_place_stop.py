@@ -225,6 +225,25 @@ def test_with_no_line_left_after_the_stop_the_card_is_as_the_learner_left_it(led
     assert _state(anki) == _state(_card(Anki(), lang)), "its sentence, tags, clips, and still put away with its flag"
 
 
+@LANGS
+def test_another_press_on_that_card_waits_until_it_is_put_back(ledger, tmp_path, monkeypatch, lang):  # noqa: F811
+    # the first swap is over (its word ignored, then not), its card not put back while the learner reviews: a new ask
+    # on the same card read the leftover sentence as a hand edit
+    anki, _steps_, first, _renders = _stopped(ledger, lang, tmp_path, monkeypatch)
+    _job_gone(ledger, first)
+    swap._set(ledger, first["id"], state=swap.DROPPED)
+    swap._queue_drop(lang, first["ref"], "ignored")
+    entry = swap_queue.add(lang, CASES[lang][0], 9000, 900, "sync-2")
+    monkeypatch.setattr(swap, "choose_line", lambda *a, **k: (8, THIRD[lang]))
+    anki.busy = True
+    swap.look(Steps(), ledger, lang, store_id="s1", anki=anki, files=5)
+    assert swap._rows(ledger, "ref = ?", (entry["id"],))[-1]["state"] == swap.ASKED
+    anki.busy = False
+    swap.look(Steps(), ledger, lang, store_id="s1", anki=anki, files=5)
+    row = swap._rows(ledger, "ref = ?", (entry["id"],))[-1]
+    assert (row["state"], row["kind"]) == (swap.QUEUED, swap.IN_PLACE)
+
+
 def test_a_put_back_stopped_after_the_fields_still_puts_the_tags_back(ledger, tmp_path, monkeypatch):  # noqa: F811
     anki, _steps_, row, _renders = _stopped(ledger, "ja", tmp_path, monkeypatch)
     _job_gone(ledger, row)
@@ -246,6 +265,8 @@ def test_a_card_on_record_is_never_put_back_though_its_flag_was_taken_back_since
     _look(steps, ledger, lang)
     after = _state(anki)
     swap._set(ledger, row["id"], state=swap.DROPPED)                # `_follow`: the queue's entry dropped once made
+    if lang == "zh":                        # a ledger healed without its answers: the swap's own row still says made
+        ledger.conn.execute("DELETE FROM outcomes WHERE job_id = ?", (row["job_id"],))
     swap.look(Steps(), ledger, lang, store_id="s1", anki=anki, files=5)
     assert _state(anki) == after and _row(ledger, row["id"])["wrote"]
 

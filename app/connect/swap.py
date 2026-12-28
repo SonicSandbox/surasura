@@ -1358,7 +1358,7 @@ def _utc(text):
 
 def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_of=None):
     from app.connect import ledger as ledger_mod
-    if row.get("kind") == IN_PLACE and row.get("wrote"):
+    if row.get("old_note") and any(r["old_note"] == row["old_note"] for r in _unrecorded(ledger, language)):
         return                              # its card isn't put back yet (`_put_back`): the next look
     if _made_before(ledger, language, row, anki, out):
         return
@@ -1837,17 +1837,21 @@ def written(anki, ledger, row):
     return note if value and all(have.get(f) == v for f, v in value.items() if f not in (rec.get("loose") or ())) else None
 
 
+def _unrecorded(ledger, language):
+    """The swaps whose job ended with their card rewritten and never recorded (a swap once made, then dropped by the
+    queue, is on record: `new_note`)."""
+    return [r for r in _rows(ledger, "language = ? AND kind = ? AND wrote IS NOT NULL AND new_note IS NULL AND state IN "
+                             "(?, ?, ?)", (language, IN_PLACE, ASKED, WAITS, DROPPED))
+            if not r.get("job_id") or not any(o.get("outcome") == "made" for o in ledger.outcomes(r["job_id"]))]
+
+
 def _put_back(anki, ledger, language):
     """Each card a job left rewritten but never recorded (Connect ended in between, and the job never went on: its video
     gone, the ask moved or dropped) put back as it was, before its ask goes on — else the new sentence, which no outcome
     names, reads as a hand edit (a second card) and no Undo knows it. A card changed by hand since stays. Anki closed or
     busy, or you reviewing: at a later look, and the ask waits for it (`wrote` stands until then)."""
     from app.connect import sentence_audio
-    rows = _rows(ledger, "language = ? AND kind = ? AND wrote IS NOT NULL AND state IN (?, ?, ?)",
-                 (language, IN_PLACE, ASKED, WAITS, DROPPED))
-    for row in rows if anki is not None else ():
-        if row.get("job_id") and any(o.get("outcome") == "made" for o in ledger.outcomes(row["job_id"])):
-            continue                        # dropped once made (`_follow`): on record, its card is the learner's to keep
+    for row in _unrecorded(ledger, language) if anki is not None else ():
         try:
             writer = anki.field_writer() if hasattr(anki, "field_writer") else anki
             if not sentence_audio.settle(writer, ledger, row["wrote"], verb=VERB):

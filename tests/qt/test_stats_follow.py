@@ -12,7 +12,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 
 from app import path_utils, run_args
-from app.qt import bridge, shell, stats_jlpt, strings
+from app.qt import bridge, shell, strings
 from app.services import grammar_marks, journey
 from tests.qt.conftest import wait_until
 from tests.test_journey_stones import _library
@@ -59,12 +59,10 @@ def test_a_burst_of_checks_moves_every_number_keeps_the_grid_and_brings_one_gene
     monkeypatch.setattr(grammar_marks, "_UNDO", {})
     _library("ja")
     services, win = _open(qapp, {"target_language": "ja", "onboarding_completed": True, "setup_seen": "3.0"})
-    toasts, details = [], []
+    toasts = []
     try:
         assert wait_until(lambda: services.has_duties() and win.duties is not None, 20)
         monkeypatch.setattr(win.toasts, "show", lambda message, undo=None, **_k: toasts.append((message, undo)))
-        real = stats_jlpt._read_detail
-        monkeypatch.setattr(stats_jlpt, "_read_detail", lambda *a: details.append(1) or real(*a))
         bridge.run_in_worker(services.generate)
         assert wait_until(lambda: services.controller.state().state == "current", 180)
         win.show_tab("stats")
@@ -73,9 +71,8 @@ def test_a_burst_of_checks_moves_every_number_keeps_the_grid_and_brings_one_gene
         page.open_section("jlpt")
         s = page.sections["jlpt"]
         assert wait_until(lambda: s.detail is not None and s.detail.get("read") and s.grid.cells, 20)
-        QTest.qWait(300)
         shown, was, chips, heads = list(s.grid.cells), _tile(page), _chips(s), _heads(s)
-        reads, read_details, tall = page.reads, len(details), s.grid.height()
+        reads, asked_here, stale, tall = page.reads, s.asked, s.detail, s.grid.height()
         twice = next(c for c in shown if len(s._levels_of(c.key)) > 1)
         burst = [c for c in shown if c.key != twice.key][:4] + [twice]
         for k, cell in enumerate(burst, 1):
@@ -90,14 +87,13 @@ def test_a_burst_of_checks_moves_every_number_keeps_the_grid_and_brings_one_gene
             assert wait_until(lambda: len(toasts) == k, 10)
         other = next(name for name in s._levels_of(twice.key) if name != "N5")
         assert _tile(page)[other][2] == was[other][2] + 1, "a word of two levels is known in both"
-        assert page.reads == reads and len(details) == read_details, "no read a press"
+        assert page.reads == reads and s.asked == asked_here, "no read a press"
         assert wait_until(lambda: win.bar_line.full() == strings.LIST_OWED["soon"], 2), win.bar_line.full()
         asked = services.replan.keeper.asked
         assert wait_until(lambda: page.figures["known"]["total"] == 5 and page.reads == reads + 1, 10), "one read after"
         assert wait_until(lambda: services.replan.keeper.asked == asked + 1, 15)
         assert wait_until(lambda: services.controller.state().state == "current" and page.reads >= reads + 2
-                          and len(details) > read_details, 60), "the page follows the Generate"
-        QTest.qWait(300)
+                          and s.detail is not stale, 60), "the page follows the Generate"
         assert services.replan.keeper.asked == asked + 1 and s.grid.cells == shown, "one Generate; the grid in place"
         assert _chips(s)["waiting"] == chips["waiting"] - 5
         assert wait_until(lambda: not win.bar_line.full(), 10), win.bar_line.full()

@@ -1040,7 +1040,7 @@ def _language(steps, ledger, lang, prepared, parked, out, shut=False):
             _swap_look(steps, ledger, lang, store_now)
         jobs = _open_jobs(ledger, lang, parked, tried)
         if shut:
-            jobs = [j for j in jobs if _made_shut(ledger, j)]
+            jobs = [j for j in jobs if _made_shut(steps, ledger, j)]
             if not jobs:
                 break
         if not jobs:
@@ -1154,21 +1154,22 @@ def _swaps_shut(steps, ledger, lang, prepared, parked, out, wait):
     (`app/torii.writing`), the swaps' own pass (`_language`, `shut`); without it, nothing. What a pass leaves waits for
     Anki with the rest."""
     from app import anki_connect
-    from app.connect import anki_session
+    from app.connect import anki_session, swap
     way = getattr(steps, "anki_shut", None)
     if way is None or wait.reason != anki_session.CLOSED or not (_swap_due(ledger, lang) or any(
-            _made_shut(ledger, j) for j in _open_jobs(ledger, lang, parked))):
+            _made_shut(steps, ledger, j) for j in _open_jobs(ledger, lang, parked)) or swap.half_shut(ledger, lang)):
         return
     with way(lang):
         if anki_connect.writes_shut():
             _language(steps, ledger, lang, prepared, parked, out, shut=True)
 
 
-def _made_shut(ledger, job):
+def _made_shut(steps, ledger, job):
     """Is this a swap whose card Surasura writes itself — in place, or beside its old one (never `mine`, whose Anki
-    Miner asks Anki at its own address) — and not made yet?"""
+    Miner asks Anki at its own address: one found to be its, `only_miner`, wakes Torii once a run) — and not made
+    yet?"""
     from app.connect import swap
-    return (job.get("kind") == SWAP and _resume_of(job) not in ("filling", "ordering")
+    return (job.get("kind") == SWAP and job["id"] not in getattr(steps, "only_miner", ()) and _resume_of(job) not in ("filling", "ordering")
             and (swap.in_place_row(ledger, job["id"]) or swap.new_card_row(ledger, job["id"])) is not None)
 
 
@@ -3603,6 +3604,7 @@ def _mine_batch(steps, ledger, lang, job, picked, todo, attempt):
     from app import anki_connect
     if anki_connect.writes_shut():          # Anki Miner's own way to Anki is closed
         from app.connect import anki_session
+        steps.only_miner = {*getattr(steps, "only_miner", ()), job["id"]}
         raise Wait(anki_session.CLOSED, resume="mining")
     if not _alone(ledger, job["id"]):
         return steps.mine(lang, job, _part_read(steps, lang, job, picked), todo, attempt)

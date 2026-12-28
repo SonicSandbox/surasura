@@ -1882,6 +1882,18 @@ def write_in_place(anki, ledger, row, rendered, mapping, keep_dir, learned=None,
     return NEW_CARD, {sentence_audio.CHANGED: HAND_EDITED, sentence_audio.GONE: CARD_GONE}.get(why, NO_SENTENCE_FIELD)
 
 
+def half_shut(ledger, language):
+    """Is a swap's card made with its record or its old card still to do (stopped right after the card, Anki closed)?
+    What `look` does then needs no open Anki: else the word keeps two cards in reviews until it is opened."""
+    if not ledger.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'swaps'").fetchone():
+        return False
+    ensure(ledger)
+    return ledger.conn.execute(
+        "SELECT 1 FROM swaps s LEFT JOIN jobs j ON j.id = s.job_id WHERE s.language = ? AND ((s.state = ? AND s.tagged = 0) "
+        "OR (s.state = ? AND 'filling' IN (j.state, COALESCE(j.resume, '')))) LIMIT 1",
+        (language, MADE, QUEUED)).fetchone() is not None
+
+
 def _keep_for_good(keep_dir, note, info):
     """SWAP-KEEP: the kept folder of an ✎ write on a card Surasura didn't make — `<keep_dir>/keep-<note>-<time>/`, which
     `_purge_kept` never purges (its Undo is never TOO_OLD) — with the note's every field and tag as read before the
@@ -1904,7 +1916,7 @@ def _finish(ledger, language, row, out, state_of=None, anki=None):
     from app import anki_connect
     # (Anki closed, `runner._swaps_shut`: its card is recorded, only its filling and order wait for Anki)
     if job is not None and job.get("state") in OPEN and not (
-            anki_connect.writes_shut() and job.get("resume") == "filling"):
+            anki_connect.writes_shut() and "filling" in (job.get("resume"), job.get("state"))):
         if row.get("next_line"):
             take_next(ledger, job)          # ASK-MOVE: its job let go; this look asks again from the newer line
         return

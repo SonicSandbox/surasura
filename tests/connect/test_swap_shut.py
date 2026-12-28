@@ -144,3 +144,43 @@ def test_a_kill_after_the_card_leaves_one_card_and_no_second(ledger, press, monk
     anki.add_note = real
     _look(steps, ledger, "ja")
     assert (_row(ledger, row)["state"], [n for n in anki.notes_ if n != 900]) == (swap.MADE, [951])
+
+
+@pytest.mark.parametrize("stopped", ["before its record", "before the old card is put away"])
+def test_a_stop_after_the_card_is_finished_at_the_next_look_with_anki_still_closed(ledger, press, monkeypatch,  # noqa: F811
+                                                                                   stopped):
+    """Else the word has two cards in reviews until Anki is opened."""
+    steps, anki, row = press("ja")
+    name = "_finish" if stopped == "before its record" else "_tag_waiting"
+    real, hit = getattr(swap, name), []
+
+    def killed(*a, **k):
+        if ledger.job_by_id(row["job_id"])["state"] == "filling" or _row(ledger, row)["state"] == swap.MADE \
+                or ledger.job_by_id(row["job_id"]).get("resume") == "filling":
+            hit.append(1)
+            raise SystemExit(1)
+        return real(*a, **k)
+    monkeypatch.setattr(swap, name, killed)
+    with pytest.raises(SystemExit):
+        _look(steps, ledger, "ja")
+    monkeypatch.setattr(swap, name, real)
+    assert hit and swap.SWAP_TAG not in anki.notes_[900]["tags"]
+    ledger.conn.execute("UPDATE jobs SET state = 'filling', resume = NULL WHERE id = ?", (row["job_id"],))  # as a kill left it
+    _look(steps, ledger, "ja")
+    now = _row(ledger, row)
+    assert (now["state"], now["new_note"], now["tagged"]) == (swap.MADE, 951, 1)
+    assert swap.SWAP_TAG in anki.notes_[900]["tags"] and [op[0] for op in anki.log].count("add_note") == 1
+    steps.log.clear()
+    _look(steps, ledger, "ja")
+    assert ("way", "ja") not in steps.log, "nothing of it is left for Torii"
+
+
+def test_a_swap_found_to_be_anki_miners_wakes_torii_once_not_at_every_look(ledger, press):  # noqa: F811
+    steps, anki, row = press("ja")
+    anki.notes_[900]["modelName"] = "日本語 (recognition)"           # its note type changed since the ⇄
+    _look(steps, ledger, "ja")
+    assert ("way", "ja") in steps.log and "add_note" not in [op[0] for op in anki.log]
+    steps.log.clear()
+    _look(steps, ledger, "ja")
+    assert ("way", "ja") not in steps.log, "Torii may sleep: only Anki Miner can make it, with Anki open"
+    assert ledger.job_by_id(row["job_id"])["reason"] == anki_session.CLOSED

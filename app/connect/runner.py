@@ -6709,17 +6709,22 @@ class Steps:
         sentence changed by hand since, its note type): the swap makes a new card instead, said once. A render that
         gave no card (Anki Miner's refusal or crash, the word not found on the line, a note it can't write) is a batch
         in doubt (`_render_again`): tried again as any, a second failure the job's (SWAP-FALLBACK), never a new card."""
-        from app.connect import swap
+        from app import anki_connect, locks
+        from app.connect import runfile, sentence_audio, swap
         ready = self._swap_setup(lang, job)
         mapping = ready[3][2]
+        try:
+            before = swap.written(swap.AnkiSwap(self.url), ledger, row)     # Connect ended after the write, before its
+        except anki_connect.AnkiError as e:                                 # record: recorded now, never a second card
+            raise _anki_wait(self.url, "mining", e) from None
+        if before is not None:
+            return _in_place_made(words[0], before, mapping)
         word, rendered, why = self._swap_render(lang, job, picked, words, attempt, ready)
         if why == swap.NO_RENDER:               # FS-FLIP × AM-FIX: no new card can be made either (`swap_new_card`):
             raise Needs(SWAP_UPDATE_NEED, swap.UPDATE_TO_SWAP, standing=True)    # it waits, then keeps the same card
         _fixed(ledger, lang, kinds=(SWAP_UPDATE_NEED,))     # render answered: Anki Miner was updated
         if rendered is None:
             return _render_again(job, words, mapping)
-        from app import anki_connect, locks
-        from app.connect import runfile, sentence_audio
         first = swap.first_met_tag(ledger, row["old_note"], lambda: self._open(lang))     # decision 15, TAGS-118
         now = runfile.card_tags(*(self.source(lang, job) or (None,)))       # the episode its new line is cut from
         try:
@@ -6738,9 +6743,7 @@ class Steps:
         if kind == swap.NEW_CARD:
             swap.fall_back(ledger, row, said)
             return None
-        outcome = dict(_unsure(word), outcome="made", note_id=int(said), mined_form=word["word"])
-        return {"outcomes": [outcome], "app": None, "doubt": False, "deck": getattr(mapping, "deck", None),
-                "in_place": True}
+        return _in_place_made(word, said, mapping)
 
     def suspended_twin(self, lang, word, row):
         """PRESS-POWER: the note that made Anki Miner call `word` a duplicate (`row`: its outcome, the names it was sent
@@ -7035,6 +7038,13 @@ def _shown(source):
 def _unsure(word):
     return {"word": word["word"], "reading": word["reading"], "outcome": "uncertain", "note_id": None,
             "line_start": word.get("line_start")}
+
+
+def _in_place_made(word, note, mapping):
+    """An in-place swap's batch's answer: the old card's note made."""
+    outcome = dict(_unsure(word), outcome="made", note_id=int(note), mined_form=word["word"])
+    return {"outcomes": [outcome], "app": None, "doubt": False, "deck": getattr(mapping, "deck", None),
+            "in_place": True}
 
 
 def _render_again(job, words, mapping):

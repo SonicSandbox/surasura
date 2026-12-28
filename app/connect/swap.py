@@ -1546,7 +1546,7 @@ def _kind_of(ledger, row, anki, settings=None):
         model = next((n.get("modelName") for n in got if ours and int(n["noteId"]) == ours), None)
         fits = model is None or info.get("modelName") == model
         return (IN_PLACE, None) if fits else (NEW_CARD, NOT_FITS)
-    if not sentences.same_line(now, made):
+    if not sentences.same_line(now, made) and _own_write(ledger, row, info) is None:
         return NEW_CARD, HAND_EDITED
     return IN_PLACE, None
 
@@ -1820,6 +1820,31 @@ def _first_in_place(ledger, row, info):
                                    (int(row["old_note"]), IN_PLACE, UNDONE, int(row["id"]))).fetchone()
 
 
+def _own_write(ledger, row, info):
+    """The record of the swap's own write on its card (`info`, notesInfo's note), while the card still holds all it wrote
+    (but its `loose` furigana, as Undo reads it), else None. Connect ended between that write and its batch's record
+    leaves a sentence no outcome names: Surasura's own, never the learner's edit."""
+    from app.connect import sentence_audio
+    rec = sentence_audio.record(ledger, row["wrote"]) if row.get("wrote") else None
+    if rec is None or rec.get("mode") != sentence_audio.REPLACE or rec.get("state") == sentence_audio.UNDONE:
+        return None
+    value, have = (rec.get("notes") or {}).get(str(int(row["old_note"]))), _values(info)
+    return rec if value and all(have.get(f) == v for f, v in value.items() if f not in (rec.get("loose") or ())) else None
+
+
+def written(anki, ledger, row):
+    """Did the swap rewrite its card on its line already, Connect ended before the batch was on record -> the note's id
+    (its batch only to be recorded: never written twice, never a second card), else None."""
+    from app.connect import sentence_audio
+    info = next((n for n in anki.notes([int(row["old_note"])]) or () if isinstance(n, dict) and n.get("noteId")),
+                None) if row.get("wrote") else None
+    rec = _own_write(ledger, row, info) if info is not None else None
+    if rec is None or rec["state"] != sentence_audio.DONE:
+        return None
+    wrote = _sentence_of({"fields": rec["notes"][str(int(row["old_note"]))]})
+    return int(row["old_note"]) if sentences.same_line(wrote or "", [row.get("line") or ""]) else None
+
+
 def write_in_place(anki, ledger, row, rendered, mapping, keep_dir, learned=None, sentence=None):
     """The in-place swap's one write (the field writer's replace mode, `sentence_audio.replace`): the old card's
     sentence side rewritten from `render`'s note (`rendered` {"fields", "files"}), only while each field still holds
@@ -1839,6 +1864,9 @@ def write_in_place(anki, ledger, row, rendered, mapping, keep_dir, learned=None,
     if row.get("wrote"):
         sentence_audio.settle(writer, ledger, row["wrote"])     # a write a kill or an error stopped: put back first
     info = next((n for n in writer.notes([note]) or () if isinstance(n, dict) and n.get("noteId")), None)
+    if info is not None and _own_write(ledger, row, info):      # written whole on another line, its batch never on
+        sentence_audio.undo(writer, ledger, row["wrote"], verb=VERB)       # record: back first, as a half write is
+        info = next((n for n in writer.notes([note]) or () if isinstance(n, dict) and n.get("noteId")), None)
     if info is None:
         return NEW_CARD, CARD_GONE
     if _another_word(ledger, row, info):

@@ -22,7 +22,7 @@ tooltip on every button.
 """
 import os
 
-from PyQt6.QtCore import QEvent, Qt
+from PyQt6.QtCore import QEvent, Qt, QTimer
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from app import theme
@@ -30,6 +30,7 @@ from app.qt import removed, strings, style, windows
 from app.qt import settings_controls as sc
 
 WINDOW = "unmined-words"                                  # its name among the main window's secondary windows
+OPENING_MS = 500                                          # a window just opened has its list laid out by then
 SHOWN = 300                                               # the lines built at most (the rest: one line saying so)
 
 
@@ -139,6 +140,7 @@ class UnminedWindow(windows.SecondaryWindow):
         self.answer = ()
         self._reading = False
         self._again = False
+        self._opening = True                              # its first list still to land: it grows, and stays on screen
         self._allowing = set()                            # words allowed, not yet saved (their lines hidden)
         intro = QLabel(strings.UNMINED_LINE_OF.format(label=label) if label else strings.UNMINED_LINE, self)
         intro.setObjectName("windowline")
@@ -205,6 +207,13 @@ class UnminedWindow(windows.SecondaryWindow):
             entries, left = found if found is not None else (None, ())
             self._show(entries)
             self._show_left(left)
+            if self._opening:                             # (the learner's own size and place from then on)
+                QTimer.singleShot(OPENING_MS, lambda: setattr(self, "_opening", False))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._opening and self.isVisible():            # opened small, grown by its list: it crossed the bottom
+            QTimer.singleShot(0, lambda: None if self.gone else windows.onto_screen(self))
 
     def language_changed(self, language):
         self._show_lines(())

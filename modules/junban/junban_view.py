@@ -432,6 +432,13 @@ def list_current_of(settings, language):
         return None
 
 
+def anki(settings):
+    """Around a window's job: with Anki closed, its requests go to Torii where it is there (`app/torii.writing`). Only
+    here: an automatic re-order (`auto`, the re-plan's host) waits for an open Anki, as ever."""
+    from app import torii
+    return torii.writing(reposition._url(settings), reposition._language(settings))
+
+
 def context_counts(settings, decks):
     """How many cards in scope 順 will NOT touch (the Tk `_context_counts`, as it is): review / learning and suspended,
     counted directly; best-effort, a failure omits its clause."""
@@ -457,6 +464,11 @@ def context_counts(settings, decks):
 def preview_work(settings, is_current=None):
     """The Tk `_preview_worker`: preflight → is the list current (the library-only warning dropped when it can tell)
     → `dry_run` with the window's job → the untouched counts. Writes nothing. -> (stats or None, checks)."""
+    with anki(settings):
+        return _preview_work(settings, is_current)
+
+
+def _preview_work(settings, is_current):
     language = settings.get("target_language") or "ja"
     current = is_current(settings, language) if is_current is not None else None
     checks = dict(reposition.preflight(settings), list_current=current)
@@ -478,6 +490,11 @@ def preview_work(settings, is_current=None):
 def probe_work(settings):
     """The Tk `_probe_worker`, handed its settings (D2: the Tk one read the widgets from the worker). -> (report,
     decks, warning line or None)."""
+    with anki(settings):
+        return _probe_work(settings)
+
+
+def _probe_work(settings):
     from modules.junban import ankiconnect
     url = reposition._url(settings)
     report = ankiconnect.probe(url)
@@ -519,8 +536,9 @@ def reorder_work(settings, language, answers, progress=None, cancel=None, on_wai
             return {"ok": False, "message": f"Could not save your answers, so nothing was reordered: {e}",
                     "problems": [], "warnings": [], "written": [], "failures": [], "unsaved": True}
     try:
-        report = reposition.run(settings, progress=progress, wait=None, cancel=cancel, on_wait=on_wait,
-                                job=window_job(settings))
+        with anki(settings):
+            report = reposition.run(settings, progress=progress, wait=None, cancel=cancel, on_wait=on_wait,
+                                    job=window_job(settings))
     except Exception as e:                          # a window must never lose a write to a traceback
         return {"ok": False, "message": "Junban did not finish.", "problems": [str(e)],
                 "warnings": [], "written": [], "failures": []}
@@ -556,7 +574,8 @@ def put_back_then_reorder_work(settings, language, answers, runs, progress=None,
     said = []                                       # each put-back's own line, shown above whatever comes next
     for run in runs:
         try:                                        # `away`: a card of its in this deck now refuses it untouched (I5)
-            done = reposition.restore_run(settings, run, wait=None, cancel=cancel, on_wait=on_wait, away=True)
+            with anki(settings):
+                done = reposition.restore_run(settings, run, wait=None, cancel=cancel, on_wait=on_wait, away=True)
         except Exception as e:                      # a window must never lose a write to a traceback
             done = {"ok": False, "problems": [str(e)]}
         if not done.get("ok"):
@@ -594,8 +613,9 @@ def try_work(settings, language, answers, progress=None, cancel=None, on_wait=No
             return {"ok": False, "message": f"Could not save your answers, so nothing was moved: {e}",
                     "problems": [], "warnings": [], "written": [], "failures": [], "unsaved": True}
     try:
-        return reposition.try_front(settings, progress=progress, wait=None, cancel=cancel, on_wait=on_wait,
-                                    job=window_job(settings))
+        with anki(settings):
+            return reposition.try_front(settings, progress=progress, wait=None, cancel=cancel, on_wait=on_wait,
+                                        job=window_job(settings))
     except Exception as e:                          # a window must never lose a write to a traceback
         return {"ok": False, "message": "Junban did not make any changes.", "problems": [str(e)],
                 "warnings": [], "written": [], "failures": []}
@@ -627,8 +647,9 @@ def restore_question(language, settings):
 def restore_work(settings, confirmed=None, run=None, progress=None, cancel=None, on_wait=None):
     """Restore's job: only the confirmed snapshot (`confirmed`) or run id. Never past a traceback."""
     try:
-        return reposition.restore(settings, progress=progress, wait=None, cancel=cancel, on_wait=on_wait,
-                                  confirmed=confirmed, run=run)
+        with anki(settings):
+            return reposition.restore(settings, progress=progress, wait=None, cancel=cancel, on_wait=on_wait,
+                                      confirmed=confirmed, run=run)
     except Exception as e:
         return {"ok": False, "message": "Nothing was restored.", "problems": [str(e)],
                 "warnings": [], "written": [], "failures": []}

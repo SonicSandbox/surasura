@@ -372,7 +372,7 @@ def test_undo_whose_new_card_you_deleted_gives_the_old_one_back_with_anki_closed
     assert len(wire.writes()) == 3
 
 
-def test_of_a_cards_values_only_its_flag_goes_with_anki_closed(shut):
+def test_of_a_cards_values_only_its_flag_and_its_place_go_with_anki_closed(shut):
     """`setSpecificValueOfCard` reaches a card's whole schedule: here only what a writer opened."""
     wire = shut({"setSpecificValueOfCard": [True], "multi": [{"result": [True], "error": None}]})
     _press(action="setSpecificValueOfCard", card=1001, keys=["flags"], newValues=[0])

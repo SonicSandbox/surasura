@@ -200,7 +200,8 @@ def _write_positions(url, batch):
     (`_REPOSITION_NATIVELY`): later requests go that way at once. Remembered, and answered "unsupported action" for
     every card (plain AnkiConnect back at that address), the address is forgotten and the request sent the plain way.
     """
-    remembered = url in _REPOSITION_NATIVELY
+    # (With Anki closed Torii answers, not the add-on remembered at `url`: the plain way, and nothing forgotten.)
+    remembered = url in _REPOSITION_NATIVELY and not _core.writes_shut()
     written, failures, protected = [], [], []
     if remembered:
         protected = list(batch)

@@ -128,10 +128,12 @@ READ_ACTIONS = frozenset({
 # action comes in here with its writer and its test, never before.
 SHUT_WRITES = frozenset({
     "changeDeck",                                                       # cards moved to a deck (`connect/decks`)
-    "suspend", "unsuspend", "setSpecificValueOfCard",                   # a pair put away, a swap undone (`connect/swap`)
+    "suspend", "unsuspend", "setSpecificValueOfCard",                   # a pair put away, a swap undone (`connect/swap`);
+                                                                        # *Card order* and its Undo (`junban_view`)
     "updateNoteFields", "addTags", "removeTags", "storeMediaFile", "deleteMediaFile",       # ... one made in place
 })
-SHUT_CARD_KEYS = frozenset({"flags"})       # of a card's values (`setSpecificValueOfCard` reaches its whole schedule)
+SHUT_CARD_KEYS = frozenset({"flags", "due"})        # of a card's values (`setSpecificValueOfCard` reaches its whole
+                                            # schedule); `due` a new card's place alone: Torii refuses any other's
 SHUT_WRITE_S = 60               # a write's time there, at least: Torii may wait 12 s for Anki and 20 s for a sync first
 
 

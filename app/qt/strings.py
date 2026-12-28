@@ -125,8 +125,8 @@ ITEM_MENU = {
     "pin": ("Study its cards first", "Its cards come first in your Anki order"),
     "unpin": ("Done with its cards", "Its cards go back to their place in your order"),
     "type": ("What is it?", "Say what it is: its words, its icon and how it counts follow"),
-    "split": ("Split here…", "Make the episodes after this point a part of its own (one Undo joins them back)"),
-    "join": ("Join with…", "Join another part of the same title to this one, in episode order"),
+    "split": ("Split here…", "Make what comes after this point a part of its own (one Undo joins it back)"),
+    "join": ("Join with…", "Join another part of the same title to this one, in order"),
     "cover": ("Change cover…", "Choose the picture it shows"),
     # Kura-AB3 A2 (PROVISIONAL): a book lined up with its audiobook after some of its cards were made
     # Kura-TX (PROVISIONAL; the audit's ask 2): any book's row names its audiobook up front
@@ -193,12 +193,10 @@ ITEM_SPLIT_AFTER_TIP = "Split it after {ep}: {rest} becomes a part of its own"
 ITEM_SPLIT_HERE = "Split here (after {ep})"
 ITEM_SPLIT_DONE = "Split {title}: {rest} is a part of its own"
 ITEM_JOIN_PART = "{range} · {where}"
-ITEM_JOIN_PART_TIP = "Join {range} to this part, in episode order"
+ITEM_JOIN_PART_TIP = "Join {range} to this part, in order"
 ITEM_JOIN_WHERE = {"now": "#{n} in Current", "soon": "#{n} in Current (Soon)", "goal": "in Goal",
                    "graduated": "in Finished", "arrivals": "in New arrivals"}
 ITEM_JOINED = "Joined {range}"
-ITEM_RANGE = "Ep {a}–{b}"
-ITEM_RANGE_ONE = "Ep {a}"
 ITEM_RANGE_FILES = "{n} files"
 ITEM_PINNED = "{title}: its cards come first"
 ITEM_UNPINNED = "{title}: done with its cards"
@@ -214,7 +212,7 @@ ITEM_REMOVE_BOOK_ONLY = "Only this row's {k} parts"
 ITEM_REMOVE_BOOK_ONLY_TIP = "Remove just the parts in this row; the rest of the book stays"
 SEAM_LABEL = "✂ Split here"
 SEAM_TIP = "✂ Split here\n• Click to make {rest} a part of its own"
-JOIN_LABEL = "Join as one show"                  # only after the hand holds on the part (`item_menu.JOIN_REST_MS`)
+JOIN_LABEL = "Join as one"                       # only after the hand holds on the part (`item_menu.JOIN_REST_MS`)
 # LM11b G2: another show dropped on a show once the hand rests on it (`item_menu.JOIN_REST_MS`): one row of both
 JOIN_GROUP_LABEL = "Drop to group"
 ITEM_GROUPED_WITH = "Grouped {other} with {title}"

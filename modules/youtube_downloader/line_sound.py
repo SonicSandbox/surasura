@@ -14,7 +14,8 @@ kept (`app.line_sounds`), so any of its lines plays. Qt-free.
   order, one at a time, PAUSE_S apart; on the scheduler's turn (`gentle.hold(KIND)`), never beside a YouTube run or a
   Generate, never on a metered connection, never yt-dlp's first download. A ▶ or a learner's own YouTube run stops the
   one under way at once; it comes again. It never lets a sound go that is still in NOW, nor
-  a line Ukai recorded: full, it stops. YouTube's bot check or no
+  a line Ukai recorded: full, it stops. A sound it had no room for is asked for again only once it would fit, the
+  titles after it meanwhile. YouTube's bot check or no
   internet: it looks again LOOK_S on, which asks YouTube nothing while the hold runs. FAILS_MOST videos in a row
   turned away: REST_S of quiet.
 - **A video just heard** (`hearing.py`) had its sound here already: kept (`keep_heard`), never fetched twice.
@@ -145,6 +146,7 @@ def _run(fetch, settings, transcript, stays=(), yields=lambda: False):
             lines = core.fetch_captions(here, video, language, should_stop=stop, below=below)
         if line_sounds.keep_in_room(language, video, sound, lines, stays=() if fetch.pressed else stays,
                                     recordings=fetch.pressed) is None:
+            line_sounds.too_large(language, video, os.path.getsize(sound))
             raise core.Unfetched(NO_ROOM)
     except core.Unfetched as u:
         fetch.why, fetch.say = u.kind, u.say
@@ -238,7 +240,8 @@ FETCHED, FAIL, WAIT, LATER, FULL = "fetched", "fail", "wait", "later", "full"
 
 def wanted(language, now=None):
     """The YouTube titles in NOW whose sound isn't kept, in the study order -> ([(the transcript's file, the video)],
-    every one of NOW's as the store names it: what stays). None: the library can't be read now."""
+    every one of NOW's as the store names it: what stays, a title whose file is away just now too). None: the library
+    can't be read now."""
     from app import library_store
     now = time.time() if now is None else now
     data_dir = path_utils.get_data_path(language)
@@ -248,20 +251,22 @@ def wanted(language, now=None):
     if store is None:
         return None
     with store:
-        rels = [rel for (rel,) in store.conn.execute(
-            "SELECT rel_path FROM items WHERE tier = 'now' AND source_type = 'youtube' AND availability = 'available' "
-            "ORDER BY ord, id")]
+        rels = store.conn.execute("SELECT rel_path, availability FROM items WHERE tier = 'now' AND source_type = 'youtube' "
+                                  "ORDER BY ord, id").fetchall()
     try:
         there = set(os.listdir(line_sounds.root()))
     except OSError:
         there = set()
-    out, stays = [], set()
-    for rel in rels:
+    out, stays, seen = [], set(), set()
+    for rel, availability in rels:
         video = video_of(rel)
-        name = f"{language}-{video}"
-        if video is None or name in stays:
+        if video is None:
             continue
+        name = f"{language}-{video}"
         stays.add(name)
+        if availability != "available" or name in seen:
+            continue
+        seen.add(name)
         if name + ".json" in there:                             # (kept, or a note of why it couldn't be)
             if line_sounds.path_of(language, video):
                 continue
@@ -304,11 +309,19 @@ def attempt(settings, registry, hold=None, metered=None):
     if not found or not found[0]:
         return LATER
     titles, stays = found
-    title = next((t for t in titles if not youtube_hold.backed_off(t[1]) and _says(t[0])), None)
+    title, large = None, False
+    for path, video in titles:
+        if youtube_hold.backed_off(video) or not _says(path):
+            continue
+        need = line_sounds.record(language, video).get("bytes") or 0        # (it was here once and found no room)
+        if line_sounds.room(max(ROOM_S, need), stays=stays, recordings=False):
+            title = path, video
+            break
+        if need <= ROOM_S:
+            return FULL
+        large = True
     if title is None:
-        return LATER
-    if not line_sounds.room(ROOM_S, stays=stays, recordings=False):
-        return FULL
+        return FULL if large else LATER
     fetch, new = _claim(language, title[1], False)
     if not new:
         return WAIT                                             # (a ▶ is fetching it)

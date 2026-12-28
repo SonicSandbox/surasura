@@ -5,7 +5,8 @@ line's is the recording 鵜 Ukai made for its card, kept once the card is made (
 
 - **Kept** in `<local data>/line-sounds/`: `<language>-<video id>.<ext>`, one whole sound a video (never clips), and
   `<language>-<video id>.json` beside it — the video's id as YouTube writes it, its lines' finer times when its
-  transcript has none (`lines`), or why it couldn't be had (`failed`). Derived data: never the library's, never synced,
+  transcript has none (`lines`), or why it couldn't be had (`failed`), or how long it was when no room was left for it
+  (`bytes`). Derived data: never the library's, never synced,
   never a card's sound; the folder may be deleted at any time.
 - **A recorded line** (LINE-SOUND 2): `<language>-<site>-<video id>.<start ms>-<end ms>.webm`, a file a recording, its
   place in the video in its name and nothing beside it. Found by the video and the time (`recorded`), never by the
@@ -191,10 +192,20 @@ def recorded(path, language, texts, script="asis"):
 
 def failed(language, video, kind):
     """The video's sound couldn't be had (`kind`: `downloader.Unfetched`'s): noted, so the background asks later."""
+    _note(language, video, failed=kind)
+
+
+def too_large(language, video, nbytes):
+    """The video's sound, `nbytes` long, was here and found no room: noted, so the background asks for it again only once
+    it would fit."""
+    _note(language, video, bytes=nbytes)
+
+
+def _note(language, video, **why):
     with _LOCK:
         if path_of(language, video) is None:
             os.makedirs(root(), exist_ok=True)
-            _write(_stem(language, video) + ".json", {"id": video, "at": int(time.time()), "failed": kind})
+            _write(_stem(language, video) + ".json", {"id": video, "at": int(time.time()), **why})
 
 
 def _kept():

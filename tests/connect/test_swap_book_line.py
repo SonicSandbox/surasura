@@ -405,9 +405,14 @@ def test_a_word_the_dictionary_lacks_is_answered_once_and_never_looked_at_again(
         swap._set(ledger, row["id"], why=swap.TRIED)
         assert swap.due(ledger, lang), "another reason's wait is over by then"
         swap._set(ledger, row["id"], why=why)
+        assert after["tried_at"] and [w["no_at"] for w in swap.status_of(ledger.conn, lang)["waits"]] == [1], \
+            "when it was answered: a second no says its card again"
         from app.services import needs
         [card] = needs._swap_entries({"swaps": {"made": [], "waits": [dict(after, word="春樹")]}}, frozenset())
         assert "dictionary has no entry" in card.lines[0].text and "once a new episode" not in card.say
+        [first, same, again] = [needs._swap_entries({"swaps": {"made": [], "waits": [dict(after, no_at=at)]}}, frozenset())[0].key
+                                for at in (5, 5, 6)]
+        assert first == same != again, "asked again and answered no again: said again, though its card was OK'd"
         both = [dict(after, word="春樹"), dict(after, id=99, word="図書館", why=swap.NOT_FOUND)]
         [card] = needs._swap_entries({"swaps": {"made": [], "waits": both}}, frozenset())
         assert "isn't tried again" in card.say and "once a new episode" in card.say

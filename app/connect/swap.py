@@ -2605,7 +2605,7 @@ def status_of(conn, language, newest=5):
     """The window's record (Connect's status, *Needs you*): {"made": [{"id", "word", "at", "kind", "kind_why", "by"}]
     (the newest made swaps not undone, newest first; `by` who asked: the flag, the journey, *Bad card* — FS-2's words),
     "waits": [{"id", "word", "why"}] (the asks with no other line, each with why: `sentences.why_none`'s, TRIED, or
-    NO_LINE from before NEEDS-FIX), "pairs": [{"id", "word"}] (SWAP-KEEP s4: the mend's pairs, `pairs_of`)} —
+    NO_LINE from before NEEDS-FIX; NO_DEFINITION with `no_at`, when it was answered), "pairs": [{"id", "word"}] (SWAP-KEEP s4: the mend's pairs, `pairs_of`)} —
     read-only on `conn`."""
     try:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'swaps'").fetchone():
@@ -2618,8 +2618,9 @@ def status_of(conn, language, newest=5):
             f"SELECT id, {shown}, updated_at, {kinds}, by FROM swaps WHERE language "
             "= ? AND state = ? AND by != ? " + ("AND kind_why IS NOT ? " if "kind_why" in have else "") + "ORDER BY id DESC LIMIT ?",
             (language, MADE, BY_CHOSEN) + ((CARDED,) if "kind_why" in have else ()) + (int(newest),))]    # dup-a's done: no swap
-        waits = [{"id": r[0], "word": r[1], "why": r[2]} for r in conn.execute(
-            f"SELECT id, {shown}, why FROM swaps WHERE language = ? AND state = ? ORDER BY id", (language, WAITS))]
+        waits = [{"id": r[0], "word": r[1], "why": r[2], **({"no_at": int(r[3])} if r[2] == NO_DEFINITION and r[3] else {})}
+                 for r in conn.execute(f"SELECT id, {shown}, why, tried_at FROM swaps WHERE language = ? AND state = ? "
+                                       "ORDER BY id", (language, WAITS))]
         pairs = pairs_of(conn, language)
     except Exception:
         return {"made": [], "waits": [], "pairs": []}

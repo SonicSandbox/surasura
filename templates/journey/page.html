@@ -2825,7 +2825,7 @@ async function pickLine(k, id = curWordId(), choose = false) {   // ⇄ for a ca
   const off = !live() && pickOff(id, w, k);
   if (off) { toast(`${w[0]}: ${off[0].toLowerCase()}${off.slice(1)}.`); return; }   // no one to answer it now: never kept
   const src = srcOf(id, ln[1]), lid = lineId(ln, src), key = askKey(w[0], lid), had = ASKS.get(key);
-  const again = !!had && had.state === "pending" && had.retry && !had.send;   // 19c: its card waits for Connect's next start
+  const again = !!had && (had.state === "pending" || had.state === "waits" && !choose) && had.retry && !had.send;   // 19c: its card waits for Connect's next start, or for this press alone
   if (had && had.state !== "made" && !again && (choose || had.state !== "chosen")) return;   // this line's already: one press, one ask (its tag says what it waits for)
   const mine = { state: route === "line/choose" && !askedFor(w[0]) ? "chosen" : "pending", why: "", word: w[0], send: true, was: openAsks(w[0]) };
   if (had && !mine.was.some(([k]) => k === key)) mine.was.push([key, had]);

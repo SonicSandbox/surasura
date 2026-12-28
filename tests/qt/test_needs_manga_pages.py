@@ -417,6 +417,19 @@ def test_a_rows_cross_takes_that_folder_off_for_good_and_undo_brings_it_back(pag
     assert gone.label in toasts[0][0] and gone.key not in service.read_hidden(ny.language)
 
 
+def test_a_cross_pressed_while_its_press_still_looks_starts_no_reading(page):
+    """Why: *Read its pages*, then ✕ before the look had answered: the folder said to be no manga was read all the same."""
+    got, _win, ny = page
+    looks, ready = threading.Event(), ny.pages_pressed
+    ny.pages_pressed = lambda *a: looks.wait(5) and ready(*a)
+    _button(ny).click()
+    _drop(ny).click()
+    looks.set()
+    wait_until(lambda: got["read"], 0.3)
+    assert not got["read"] and not ny.reading
+    got["release"].set()
+
+
 def test_the_last_rows_cross_takes_the_card_with_it(page):
     got, _win, ny = page
     got["release"].set()

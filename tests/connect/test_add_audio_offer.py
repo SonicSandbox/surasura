@@ -708,6 +708,25 @@ def test_the_pressed_line_says_what_runs_or_what_it_waits_for(book, fake_miner, 
     assert _line_of(path) == (offer["say"], ("add_audio", "dismiss")), "it ended with no line-up: asked again"
 
 
+@pytest.mark.parametrize("job, said", [
+    ({"state": "mining", "reason": None}, runner.ADD_AUDIO_MINING),
+    ({"state": "waiting", "reason": runner.LINING_UP_STOPPED}, runner.ADD_AUDIO_NEXT),
+    ({"state": "waiting", "reason": runner.STOPPED_BY_YOU}, runner.ADD_AUDIO_NEXT)])
+def test_the_pressed_line_never_says_what_isnt_so(tmp_path, monkeypatch, job, said):
+    """Why: its part being mined with no line-up said *starting*; stopped and pressed again, the question stood there as
+    if nothing had been pressed, until Connect took it up."""
+    from app.connect import status
+    monkeypatch.setattr(status, "_still_asked", lambda *a: True)
+    with Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+        ledger.queue("ja", 7, "ask", 1)
+        ledger.set_state(ledger.job("ja", 7)["id"], job["state"], reason=job["reason"])
+        for pressed_at, shown in (("2099-01-01T00:00:00Z", True), ("2001-01-01T00:00:00Z", job["state"] == "mining")):
+            ledger.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (f"{runner.ADD_AUDIO_ASKED}ja:x", json.dumps(
+                {"item": 5, "part": 7, "title": STAR, "pressed_at": pressed_at})))
+            line = status._lining(ledger.conn, "ja", 5, [dict(job, item=7, kind="ask")])
+            assert (said in line.get("lining", "")) == shown, (pressed_at, line)
+
+
 def test_an_ask_taken_back_leaves_the_question_and_its_button(book, tmp_path):  # noqa: F811
     """Why: the toast's Undo takes the ask back; the line must not say *it comes next* for good — nor go back to its
     question while the ask stands (Connect paused, or not started yet)."""
@@ -718,7 +737,7 @@ def test_an_ask_taken_back_leaves_the_question_and_its_button(book, tmp_path):  
         ledger.conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (
             f"{runner.ADD_AUDIO_ASKED}ja:x", json.dumps({"item": 5, "part": first, "title": STAR,
                                                          "pressed_at": "2026-12-28T01:00:00Z"})))
-        at = datetime.datetime(2026, 12, 28, 1, 1, tzinfo=datetime.timezone.utc)
+        at = datetime.datetime(2026, 12, 28, 1, 0, 20, tzinfo=datetime.timezone.utc)
         assert status._lining(ledger.conn, "ja", 5, [], now=at)["part"] == first
         later = at + datetime.timedelta(minutes=5)
         with book["steps"]._open("ja") as store:
@@ -729,4 +748,9 @@ def test_an_ask_taken_back_leaves_the_question_and_its_button(book, tmp_path):  
             assert status._lining(ledger.conn, "ja", 5, [], now=later)["part"] == first, "the newest press"
             store.ask_mining([first], asked=False)
             assert status._lining(ledger.conn, "ja", 5, [], now=later) == {}
+            store.ask_mining([first])           # (an ask of before the press: the Undo puts that one back)
+            ledger.conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (f"{runner.ADD_AUDIO_ASKED}ja:b", json.dumps(
+                {"item": 5, "part": first, "title": STAR, "pressed_at": "2099-01-01T00:00:00Z"})))
+            late = datetime.datetime(2099, 1, 1, 0, 1, tzinfo=datetime.timezone.utc)
+            assert status._lining(ledger.conn, "ja", 5, [], now=late) == {}
         assert status._lining(ledger.conn, "zh", 5, [], now=at) == {}

@@ -497,7 +497,8 @@ def swaps_state(lang, since_ns, app):
     (Connect making its card now), `waits` (no line can make it: Needs you's reason and words) or `made` (made since
     the page's render from the line pressed: the page marks that line its card's). A pending one whose card waits for
     Connect's next start (`ASK_NEXT_START`) also says `retry`: True (19c) — the page lets a press again through, and the
-    door answers the ask still open and tries Connect's start again (F4, `_start_connect`). [] when there are none;
+    door answers the ask still open and tries Connect's start again (F4, `_start_connect`); so does one that waits for a
+    press alone (no dictionary entry: `swap._move`). [] when there are none;
     raises when the record can't be read now (left out: the page keeps what it shows)."""
     from app import settings_manager
     from app.connect import ledger as ledger_mod, online, swap
@@ -530,7 +531,7 @@ def swaps_state(lang, since_ns, app):
             else:
                 why = ASK_SOON if running else ASK_NEXT_START
         row = {"id": r["id"], "word": r["word"], "line": r["line"], "state": state, "why": why}
-        if why == ASK_NEXT_START:
+        if why == ASK_NEXT_START or r["state"] == swap.WAITS and r["why"] == swap.NO_DEFINITION:     # (only a press asks again)
             row["retry"] = True                 # 19c: a press again is let through — F4's retry of Connect's start
         out.append(row)
     return out

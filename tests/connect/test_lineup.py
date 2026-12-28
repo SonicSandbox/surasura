@@ -1207,9 +1207,11 @@ def test_a_poor_line_up_is_never_handed_to_the_pick(paired, fake_miner):
     assert got["lineup"] is None and "grade C" in got["line"] and got["item_id"] == paired["item"]
 
 
-@pytest.mark.parametrize("stage, done, shown", [(1, 7, "1.8%"), (1, 50, "12%"), (3, 50, "62%"), (4, 100, "99%")])
+@pytest.mark.parametrize("stage, done, shown", [(1, 7, "3.5%"), (1, 90, "45%"), (2, 50, "50%"), (3, 50, "75%"),
+                                               (4, 100, "99%")])
 def test_a_line_up_says_how_far_all_of_it_is(stage, done, shown):
-    """Why: *file 1 of 2* stood still for hours on a laptop while it went on."""
+    """Why: *file 1 of 2* stood still for hours on a laptop while it went on. By the listening, as the time left is: one
+    file nearly heard said *45% · about an hour left*."""
     state = lineup.with_progress({}, {"stage": stage, "stages": 4, "done": done, "total": 100}, now=1000.0)
     assert lineup.how_far(state) == f" · {shown}" and (state["file"], state["of"]) == ((stage + 1) // 2, 2)
 

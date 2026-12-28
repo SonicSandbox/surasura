@@ -207,12 +207,12 @@ ADD_AUDIO_WAIT = ("「{title}」 has its audiobook now. Line them up, so the car
                   "narrator's voice? It can take many hours.")   # (PROVISIONAL words)
 # ... once pressed, what that line says in place of its question (`status._lining`; PROVISIONAL words)
 ADD_AUDIO_NEXT = LINING_UP + " it comes next"
-ADD_AUDIO_START = LINING_UP + " starting"
 ADD_AUDIO_TURN = LINING_UP + " after the cards being made now"
 ADD_AUDIO_HELD = "Its audiobook isn't lined up yet. {why}"
+ADD_AUDIO_MINING = "Its first part's cards are being made now."     # (without its line-up, or begun before the press)
 ADD_AUDIO_ANSWER = "it waits for your answer about Anki Miner's speech model, on this page."
 ADD_AUDIO_LONG = " · it can take many hours"
-ADD_AUDIO_UNREAD_S = 180        # an ask not read by then: is it still asked, or was it undone (the question again)?
+ADD_AUDIO_UNREAD_S = 30         # an ask not read by then: is it still asked, or was it undone (the question again)?
 ADD_AUDIO_WAITING, ADD_AUDIO_LINED, ADD_AUDIO_GONE = "waiting", "lined", "gone"   # the record's stage: offered
 # before its line-up / after / it can't be lined up any more (its line fixed)
 NO_AUDIOBOOK, DISMISSED = "none", "dismissed"     # *Mine without audio*; the card dismissed

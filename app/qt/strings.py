@@ -1962,7 +1962,7 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     # Kantan-SL (PROVISIONAL): Swap, said
     "undo_swap": ("Undo", "Delete the new card (Surasura keeps a copy) and put the old card back in your reviews"),
     "leave_swap": ("OK", "Keep the new card"),
-    "leave_swap_wait": ("OK", "They keep waiting for another sentence; this asks again for a new one"),
+    "leave_swap_wait": ("OK", "Take this off the list; it comes back when another word has no new card"),
     # AUTO-SAY (PROVISIONAL): Automatic moved the level, said
     "auto_ok": ("OK", "Automatic keeps choosing your level; this says so again when it moves"),
     "auto_level": ("Level…", "Choose your level yourself, or switch Automatic off, in Settings › Level"),
@@ -2178,7 +2178,7 @@ NEEDS_OLD_KEPT = "OK · they all stay deleted"
 NEEDS_SWAP_UNDONE = "Undone · the new card is gone and the old one is back in your reviews"     # Kantan-SL (PROVISIONAL)
 NEEDS_SWAP_NOT_UNDONE = "Not undone: {why}"
 NEEDS_SWAP_LEFT = "OK · the new card stays"
-NEEDS_SWAP_WAIT_LEFT = "OK · they wait for another sentence"
+NEEDS_SWAP_WAIT_LEFT = "OK · off the list"
 NEEDS_AUTO_OK = "OK · Automatic keeps choosing your level"          # AUTO-SAY (PROVISIONAL)
 NEEDS_SWAP_SAME_UNDONE = "Undone · the card has its old sentence back"                      # FS-2 (PROVISIONAL)
 NEEDS_SWAP_SAME_LEFT = "OK · the new sentence stays"

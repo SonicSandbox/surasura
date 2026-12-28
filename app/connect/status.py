@@ -549,20 +549,18 @@ def _lining(conn, lang, item, jobs, now=None):
     if rec is None:
         return {}
     job = next((j for j in jobs if j["item"] == rec["part"] and j["kind"] != book.SWAP), None)
-    if job is None:
+    if job is None or job["reason"] in (runner.LINING_UP_STOPPED, runner.STOPPED_BY_YOU):   # (stopped, and pressed since?)
         ended = conn.execute("SELECT MAX(updated_at) FROM jobs WHERE language = ? AND item_id = ? AND kind != ?",
                              (lang, rec["part"], book.SWAP)).fetchone()[0]
         old = book.stamp_key(rec["pressed_at"]) <= book.stamp_key(_ago(runner.ADD_AUDIO_UNREAD_S, now))
-        if old and not _still_asked(lang, rec["part"]) or ended and book.stamp_key(ended) >= book.stamp_key(rec["pressed_at"]):
+        if old and not _still_asked(lang, rec["part"], rec["pressed_at"]) or ended and book.stamp_key(ended) >= book.stamp_key(rec["pressed_at"]):
             return {}
         say = runner.ADD_AUDIO_TURN if any(j["state"] in book.IN_FLIGHT for j in jobs) else runner.ADD_AUDIO_NEXT
         say += runner.ADD_AUDIO_LONG
     else:
         why = job["reason"]
-        if why in (runner.LINING_UP_STOPPED, runner.STOPPED_BY_YOU):
-            return {}
-        if job["state"] in book.IN_FLIGHT:
-            say = runner.ADD_AUDIO_START + runner.ADD_AUDIO_LONG
+        if job["state"] in book.IN_FLIGHT:      # (a line-up is a wait, before any card: `runner._pick`)
+            say = runner.ADD_AUDIO_HELD.format(why=runner.ADD_AUDIO_MINING)
         elif why == runner.TURN:
             say = runner.ADD_AUDIO_TURN + runner.ADD_AUDIO_LONG
         elif not why:
@@ -579,9 +577,9 @@ def _lining(conn, lang, item, jobs, now=None):
             "paused": title + runner.ADD_AUDIO_HELD.format(why=runner.PAUSED)}
 
 
-def _still_asked(lang, item_id):
-    """Does the library still hold the learner's *Mine now* on `item_id` (its toast's Undo takes it back)? One that
-    can't be read just now: yes, as it was."""
+def _still_asked(lang, item_id, pressed_at):
+    """Does the library still hold the *Mine now* on `item_id` that the press at `pressed_at` asked (its toast's Undo puts
+    an older ask back, or none)? One that can't be read just now: yes, as it was."""
     db = _store_path(lang)
     try:
         conn = sqlite3.connect(pathlib.Path(db).as_uri() + "?mode=ro", uri=True, timeout=1.0, isolation_level=None)
@@ -591,7 +589,7 @@ def _still_asked(lang, item_id):
             conn.close()
     except Exception:
         return True
-    return row is not None and row[0] is not None
+    return row is not None and row[0] is not None and book.stamp_key(row[0]) >= book.stamp_key(pressed_at)
 
 
 def _ago(seconds, now=None):

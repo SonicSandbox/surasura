@@ -457,8 +457,9 @@ STRINGS = {
     # UXDEBT-CONNECT 8 (FRICTION-SETTINGS, PROVISIONAL): never "your next Generate" — it runs by itself
     "swap_waits_say": ("Each new card is made once a new episode or book says its word again, or once your library "
                        "is read again."),
-    "swap_waits_say_never": "No other sentence can help: nothing more is tried.",    # (every word: no dictionary entry)
-    "swap_waits_say_some": ("A word with no entry isn't tried again. Another's card is made once a new episode or book says "
+    "swap_waits_say_never": ("No other sentence can help. Once Anki Miner has a dictionary with it, press ⇄ in the "
+                             "journey again."),      # (every word: no dictionary entry)
+    "swap_waits_say_some": ("A word with no entry isn't tried again by itself. Another's card is made once a new episode or book says "
                             "it again, or once your library is read again."),
     # NEEDS-FIX (PROVISIONAL): each word's own reason (Connect's `sentences.why_none`, Swap's TRIED)
     "swap_waits_line": "「{word}」: {why}",
@@ -2034,7 +2035,8 @@ def _swap_entries(connect, seen, answered=frozenset()):
                          say=say, data={"id": int(made["id"]), "word": made.get("word"), "why": why}))
     waits = list(swaps.get("waits") or ())
     if waits:
-        key = f"{SWAP_WAITS}:" + ",".join(str(w["id"]) for w in waits)
+        # (one tried again on a press and answered no again: said again)
+        key = f"{SWAP_WAITS}:" + ",".join(f"{w['id']}@{w['no_at']}" if w.get("no_at") else str(w["id"]) for w in waits)
         if key not in answered:
             title = (STRINGS["swap_waits_title"].format(word=waits[0].get("word") or "") if len(waits) == 1 else
                      STRINGS["swap_waits_title_many"].format(n=len(waits)))

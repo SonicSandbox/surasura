@@ -2914,6 +2914,8 @@ class NeedsYou(QObject):
                                         strings.NEEDS_PAGES_MODELS_YES, strings.NEEDS_PAGES_MODELS_YES_TIP)}
 
         def met(answer):
+            if line.key in self._hidden_now:                 # its ✕ pressed meanwhile
+                return
             if answer == manga_pages.READY:
                 self._read_pages(entry, line, volume, lang, root)
             elif answer in asks:

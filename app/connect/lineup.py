@@ -321,7 +321,7 @@ PACE_FROM_S, PACE_FROM = 1200, 0.02     # ... and said after this long, and this
 
 def with_progress(state, progress, now=None):
     """The state with what Anki Miner's `progress` (two stages an audio file, listening then lining up) says: `file` of
-    `of`, `share` (all of it, 0 to 1) and what its pace is measured from (`how_far`)."""
+    `of`, `heard` (all of it, 0 to 1) and what its pace is measured from (`how_far`)."""
     now = time.time() if now is None else now
     stages, stage = progress["stages"], max(1, progress["stage"])
     files, part = max(1, stages // 2), min(1.0, (progress.get("done") or 0) / (progress.get("total") or 100))
@@ -329,16 +329,15 @@ def with_progress(state, progress, now=None):
     if state.get("heard_at") is None or not 0 <= now - state["heard_at"] <= PACE_GAP_S or \
             now - (state.get("started") or 0) < PACE_GAP_S:
         state = dict(state, pace_at=now, pace_heard=heard)
-    return dict(state, file=min(files, (stage + 1) // 2), of=files, share=min(0.99, (stage - 1 + part) / stages),
-                heard=heard, heard_at=now)
+    return dict(state, file=min(files, (stage + 1) // 2), of=files, heard=heard, heard_at=now)
 
 
 def how_far(state):
     """What a running line-up's line says after its file (the one place of these words): how much of all of it is done,
     and how long the rest takes at its own pace so far — nothing while there is too little to go by."""
-    if state.get("share") is None:
+    if state.get("heard") is None:
         return ""
-    share = state["share"] * 100
+    share = min(99, state["heard"] * 100)
     said = f" · {share:.1f}%" if share < 10 else f" · {int(share)}%"
     took = state["heard_at"] - state["pace_at"]
     went = state["heard"] - state["pace_heard"]

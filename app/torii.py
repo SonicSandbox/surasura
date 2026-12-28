@@ -109,15 +109,16 @@ def runs(entry):
 
 
 def start(entry):
-    """Start it: no window, on its own (it goes on when Surasura ends). Raises OSError."""
-    from app.connect import open_anki               # (the environment of a program that isn't Surasura's own)
+    """Start it: no window, on its own (it goes on when Surasura ends), below normal as every background child. Raises
+    OSError."""
+    from app.connect import open_anki, power        # (the environment of a program that isn't Surasura's own)
     options = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True,
                    env=open_anki.environment(), cwd=os.path.dirname(entry["cli"]) or None)
     flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
     try:
-        subprocess.Popen([entry["cli"], "serve"], creationflags=flags | open_anki.CREATE_BREAKAWAY_FROM_JOB, **options)
+        power.popen_below_normal([entry["cli"], "serve"], creationflags=flags | open_anki.CREATE_BREAKAWAY_FROM_JOB, **options)
     except OSError:                                 # a job that forbids breaking away: it lives as long as this one's
-        subprocess.Popen([entry["cli"], "serve"], creationflags=flags, **options)
+        power.popen_below_normal([entry["cli"], "serve"], creationflags=flags, **options)
 
 
 def ready(report, language):

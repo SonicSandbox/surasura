@@ -243,6 +243,7 @@ def test_its_start_is_its_program_without_a_window(monkeypatch):
     torii.start(entry)
     (args, options), = said
     assert args == [entry["cli"], "serve"] and options["creationflags"] & torii.subprocess.CREATE_NO_WINDOW
+    assert options["creationflags"] & torii.subprocess.BELOW_NORMAL_PRIORITY_CLASS, "a background sync's child"
     assert not [k for k in options["env"] if k.startswith(("_PYI", "_MEI", "PYTHON"))], "never this program's runtime"
 
 

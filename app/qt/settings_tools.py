@@ -38,7 +38,7 @@ from app.qt import settings_frame as frame
 from app.qt import settings_tools_strings as T
 from app.qt.settings_page import HelpMark, Slab, _alive
 from app.services import press as press_service
-from app.services import tools_shelf, tools_space
+from app.services import tools_shelf, tools_space, window_idle
 from app.services.tools_shelf import APPS, AWAY, HERE, NEEDS, SMALL
 
 # Each tool's catalog rows (the `tools` chapter), in its panel in the catalog's order. A row of the chapter not named
@@ -1082,7 +1082,8 @@ class ToolsSlab(Slab):
         bridge.run_in_worker(tsubasa_version, then=self._tsubasa,
                              failed=lambda info: applog.log("settings", f"tsubasa's version: {info[1]}"))
         bridge.run_in_worker(torii_version, then=lambda version: self.set_fact("torii", version),
-                             failed=lambda info: applog.log("settings", f"Torii: {info[1]}"))
+                             failed=lambda info: applog.log("settings", f"Torii: {info[1]}"),
+                             tier=window_idle.T1)
         self._want_voices()
         self._hear_owners()
         self._want_space()

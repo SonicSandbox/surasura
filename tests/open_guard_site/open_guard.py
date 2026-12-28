@@ -91,13 +91,16 @@ def viewer(command):
 
 
 def real_service(command):
-    """Whether a child's command starts torii's program, or its source by `-m torii`, from anywhere but this run's temp
-    folder (a test's stand-in): a real one answers from the user's own Anki collection, and writes to it."""
+    """Whether a child's command starts torii's program (itself, or through a shell), or its source by `-m torii`, from
+    anywhere but this run's temp folder (a test's stand-in): a real one answers from the user's own Anki collection, and
+    writes to it."""
     program, rest = _words(command)
-    name = os.path.splitext(os.path.basename(program))[0].lower()
-    if name.startswith("torii"):
-        return not _throwaway(program)
-    return any(a == "-m" and b.split(".")[0] == "torii" for a, b in zip(rest, rest[1:]))
+    names = [program]
+    if os.path.splitext(os.path.basename(program))[0].lower() in ("cmd", "powershell", "pwsh"):
+        names += [w.strip("\"'") for word in rest for w in word.split()]
+    if any(os.path.basename(n).lower().startswith("torii") and not _throwaway(n) for n in names):
+        return True
+    return "-mtorii" in rest or any(a == "-m" and b.split(".")[0] == "torii" for a, b in zip(rest, rest[1:]))
 
 
 # Surasura's own code in a child's command (the harness's Anki check reads the same rule).

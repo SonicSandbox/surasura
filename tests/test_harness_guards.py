@@ -864,12 +864,22 @@ def test_no_child_of_a_marked_test_reaches_the_service(service):
     r'"C:\無い\Houseki\Torii\torii-engine.exe"',
     [sys.executable, "-m", "torii", "serve"],
     [sys.executable, "-I", "-m", "torii.host"],
+    [sys.executable, "-mtorii", "serve"],
+    ["cmd", "/c", r"C:\無い\Houseki\Torii\torii.exe", "serve"],
+    ["cmd", "/c", r'"C:\無い\Houseki\Torii\torii.exe" serve'],
 ])
-def test_the_real_service_is_never_started_as_a_child(command):
-    done = subprocess.run(command, capture_output=True)
+def test_the_real_service_is_never_started_as_a_child(command, tmp_path):
+    # (fenced into this test's folder by its own switch besides: with the guard broken, one that is there opens nothing)
+    fenced = dict(os.environ, TORII_ONLY_UNDER=str(tmp_path), TORII_HOME=str(tmp_path))
+    done = subprocess.run(command, capture_output=True, env=fenced, timeout=60)
     assert done.returncode == 0 and done.stderr == b"", "started as a Python that does nothing in its place"
     missing, lines = _claimed(["a real Anki service started as a child "])
     assert missing == [], lines
+
+
+def test_a_file_that_only_carries_the_name_is_started():
+    done = subprocess.run([sys.executable, "-c", "print('ok')", "torii.json"], capture_output=True, text=True)
+    assert done.stdout.strip() == "ok" and harness_guards._claim_opens() == [], done
 
 
 def test_a_stand_in_for_the_service_in_the_runs_temp_folder_is_started(tmp_path):

@@ -22,6 +22,9 @@ One small state file per Windows user, beside the `anki-writer` lock (`locks.fol
 started, the last write), Anki last seen closed, the last write that changed tomorrow's cards, the last sync and what
 it answered. Written atomically; a lost or unreadable file only starts a new session (one extra sync).
 
+With Anki closed and a writer's route to Torii open (`anki_connect.writes_shut`), nothing here syncs and no session
+starts: Torii syncs around its own writes (T15), and Surasura's next write with Anki open starts a session (S1).
+
 Standard library only, no Tk; every call that talks to Anki runs on a worker.
 """
 
@@ -126,6 +129,9 @@ def before_write(url, wait=None, cancel=None, on_wait=None, locked=False, profil
     A sync that failed (AnkiWeb unreachable, a timeout) starts no session either: the next write tries again, at
     most every S1_RETRY_S, so a write is never held up by a sync that keeps failing. Never raises."""
     try:
+        if anki_connect.writes_shut():              # Anki closed, the writes go to Torii: it syncs around them itself
+            closed_seen()
+            return None
         if profile is None or not locked:
             profile = _profile(url)
         if profile is None:
@@ -208,7 +214,10 @@ def drop_pending():
 
 def wrote(front_changed, settings=None, now=None):
     """After a write (whoever wrote): the session's last write, and — when it changed tomorrow's cards — S3's clock.
-    Returns when the S3 sync is due (wall time), or None (no S3 pending, or "off")."""
+    Returns when the S3 sync is due (wall time), or None (no S3 pending, or "off"). Written with Anki closed, through
+    Torii: neither (Torii's own sync carries it, and the next write with Anki open starts a session)."""
+    if anki_connect.writes_shut():
+        return None
     now = time.time() if now is None else now
     values = {"last_write": now}
     if front_changed:

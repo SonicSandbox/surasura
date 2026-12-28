@@ -144,6 +144,21 @@ def test_a_new_session_after_another_profile_anki_closed_or_an_hour_without_a_wr
     assert anki.syncs == 4
 
 
+def test_written_with_anki_closed_through_torii_asks_for_no_sync_and_the_next_open_write_starts_a_session(anki, clock):
+    """Torii syncs around its own writes. Asked here, its refusal would read as a sync that failed, and hold S1 back."""
+    anki_sync_rule.before_write(URL)
+    clock.at += 60
+    with anki_connect.through(28771, writes=True), anki_connect.writer("a test"):
+        for locked in (True, False):
+            assert anki_sync_rule.before_write(URL, locked=locked, profile="User 1") is None
+        assert anki_sync_rule.wrote(True, SETTINGS) is None
+    state = anki_sync_rule.read_state()
+    assert anki.syncs == 1 and not state.get("s1_failed_at") and not state.get("front_pending")
+    assert anki_sync_rule.sync_if_due(URL, SETTINGS, force=True) == (None, None)
+    clock.at += 60
+    assert anki_sync_rule.before_write(URL) == "synced" and anki.syncs == 2
+
+
 def test_never_during_a_review_and_the_session_waits_for_the_next_write(anki, clock):
     anki.reviewing = True
     assert anki_sync_rule.before_write(URL) is None

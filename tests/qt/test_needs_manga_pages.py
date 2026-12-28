@@ -288,6 +288,49 @@ def test_a_card_made_again_while_its_volume_is_read_still_says_so(page):
     assert wait_until(lambda: _line(ny) == ("二巻: No text yet", ["Read its pages"]), 5), _line(ny)
 
 
+@pytest.mark.parametrize("answer", ({"done": True, "pages": 180, "pages_failed": 0},
+                                    {"done": True, "pages": 180, "pages_failed": 2}, {"has_text": True}))
+def test_a_volume_just_read_says_it_comes_in_never_that_it_has_no_text(page, tmp_path, answer):
+    """Why: the row went back to *No text yet* as the read ended, as if it had failed."""
+    got, _win, ny = page
+    volume = tmp_path / "星の歌 第02巻"
+    volume.mkdir()
+    ny.manga_in([{"path": str(volume), "pages": 180, "outside": False, "root": 7},
+                 {"path": TWO, "pages": 20, "outside": False, "root": 7}])
+    assert wait_until(lambda: any(ln.label == volume.name for ln in entry_of(ny, service.MANGA_RAW).lines), 5)
+    n, held, gather = _named(ny, volume.name), [], ny.refresh
+    _button(ny, n).click()
+    assert wait_until(lambda: got["read"], 5)
+    ny.refresh = lambda *a, **k: held.append(True)              # (the gather after it, held back: what is said meanwhile)
+    (tmp_path / (volume.name + ".mokuro")).write_text("{}", encoding="utf-8")
+    manga_pages._write(ny.language, str(volume), status=manga_pages.DONE)
+    got["answer"] = answer
+    got["release"].set()
+    assert wait_until(lambda: got["said"], 5)
+    assert held and _line(ny, n)[0] == f"{volume.name}: Read. It comes in in a moment"
+    assert "Stop" not in _line(ny, n)[1], "nothing runs any more"
+    reads = len(got["read"])
+    _button(ny, n).click()
+    assert len(got["read"]) == reads, "never read twice"
+    ny.refresh = gather
+    ny.refresh()
+    assert wait_until(lambda: [ln.label for ln in entry_of(ny, service.MANGA_RAW).lines] == ["二巻"], 5)
+    assert wait_until(lambda: not ny.reading, 5), "nothing kept of it"
+
+
+def test_a_volume_read_whose_text_went_again_is_offered_as_before(page):
+    """Why: a row that says *it comes in* with no text beside the volume would wait for ever, its press dead."""
+    got, _win, ny = page
+    n = _named(ny, "二巻")
+    _button(ny, n).click()
+    assert wait_until(lambda: got["read"], 5)
+    got["release"].set()                                        # (done, and no `.mokuro` there)
+    assert wait_until(lambda: got["said"], 5)
+    assert wait_until(lambda: _line(ny, n) == ("二巻: No text yet", ["Read its pages"]), 5), _line(ny, n)
+    _button(ny, n).click()
+    assert wait_until(lambda: len(got["read"]) == 2, 5)
+
+
 def test_a_read_that_breaks_leaves_no_row_saying_it_runs(page):
     got, _win, ny = page
 

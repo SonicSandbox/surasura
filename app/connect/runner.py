@@ -6808,6 +6808,9 @@ class Steps:
         except locks.Busy as e:
             raise Wait(anki_connect.busy_message(e), True, "mining") from None
         except anki_connect.AnkiError as e:
+            if getattr(e, "maybe_added", False):    # in doubt, as Anki Miner's: looked for by the job's tag before it
+                return {"outcomes": [_unsure(w) for w in words], "app": None, "doubt": False,          # is sent again
+                        "deck": getattr(mapping, "deck", None)}
             raise _anki_wait(self.url, "mining", e) from None
         outcome = dict(_unsure(word), outcome="made", note_id=int(note), mined_form=word["word"])
         return {"outcomes": [outcome], "app": None, "doubt": False, "deck": getattr(mapping, "deck", None)}

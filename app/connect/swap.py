@@ -1705,7 +1705,7 @@ def add_new_card(anki, info, rendered, mapping, tags):
                   if isinstance(n, dict) and n.get("noteId") and _values(n).get(mapping.word) == word]
         if before:
             return before[0]                        # an earlier try's note: its answer was lost, never a second card
-        stored = []
+        stored, sent = [], False
         try:
             for name in named:
                 got = writer.store(name, data[name])
@@ -1715,8 +1715,11 @@ def add_new_card(anki, info, rendered, mapping, tags):
                     values = {k: v.replace(name, got) for k, v in values.items()}
             note = {"deckName": mapping.deck, "modelName": info.get("modelName") or mapping.note_type,
                     "fields": values, "tags": [t for t in tags if t], "options": {"allowDuplicate": True}}
+            sent = True
             return int(anki.add_note(note))
-        except BaseException:
+        except BaseException as e:
+            if sent and getattr(e, "kind", None) == "offline":
+                e.maybe_added = True                # no answer came: it may be in Anki, with its clip
             for name in stored:                     # stored for a note Anki didn't take: none left behind
                 try:
                     if not writer.users(name):

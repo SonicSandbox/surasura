@@ -9,7 +9,8 @@ LOOKED = frozenset({"looked", "modules.junban", "modules.irodori", "modules.yout
                     "ukai_on"})
 SETTINGS = {"enable_junban": True, "enable_irodori": False, "enable_youtube_transcripts": True,
             "junban_auto_backfill": True}
-FACTS = {"hato": "1.1.0", "ukai": ({"version": "0.4.2"}, 0), "tsubasa": "0.9.1"}
+FACTS = {"hato": "1.1.0", "ukai": ({"version": "0.4.2"}, 0), "tsubasa": "0.9.1",
+         "torii": "0.1.0"}
 
 
 def test_every_tool_present_and_known_stands_bright_with_its_one_state():
@@ -21,8 +22,16 @@ def test_every_tool_present_and_known_stands_bright_with_its_one_state():
         "anki_miner": (ts.HERE, "installed", ""), "hato": (ts.HERE, "version", "1.1.0"),
         "ukai": (ts.HERE, "version", "0.4.2"), "piyo": (ts.HERE, "ready", ""),
         "card_order": (ts.HERE, "on", ""), "backfill": (ts.HERE, "by_itself", ""),
-        "ai_voice": (ts.HERE, "off", ""), "youtube": (ts.HERE, "on", ""), "tsubasa": (ts.HERE, "version", "0.9.1")}
+        "ai_voice": (ts.HERE, "off", ""), "youtube": (ts.HERE, "on", ""), "tsubasa": (ts.HERE, "version", "0.9.1"),
+        "torii": (ts.HERE, "reads", "")}
     assert ts.needs(shelf) == ()                                     # nothing amber: no *needs you*
+
+
+@pytest.mark.parametrize("found, shows", [("0.1.0", True), ("", True), (None, False)])
+def test_torii_stands_only_where_it_is_found(found, shows):
+    """Nothing in Surasura installs it, so a computer without it sees no dim tile to wonder about."""
+    tile = ts.tiles(SETTINGS, "zh", LOOKED, dict(FACTS, torii=found))["torii"]
+    assert tile == (ts.Tile(True, ts.HERE, "reads", "") if shows else ts.Tile(False, None, "", ""))
 
 
 def test_tools_not_on_this_computer_go_dim_and_say_get():
@@ -70,7 +79,8 @@ def test_before_the_look_answers_a_modules_tool_waits_unshown_and_the_apps_say_n
     """The page's first build: no ctx, no facts. A module's tile never shows then goes; the apps stand without a
     stone or a word (level None) until their read lands; Piyo (inside Surasura) is bright at once."""
     shelf = ts.tiles({}, "ja", frozenset(), {})
-    assert {t for t in ts.TOOLS if not shelf[t].shows} == {"card_order", "backfill", "ai_voice", "youtube", "ukai"}
+    assert {t for t in ts.TOOLS if not shelf[t].shows} == {"card_order", "backfill", "ai_voice", "youtube", "ukai",
+                                                                "torii"}
     for tool in ("anki_miner", "hato", "tsubasa"):
         assert shelf[tool].shows and shelf[tool].level is None and shelf[tool].say == "", tool
     assert shelf["piyo"].level == ts.HERE

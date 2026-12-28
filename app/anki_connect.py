@@ -48,11 +48,18 @@ confirmed — `new.perDay`, the rest of the group as Anki sent it — through th
 (`writer` / `take_writer`; `app/locks.py`, shared by every install of one Windows user), and an action
 off `READ_ACTIONS` is sent only by a thread holding it — refused here, before a socket opens, like the
 two above. Every caller reads one address, `address(settings)`.
+
+**Reads through Torii** (`app/torii.py`, a local AnkiConnect-compatible service that answers with Anki shut): inside
+`through(port)`, every request of the calling thread goes to that port of this computer instead of its `url`, and a write
+is refused in `_send`, whoever asks and whatever lock it holds — `sync()` and `save_deck_config()` too. A write to an
+address that is Torii's own (typed in by hand) is refused as well.
 """
 
+import contextlib
 import json
 import os
 import socket
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -103,6 +110,7 @@ READ_ACTIONS = frozenset({
     "modelTemplates",                       # Piyo's translations: which field a card's front shows (card_translations)
     "getReviewsOfCards",                    # KNOWN-AGAIN: a swapped card's answers since its swap (Anki's review log)
     "getDecks",                             # Michi-DK: which deck each of Connect's cards is in (connect/decks.py)
+    "toriiStatus",                          # `app/torii.py`: may its collection be read now
     "reloadCollection", "guiDeckBrowser",
     "guiBrowse", "guiSelectCard",           # 順's *Try it* / *Show them in Anki*: Anki's browser opened (sorted by
                                             # due, which it remembers); no card or note changed
@@ -396,7 +404,7 @@ def invoke(action, url, timeout=30, **params):
     return _send(action, url, timeout, params)
 
 
-def _closed_for_run(url):
+def closed_for_run(url):
     """Whether `url`'s port is one CLOSED_ENV names. Never raises."""
     ports = os.environ.get(CLOSED_ENV)
     if not ports:
@@ -406,6 +414,34 @@ def _closed_for_run(url):
     except ValueError:
         return False
     return port is not None and port in {int(p) for p in ports.split(",") if p.strip().isdigit()}
+
+
+_THROUGH = threading.local()       # .port: this thread's requests go there (`through`)
+
+
+@contextlib.contextmanager
+def through(port):
+    """Every request this thread makes in the block goes to `port` of this computer — Torii's (`app/torii.ready`) —
+    whatever `url` it was given: the callers' `url` stays the learner's own address (the known-words sync keeps it in
+    its state, and another one makes the next sync a full one). Reads only: a write is refused (`_send`). `port` None:
+    nothing changes."""
+    before = getattr(_THROUGH, "port", None)
+    _THROUGH.port = port if port is not None else before
+    try:
+        yield
+    finally:
+        _THROUGH.port = before
+
+
+def _reads_only(action, params, port, url):
+    """Raise when `action` is a write that would reach Torii: this thread reads through it (`port`), or `url` is its."""
+    write = _write_in(action, params)
+    if write is None:
+        return
+    from app import torii
+    if port is not None or torii.at(url):
+        raise AnkiError(torii.ONLY_READS if port is None else
+                        f"'{write}' changes Anki, and Surasura only reads while Anki is closed.", kind="refused")
 
 
 def _loopback_only(url):
@@ -466,9 +502,14 @@ def save_deck_config(url, config, timeout=30):
 
 def _send(action, url, timeout, params):
     """One POST, after the checks (`invoke`'s, or `sync`'s): the envelope, the reply's shape. A port this run treats as
-    closed (CLOSED_ENV) is Anki closed, as a refused connection would be, and nothing is sent."""
+    closed (CLOSED_ENV) is Anki closed, as a refused connection would be, and nothing is sent. No write reaches Torii
+    (`_reads_only`): this is the one way out, so the one place it is asked."""
     _loopback_only(url)
-    if _closed_for_run(url):
+    port = getattr(_THROUGH, "port", None)
+    _reads_only(action, params, port, url)
+    if port is not None:
+        url = f"http://127.0.0.1:{port}"
+    if closed_for_run(url):
         error = AnkiError(f"Could not reach Anki at {url} (its port is closed for this run: {CLOSED_ENV}). "
                           "Is Anki running?", kind="offline")
         error.timed_out = False
@@ -536,7 +577,7 @@ def probe(url, required=(), timeout=5):
     """Is Anki up, and can it do what the caller needs? Returns a dict; never raises.
 
     `{"ok": bool, "version": int|None, "missing": [action, ...], "error": str}` (+ `"timed_out": True` when Anki
-    is open but didn't answer in time)
+    is open but didn't answer in time, `"closed": True` when nothing answered at all)
 
     Windows call this on open and show the answer in their connection row, so every failure has to
     come back as data. `required` is the caller's capability gate: an AnkiConnect too old to expose
@@ -569,6 +610,7 @@ def probe(url, required=(), timeout=5):
     except AnkiError as e:
         report["error"] = str(e)
         report["timed_out"] = bool(getattr(e, "timed_out", False))     # open but busy, not closed
+        report["closed"] = e.kind == "offline" and not report["timed_out"]
         return report
 
     if report["missing"]:

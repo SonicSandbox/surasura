@@ -4615,7 +4615,11 @@ class ShellWindow(QMainWindow):
             self._show_withdrawn(withdrawn)
         known = getattr(state, "known", None)
         self._known_road()
-        if d.known.set_known(known, strings.BAR_KNOWN_TIP):     # W3.1a: the known corner (repainted on a change only)
+        tip, read_at = strings.BAR_KNOWN_TIP, getattr(state, "read_at", None)
+        if read_at is not None and read_at[0] == state.language:     # Anki closed, your cards read all the same: when
+            tip = strings.BAR_KNOWN_AS_OF_TIP.format(
+                tip=tip, when=time.strftime(strings.ANKI_WHEN, time.localtime(read_at[1])))
+        if d.known.set_known(known, tip):                       # W3.1a: the known corner (repainted on a change only)
             d.paints[d.known] = d.paints.get(d.known, 0) + 1
         if not self.services.settings.get().get("anki_sync_auto"):
             key = "off"

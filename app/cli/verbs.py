@@ -570,7 +570,7 @@ def known_sync(args):
     `added` / `total` count the words Known from Anki marked too (`anki_sync.sync_all`); `known_from_anki.marked` says
     how many of `added` they were — never to be added to it again. `added` counts the entries written, a card's sentence
     one of them; `moved` = how far `total` moved, up or down: the number to say."""
-    from app import anki_connect, anki_sync
+    from app import anki_connect, anki_sync, torii
     loaded = settings()
     lang = language(args, loaded)
     require_set_up(lang)
@@ -588,19 +588,25 @@ def known_sync(args):
     session = _session(loaded)
     if session is not None:
         session.begin(url, loaded)      # S1, eagerly (Q4-1's fresh state): before the known-words lock is taken
+    port = None
+    # Torii here: started before the lock is taken, when Anki is closed. Never for Connect (`through`): it goes on to
+    # write, so it waits for Anki as before
+    if getattr(args, "through", True) and torii.find() is not None:
+        port = torii.ready(anki_connect.probe(url), lang)
     with contract.take_lock(anki_sync.known_lock_name(lang), "surasura-cli known-sync", wait=args.wait):
         try:
             anki_sync._read_known_file(lang)
         except anki_sync._KnownFileError as e:
             raise CliError("bad-data", "Your known words (KnownWord.json) can't be read; nothing was changed.",
                            detail=str(e)) from None
-        if not anki_connect.probe(url).get("ok"):
+        if port is None and not anki_connect.probe(url).get("ok"):
             raise CliError("anki-closed", "Anki isn't open (or AnkiConnect isn't installed). Open Anki, then try again.")
         # the one sync order (`anki_sync.sync_all`): the studied words, the new cards, then Known from Anki (P2.4:
         # only with Connect on)
-        result, signal = anki_sync.sync_all(lang, url, decks, fields, loaded,
-                                            include_suspended=anki_sync.counted_suspended(loaded),
-                                            full=args.full, progress=contract.emit_progress)
+        with anki_connect.through(port):
+            result, signal = anki_sync.sync_all(lang, url, decks, fields, loaded,
+                                                include_suspended=anki_sync.counted_suspended(loaded),
+                                                full=args.full, progress=contract.emit_progress)
         if result.error:
             raise CliError("failed", result.error)
     out = {"language": lang, "added": result.added, "moved": result.moved, "total": result.total_known,
@@ -633,10 +639,13 @@ def _backlog_read(loaded, lang, after_cards=False):
     if not decks:
         return
     try:
-        from app import anki_connect, anki_sync
+        from app import anki_connect, anki_sync, torii
         url = anki_connect.address(loaded)
-        if anki_connect.probe(url).get("ok"):
-            anki_sync.sync_backlog(lang, url, decks, list((loaded.get("anki_sync_fields") or {}).get(lang) or []))
+        report = anki_connect.probe(url)
+        port = None if report.get("ok") else torii.ready(report, lang)      # (Anki closed: read through Torii)
+        if report.get("ok") or port is not None:
+            with anki_connect.through(port):
+                anki_sync.sync_backlog(lang, url, decks, list((loaded.get("anki_sync_fields") or {}).get(lang) or []))
     except Exception as e:
         contract.log.warning("the Anki backlog wasn't read: %s", e)
 

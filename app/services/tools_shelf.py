@@ -2,11 +2,11 @@
 state each tile says — pure, Qt-free, read by `app/qt/settings_tools.py` (the window paints the answer).
 
 **The shelf.** Two rows: the apps (`APPS`: Anki Miner, hato, Ukai, Piyo — and the veiled tile, which is no tool and so
-not here) and the small tiles under them (`SMALL`: Card order 順, Backfill 補, AI voice 彩, YouTube, tsubasa).
+not here) and the small tiles under them (`SMALL`: Card order 順, Backfill 補, AI voice 彩, YouTube, tsubasa — and Torii, once found).
 
 **A tile's state** (`tiles`): `Tile(shows, level, say, value)`.
 - `shows`: the tile stands on the shelf. A tool whose module is missing goes (Card order and Backfill without
-  `modules.junban`, AI voice without `modules.irodori` or outside a Japanese library — the voice reads Japanese —,
+  `modules.junban`, Torii until its file is found (`facts`' `torii`: its version), AI voice without `modules.irodori` or outside a Japanese library — the voice reads Japanese —,
   YouTube without `modules.youtube_downloader`, Ukai while the door's Ukai class is off); until the page's look has
   answered (`"looked"` not in ctx) a module's tool waits unshown, so a tile never shows and then goes.
 - `level`: `HERE` (bright), `AWAY` (dim: not on this computer), `NEEDS` (amber: a decision waits — the Qt guide's yellow)
@@ -27,7 +27,7 @@ from collections import namedtuple
 from app.services import tools_space
 
 APPS = ("anki_miner", "hato", "ukai", "piyo")
-SMALL = ("card_order", "backfill", "ai_voice", "youtube", "tsubasa")
+SMALL = ("card_order", "backfill", "ai_voice", "youtube", "tsubasa", "torii")
 TOOLS = APPS + SMALL
 HERE, AWAY, NEEDS = "here", "away", "needs"
 
@@ -74,6 +74,8 @@ def tile(tool, settings, language, ctx, facts):
     if tool not in TOOLS:
         raise KeyError(tool)
     ctx, facts = frozenset(ctx or ()), facts or {}
+    if tool == "torii":                                  # here or not shown: nothing in Surasura installs it
+        return Tile(True, HERE, "reads", "") if facts.get("torii") is not None else Tile(False, None, "", "")
     if not _shows(tool, language, ctx):
         return Tile(False, None, "", "")
     if tool in SWITCH:

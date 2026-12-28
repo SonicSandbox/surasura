@@ -377,6 +377,7 @@ HELP_TIP = "Help for this screen.\n• Click: its help card."
 # The bottom bar's marks: statuses with tooltips (W3.3 makes them open Settings' sections).
 BAR_KNOWN = "{n:,} known"
 BAR_KNOWN_TIP = "The words you know: from Anki and your own known-words list"
+BAR_KNOWN_AS_OF_TIP = "{tip}\nAnki’s as of {when}, read while it’s closed"
 BAR_ANKI = {
     "syncing": "Anki: syncing…",
     "synced": "Anki ✓",

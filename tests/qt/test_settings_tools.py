@@ -240,6 +240,27 @@ def test_tsubasa_not_found_goes_dim_and_a_failed_look_says_nothing(qapp, monkeyp
     page.close()
 
 
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_torii_has_its_tile_and_line_where_it_is_found_and_none_without(qapp, monkeypatch, lang):
+    """Read on a worker, as tsubasa's version; nothing to set, so its tile opens nothing."""
+    asked = []
+    for found in (None, "0.1.0"):
+        monkeypatch.setattr(st, "torii_version", lambda: asked.append(threading.current_thread()) or found)
+        page, _store = make_page(ALL_ON, lang)
+        slab = _tools(page)
+        assert wait_until(lambda: slab.first_done and len(asked) == (1 if found is None else 2), 5)
+        assert wait_until(lambda: slab.facts.get("torii") == found, 5)
+        QApplication.processEvents()
+        tile, line = slab.tiles["torii"], page.tools_list.lines["torii"]
+        assert tile.isHidden() is line.isHidden() is (found is None)
+        if found is not None:
+            assert T.STATES["reads"] in tile.toolTip() and tile.accessibleName() == "Torii"
+            tile.click()
+            assert slab.opened is None and not slab.panels["torii"].isVisibleTo(page)
+        page.close()
+    assert threading.main_thread() not in asked
+
+
 # --- S14: the panels -------------------------------------------------------------------------------------------------- #
 def _open(page, tool):
     slab = _tools(page)

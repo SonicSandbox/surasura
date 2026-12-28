@@ -591,7 +591,7 @@ def _write_settings(found, settings, language, items, folder, chosen, save):
     the dictionaries go on. -> {"profile": the one its `setup` runs under, "settings": `settings` with the name saved,
     "answer": None | ("ask", asked) | ("rest", why) — said once the rest is done — | ("failed", why) — said at once —,
     "said": what the done line adds}."""
-    from app import anki_connect, locks
+    from app import anki_connect, locks, torii
     from app.connect import anki_miner, miner_settings
     path, profile = found["path"], found.get("profile")
     out = {"profile": profile, "profile_name": found.get("profile_name"), "settings": settings, "answer": None,
@@ -601,6 +601,9 @@ def _write_settings(found, settings, language, items, folder, chosen, save):
     export = anki_miner.settings_export(path, language, os.path.join(folder, "export.json"), profile)
     unused = export.get("configured") is False
     if not wrong and not unused and not address:
+        return out
+    if address and torii.at(anki_connect.address(settings)):    # (never given Torii's: Anki Miner would write there)
+        out["answer"] = ("failed", torii.ONLY_READS)
         return out
     values = {"ankiconnect_url": anki_connect.address(settings)} if address else {}
     if wrong:

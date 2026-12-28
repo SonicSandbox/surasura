@@ -643,6 +643,15 @@ def test_bar_marks_show_the_automation_state_and_repaint_only_on_change(world):
     world.automation.push(sync=A.SYNCED, added=6, moved=3, known=12345)
     assert wait_until(lambda: d.known.text() == "12,345 known" and d.anki.key == "synced" and d.anki.lit)
     assert strings.BAR_ANKI_TIP["synced-moved"].format(moved="+3 words") in d.anki.toolTip()
+    # read with Anki closed (app/torii.py): the bar says closed as ever, the count's hover says as of when
+    assert strings.BAR_KNOWN_TIP in d.known.toolTip() and "as of" not in d.known.toolTip()
+    at = time.mktime((2026, 12, 27, 21, 5, 0, 0, 0, -1))
+    world.automation.push(sync=A.CLOSED, known=12348, read_at=("ja", at))
+    assert wait_until(lambda: "as of 27 Dec 2026, 21:05" in d.known.toolTip()) and d.anki.key == "anki-closed"
+    world.automation.push(read_at=("zh", at))                                     # another library's: not this count's
+    assert wait_until(lambda: "as of" not in d.known.toolTip())
+    world.automation.push(sync=A.SYNCED, known=12345, read_at=None)
+    assert wait_until(lambda: d.known.text() == "12,345 known" and d.anki.key == "synced")
     painted = (d.paints[d.known], d.paints[d.anki])
     world.automation.push(junban="順: placed 20 cards")                         # nothing the marks show changed
     QTest.qWait(30)                                      # window: a repaint would be delivered by now

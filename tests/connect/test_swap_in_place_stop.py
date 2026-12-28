@@ -102,6 +102,26 @@ def test_the_card_a_stopped_swap_rewrote_is_recorded_never_given_a_second_card(l
 
 
 @LANGS
+def test_a_write_stopped_before_its_tags_is_written_again_whole_never_taken_as_done(ledger, tmp_path,  # noqa: F811
+                                                                                    monkeypatch, lang):
+    anki, renders = _card(Anki(), lang), []
+    row = _in_place_swap(ledger, lang, anki, monkeypatch, tmp_path)
+    steps = _Loop(str(tmp_path / "loop"), _steps(tmp_path, monkeypatch, anki, _rendered(tmp_path, lang), renders),
+                  CASES[lang][0])
+    _mining(ledger, lang, row, steps)
+
+    def ended(*a, **k):
+        raise Killed()
+    with monkeypatch.context() as m, pytest.raises(Killed):
+        m.setattr(anki, "tag", ended)
+        _look(steps, ledger, lang)
+    assert swap.SWAP_TAG not in anki.notes_[900]["tags"]
+    _look(steps, ledger, lang)
+    assert _notes(anki) == [900] and swap.SWAP_TAG in anki.notes_[900]["tags"]
+    assert (_row(ledger, row["id"])["state"], len(renders)) == (swap.MADE, 2)
+
+
+@LANGS
 @pytest.mark.parametrize("field, value", [("Sentence", {"ja": "手で書き換えた文。", "zh": "我自己改的句子。"}),
                                           ("Hint", {"ja": "自分のメモ", "zh": "我的笔记"})])
 def test_a_card_the_learner_changed_after_the_stop_is_still_theirs(ledger, tmp_path, monkeypatch, lang,  # noqa: F811
@@ -195,7 +215,9 @@ def test_with_no_line_left_after_the_stop_the_card_is_as_the_learner_left_it(led
         _lists(lang, ignored=[CASES[lang][0]])
     monkeypatch.setattr(anki, "busy", True, raising=False)          # reviewing: nothing written, asked again
     swap.look(Steps(), ledger, lang, store_id="s1", anki=anki, files=5)
-    assert _row(ledger, row["id"])["wrote"], "still to be put back"
+    now = _row(ledger, row["id"])
+    assert now["wrote"], "still to be put back"
+    assert now["state"] == (swap.DROPPED if ignored else swap.ASKED), "and nothing started before that"
     monkeypatch.setattr(anki, "busy", False, raising=False)
     swap.look(Steps(), ledger, lang, store_id="s1", anki=anki, files=5)
     row = _row(ledger, row["id"])

@@ -10,7 +10,7 @@ import pytest
 from app import anki_connect
 from app.connect import runner, swap
 from tests.connect.test_am_fix_swap_duplicate import Anki, _simple_swap, _steps, _words
-from tests.connect.test_full_swap import _card, _rendered
+from tests.connect.test_full_swap import MAPPING, _card, _rendered
 from tests.connect.test_kantan_sl_swap import ledger  # noqa: F401
 from tests.connect.test_swap_new_card_retry import _LoopSteps, _mining
 
@@ -61,3 +61,15 @@ def test_a_swaps_card_whose_answer_was_lost_is_in_doubt_and_made_once(ledger, tm
     now = swap._rows(ledger, "id = ?", (row["id"],))[0]
     assert (now["state"], [n for n in anki.notes_ if n != 900]) == (swap.MADE, [now["new_note"]]), "one card"
     assert any(e[0] == "by_tag" for e in steps.log), "looked for before it was sent again"
+
+
+def test_anki_closed_before_the_card_was_sent_is_no_doubt(tmp_path):
+    # its clip couldn't be stored: nothing was sent, so nothing is to be looked for
+    anki = _card(Anki(), "ja")
+
+    def closed(*_a):
+        raise anki_connect.AnkiError("Could not reach Anki.", kind="offline")
+    anki.store = closed
+    with pytest.raises(anki_connect.AnkiError) as e:
+        swap.add_new_card(anki, anki.notes([900])[0], _rendered(tmp_path, "ja"), MAPPING, ())
+    assert not getattr(e.value, "maybe_added", False)

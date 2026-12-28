@@ -21,6 +21,8 @@ import time
 
 import pytest
 
+from app import plan_engine
+from app.services import journey
 from app.services import library_reader
 from app.services import moves as M
 from app.services import view_rows
@@ -153,6 +155,51 @@ def test_the_windows_numbers_load_runs_with_the_collector_paused_and_frozen_afte
             assert gc.get_freeze_count() == 0, "a load that isn't the window's never freezes"
         assert gc.isenabled(), "the collector on again after the load"
     assert figures[True] == figures[False] and figures[True], "the same figures either way"
+
+
+class _Controller:
+    """The keeper's controller, never asked for a run here."""
+
+    def on_end(self, _callback):
+        pass
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_windows_journey_keeper_reads_the_plan_with_the_collector_paused(language, window_library, monkeypatch):
+    """KEEPER-GC: soon after a start the journey's keeper reads the same plan on a thread of its own; its collections
+    held the window's thread 21-65 ms at a time at 20,000 files. The window's keeper reads it as the numbers do: none
+    while it reads, frozen after, on again; any other keeper collects as before, and both read the same plan."""
+    plan_file = window_library()[0].plan_file
+    monkeypatch.setattr(plan_engine, "_shared_plan", None)
+    real, seen, rows = journey._load_plan, {"runs": 0, "on": False}, {}
+
+    def read(path):
+        seen["on"] = True
+        try:
+            return real(path)
+        finally:
+            seen["on"] = False
+
+    def cb(phase, _info):
+        seen["runs"] += phase == "start" and seen["on"]
+    monkeypatch.setattr(journey, "_load_plan", read)
+    gc.callbacks.append(cb)
+    gc.set_threshold(50, 1, 1)
+    try:
+        for freeze in (False, True):
+            gc.unfreeze()
+            seen["runs"] = 0
+            plan = journey.JourneyKeeper(_Controller(), language, freeze_gc=freeze)._read_plan(plan_file)
+            rows[freeze] = len(plan.keys), len(plan.files)
+            assert (seen["runs"] == 0) is freeze, f"{seen['runs']} collections, freeze_gc={freeze}"
+            assert (gc.get_freeze_count() > 0) is freeze
+            assert gc.isenabled(), "the collector on again after the read"
+            del plan                                          # (the window's readers share it while it lives)
+        assert journey.JourneyKeeper(_Controller(), language, freeze_gc=True)._read_plan(plan_file + ".none") is None
+        assert gc.isenabled(), "... and after a plan that can't be read"
+    finally:
+        gc.callbacks.remove(cb)
+    assert rows[True] == rows[False] and rows[True][0] > 100
 
 
 @pytest.mark.parametrize("language", LANGUAGES)

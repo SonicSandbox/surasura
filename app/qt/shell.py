@@ -284,7 +284,8 @@ class Services:
         if self.replan is None:
             from app.services import replan_host as replan_module
             self.replan = replan_module.Replan(self.registry, self.controller, self.settings, self.language,
-                                               on_line=self._replan_line)
+                                               on_line=self._replan_line,
+                                               keeper_options={"freeze_gc": getattr(self.library, "freeze_gc", False)})
         self._provide()
         return self
 

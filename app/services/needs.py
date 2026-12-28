@@ -806,14 +806,16 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
                          say="", data={"at": f.at, "text": f.text, "log": generate_log if generate else None}))
     for n in _one_per_cause((connect or {}).get("needs") or ()):
         kind = n.get("kind")
-        title = n.get("say") or ""
+        title = n.get("lining") or n.get("say") or ""       # (*Line it up* pressed: the line says how it goes)
         ids = n.get("need_ids") or (n["id"],)
         if len(ids) > 1:
             title = STRINGS["swaps_stopped"].format(n=f"{len(ids):,}", say=title)
         out.append(Entry(key=f"connect:{n['id']}", kind=kind, title=title, lines=(),
-                         actions=CONNECT_ACTIONS.get(kind, ()) + ("dismiss",), unseen=not n.get("seen_at"), say="",
+                         actions=(() if n.get("lining") else CONNECT_ACTIONS.get(kind, ())) + ("dismiss",),
+                         unseen=not n.get("seen_at"), say="",
                          data={"need_id": n["id"], "item_id": n.get("item"), "connect": True, "at": n.get("at"),
                                **({"need_ids": tuple(ids)} if len(ids) > 1 else {}),
+                               **({"part": n["part"]} if n.get("part") is not None else {}),
                                **_episode_of(by_id, n.get("item")), **_update_version(kind)}))
     for gap in reversed((connect or {}).get("gaps") or ()):
         entry = _gap_entry(gap, seen, [i for i, _n in connect.get("pressed") or ()])

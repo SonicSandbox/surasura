@@ -650,3 +650,65 @@ def test_earlier_copies_never_count_a_part_of_this_very_epub_given_up(book):  # 
         assert ls._SPLIT_PART.fullmatch(rel.replace("\\", "/").rpartition("/")[2]), rel
         store.remove([parts[-1]])
         assert add_audio.earlier_copies(store, book["book"]) == []
+
+
+# --- NEEDS-22: the pressed line itself says how it goes ----------------------------------------------------------- #
+def _line_of(path):
+    """(the line's words, its buttons) as *Needs you* shows it, or None once it is gone."""
+    from app.connect import status
+    from app.services import needs
+    rec = status.read(["ja"], path=path)["languages"]["ja"]
+    return next(((e.title, e.actions) for e in needs.entries(None, connect=rec) if e.kind == runner.ADD_AUDIO_NEED), None)
+
+
+@pytest.mark.parametrize("why, said", [
+    (None, runner.ADD_AUDIO_NEXT), (runner.LINING_UP_FILE.format(k=2, n=14), "file 2 of 14"),
+    (runner.ANKI_CLOSED, runner.ANKI_CLOSED), (runner.LINING_UP_AFTER, "after another book's"),
+    (runner.LINING_UP_MODEL, "speech model first"), (runner.GENERATE_FIRST, runner.GENERATE_FIRST),
+    (runner.LINING_UP_STOPPED, None), (runner.STOPPED_BY_YOU, None)])
+def test_the_pressed_line_says_what_runs_or_what_it_waits_for(book, fake_miner, tmp_path, monkeypatch,  # noqa: F811
+                                                              why, said):
+    """Why: *Line it up* pressed, only a toast named a row out of view, and the line went on asking: nothing was seen
+    to happen for hours. Stopped: the question and its button again. A part mined already goes the same way."""
+    from app.connect import inbox
+    from tests.connect.test_lineup_own_subtitle import _trust
+    _act_book(book, fake_miner, monkeypatch, tmp_path)
+    _trust(monkeypatch, book, on=False)
+    monkeypatch.setattr(anki_miner, "_SPEECH", {})
+    path = str(tmp_path / "ledger.sqlite")
+    with book["steps"]._open("ja") as store, Ledger(path) as ledger:
+        library.ensure_reader(store)
+        inbox.consume(store, "ja", ledger)
+        runner._add_audio_offers(book["steps"], ledger, "ja")
+        [offer] = _offers(ledger)
+    assert _line_of(path) == (offer["say"], ("add_audio", "dismiss")) and "20 to 30 minutes" in offer["say"]
+    got = actions.add_audio("ja", offer["id"], {"connect_enabled": True}, path=path)
+    title, buttons = _line_of(path)                                   # before Connect has read the ask
+    assert runner.ADD_AUDIO_NEXT in title and "each hour of audio" in title and buttons == ("dismiss",)
+    with book["steps"]._open("ja") as store, Ledger(path) as ledger:
+        store.ask_mining([got["line_up"]])
+        inbox.consume(store, "ja", ledger)
+        [job] = [j for j in ledger.jobs("ja") if j["item_id"] == got["line_up"]]
+        ledger.set_state(job["id"], "waiting" if why else "queued", reason=why)
+    if said is None:
+        assert _line_of(path) == (offer["say"], ("add_audio", "dismiss"))
+        return
+    title, buttons = _line_of(path)
+    assert said in title and got["title"] in title and buttons == ("dismiss",)
+    with Ledger(path) as ledger:
+        ledger.set_state(job["id"], "dropped", reason="gone")
+    assert _line_of(path) == (offer["say"], ("add_audio", "dismiss")), "it ended with no line-up: asked again"
+
+
+def test_an_ask_nobody_read_leaves_the_question_and_its_button(tmp_path):
+    """Why: the toast's Undo takes the ask back; the line must not say *it comes next* for good."""
+    import datetime
+    from app.connect import status
+    with Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+        ledger.conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (
+            f"{runner.ADD_AUDIO_ASKED}ja:x", json.dumps({"item": 5, "part": 7, "title": STAR,
+                                                         "pressed_at": "2026-12-28T01:00:00Z"})))
+        at = datetime.datetime(2026, 12, 28, 1, 1, tzinfo=datetime.timezone.utc)
+        assert status._lining(ledger.conn, "ja", 5, [], now=at)["part"] == 7
+        assert status._lining(ledger.conn, "ja", 5, [], now=at + datetime.timedelta(minutes=5)) == {}
+        assert status._lining(ledger.conn, "zh", 5, [], now=at) == {}

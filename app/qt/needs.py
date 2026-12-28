@@ -681,6 +681,14 @@ def audio_added(win, got, say, undo, lang, read_settings, failed=None):
         say(got.get("say") or strings.NEEDS_AUDIO_GONE)
 
 
+LINING_MS = 15_000              # how often a line saying how a line-up goes looks at the feed's words (in memory)
+
+
+def runner_unread_s():
+    from app.connect import runner
+    return runner.ADD_AUDIO_UNREAD_S
+
+
 def sound_added(win, got, say, undo, lang, read_settings, failed=None, back=None):
     """AUDIO-FILL: *Add sound*'s answer (`card_sound.press`, from *Needs you* or Settings' *Card sound*) shown — a toast
     with its *Undo* (`undo`: `card_sound.press_undo`, on a worker) whenever something was written (a press stopped
@@ -1164,6 +1172,9 @@ class NeedsYou(QObject):
         self._running = False
         self._gathering = None                   # the view the gather under way reads
         self._again = False
+        self._lined = ()                         # `_lining`'s last words, looked at while a line here lines a book up
+        self._line_timer = QTimer(self)
+        self._line_timer.timeout.connect(self._lining_moved)
         self._hidden_now = {}                    # alpha 4 D2: key -> the day *Not now* hid it (None: *Stop asking*) —
         #                                          off the page at the press, before its write lands
         self._landed = {}                        # A4A-11: key -> the first gather that reads its write (from it on
@@ -1352,7 +1363,7 @@ class NeedsYou(QObject):
     def connect_in(self, line):
         """Connect's line moved — or its episodes waiting on Anki for you did (A3W-6's line: the first job's reason, the
         line's words, can stay put while Anki closes or opens; review A-2): read from the feed's last look, in memory."""
-        key = (line, self._anki_waiting())
+        key = (line, self._anki_waiting(), self._lining())
         if key == self.connect_line:
             return
         self.connect_line = key
@@ -1384,6 +1395,28 @@ class NeedsYou(QObject):
             return connect_feed(self.language, self.win.services.settings).latest().miner
         except Exception:
             return None
+
+    def _lining_moved(self):
+        """A line-up's words moved while Connect's own line stood still (another job stands before it): gathered again."""
+        now = self._lining() if self._alive() else ()
+        if not now:
+            self._line_timer.stop()
+        elif now != self._lined:
+            self._lined = now
+            self.refresh()
+
+    def _lining(self):
+        """The feed's words for each part whose book is being lined up for a line here (*Line it up* pressed) — no read:
+        they move, the page is gathered again and the line says how far."""
+        parts = [e.data["part"] for e in self.entries if (e.data or {}).get("part") is not None]
+        if not parts:
+            return ()
+        try:
+            from app.qt.shell import connect_feed
+            items = connect_feed(self.language, self.win.services.settings).latest().items
+            return tuple((i, items[i].kind, items[i].tip) if i in items else (i,) for i in parts)
+        except Exception:
+            return ()
 
     def _anki_waiting(self):
         """The feed's episodes waiting on Anki for you, as (item, reason)s — no read (`Provider.latest`)."""
@@ -1586,6 +1619,8 @@ class NeedsYou(QObject):
         if entries == self.entries and not moved:
             return                                   # the same entries: nothing repainted (N9)
         self.entries = entries
+        if self._lining() and not self._line_timer.isActive():
+            self._line_timer.start(LINING_MS)
         keys = {e.key for e in entries}
         self.found = {k: v for k, v in self.found.items() if k in keys}
         self._paint()
@@ -2325,6 +2360,8 @@ class NeedsYou(QObject):
             if not (got or {}).get("ok"):
                 self._stays("add_audio", entry)
             self.refresh()
+            if (got or {}).get("line_up") is not None:  # ... and once more should nobody read the ask (its Undo)
+                QTimer.singleShot((runner_unread_s() + 5) * 1000, lambda: self._alive() and self.refresh())
             audio_added(self.win, got, self._say, self.connect_calls["add_sound_undo"], lang,
                         read_settings, self._failed)
         self._press("add_audio", entry, run, then=done)

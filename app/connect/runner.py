@@ -204,7 +204,14 @@ ADD_AUDIO_NEED = "book-add-audio"
 SWAP_UPDATE_NEED = "swap-update"
 ADD_AUDIO_ASKED = "add_audio_asked:"
 ADD_AUDIO_WAIT = ("「{title}」 has its audiobook now. Line them up, so the cards Connect made from it before can get the "
-                  "narrator's voice?")                   # (AUDIO-FILL, PROVISIONAL words)
+                  "narrator's voice? It takes 20 to 30 minutes for each hour of audio.")   # (PROVISIONAL words)
+# ... once pressed, what that line says in place of its question (`status._lining`; PROVISIONAL words)
+ADD_AUDIO_NEXT = LINING_UP + " it comes next"
+ADD_AUDIO_START = LINING_UP + " starting"
+ADD_AUDIO_HELD = "Its audiobook isn't lined up yet. {why}"
+ADD_AUDIO_ANSWER = "it waits for your answer about Anki Miner's speech model, on this page."
+ADD_AUDIO_LONG = " · 20 to 30 minutes for each hour of audio"
+ADD_AUDIO_UNREAD_S = 180        # an ask Connect hasn't read by then was undone, or nothing runs: the question again
 ADD_AUDIO_WAITING, ADD_AUDIO_LINED, ADD_AUDIO_GONE = "waiting", "lined", "gone"   # the record's stage: offered
 # before its line-up / after / it can't be lined up any more (its line fixed)
 NO_AUDIOBOOK, DISMISSED = "none", "dismissed"     # *Mine without audio*; the card dismissed

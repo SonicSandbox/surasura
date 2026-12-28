@@ -266,6 +266,9 @@ def _language(conn, lang, is_running, words):
                      "title": items.get(n["item_id"], {}).get("title") if n["item_id"] is not None else None,
                      "at": n["at"], "seen_at": n.get("seen_at"),
                      "swap": n.get("job_id") in swapping} for n in reversed(needs)]   # SWAP-ASK: one card a cause
+    for need in rec["needs"]:
+        if need["kind"] == "book-add-audio":        # *Line it up* pressed: how its book's first part stands
+            need.update(_lining(conn, lang, need["item"], rec["jobs"]))
     rec["unseen"] = sum(1 for n in needs if not n.get("seen_at"))
     rec["skipped"] = _skipped(conn, lang)       # T2 (alpha 2's try): refusals you dismissed — no waiting episode
     rec["failed"] = failed                      # Mattias #5: parts Anki Miner stopped on — the rows' *Try again*
@@ -531,6 +534,49 @@ def _needs(conn, lang):
         return []
     return [dict(r, seen_at=None) for r in _rows(conn, "SELECT * FROM needs WHERE language = ? AND seen = 0 "
                                                        "ORDER BY id", (lang,))]
+
+
+def _lining(conn, lang, item, jobs, now=None):
+    """*Line it up* pressed on the line of the audiobook `item` (`actions.add_audio` keeps the part it asked for): what
+    runs, or what it waits for -> {"part": its item, "lining": the line's words}; {} while it isn't pressed, once its
+    job ended or was stopped (the question, and its button, again), or when nobody read the ask (undone)."""
+    from app.connect import runner
+    rec = next((r for r in (runner._json_or_none(v) or {} for (v,) in conn.execute(
+        "SELECT value FROM meta WHERE key >= ? AND key < ?", (f"{runner.ADD_AUDIO_ASKED}{lang}:",
+                                                              f"{runner.ADD_AUDIO_ASKED}{lang};")))
+                if r.get("item") == item and r.get("part") is not None), None)
+    if rec is None:
+        return {}
+    job = next((j for j in jobs if j["item"] == rec["part"] and j["kind"] != book.SWAP), None)
+    if job is None:
+        ended = conn.execute("SELECT MAX(updated_at) FROM jobs WHERE language = ? AND item_id = ? AND kind != ?",
+                             (lang, rec["part"], book.SWAP)).fetchone()[0]
+        old = book.stamp_key(rec["pressed_at"]) <= book.stamp_key(_ago(runner.ADD_AUDIO_UNREAD_S, now))
+        if old or ended and book.stamp_key(ended) >= book.stamp_key(rec["pressed_at"]):
+            return {}
+        say = runner.ADD_AUDIO_NEXT + runner.ADD_AUDIO_LONG
+    else:
+        why = job["reason"]
+        if why in (runner.LINING_UP_STOPPED, runner.STOPPED_BY_YOU):
+            return {}
+        if job["state"] in book.IN_FLIGHT:
+            say = runner.ADD_AUDIO_START + runner.ADD_AUDIO_LONG
+        elif not why:
+            say = runner.ADD_AUDIO_NEXT + runner.ADD_AUDIO_LONG
+        elif runner.lining_up(why):
+            say = why + runner.ADD_AUDIO_LONG
+        elif conn.execute("SELECT 1 FROM needs WHERE language = ? AND kind = ? AND say = ? AND fixed_at IS NULL",
+                          (lang, runner.SPEECH_NEED, why)).fetchone():
+            say = runner.ADD_AUDIO_HELD.format(why=runner.ADD_AUDIO_ANSWER[:1].upper() + runner.ADD_AUDIO_ANSWER[1:])
+        else:
+            say = runner.ADD_AUDIO_HELD.format(why=why)
+    return {"part": rec["part"], "lining": f"「{rec.get('title') or ''}」: {say}"}
+
+
+def _ago(seconds, now=None):
+    """The ledger's stamp of `seconds` ago."""
+    at = now if now is not None else datetime.datetime.now(datetime.timezone.utc)
+    return (at - datetime.timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _swap_jobs(conn, ids):

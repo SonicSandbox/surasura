@@ -254,7 +254,7 @@ def setup_deletes(language, version, profile=None, root=None):
     def meta(name):
         return _json(os.path.join(dicts, name, "meta.json")) or _meta(os.path.join(dicts, name, "index.sqlite"))
     try:
-        folders = [e.name for e in os.scandir(dicts) if e.is_dir()]
+        folders = {e.name for e in os.scandir(dicts) if e.is_dir()}
     except FileNotFoundError:
         return False
     except OSError:

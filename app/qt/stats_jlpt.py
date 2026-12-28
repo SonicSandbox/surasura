@@ -1209,7 +1209,7 @@ class JlptSection(parts.Slab):
         if jlpt.is_apart(cell.key):
             return [cell]
         others = jlpt.places()[1].get(cell.key[0], set()) - {cell.key}
-        return [cell] + [next(c for c in self._made(next(iter(self._levels_of(key))))[0] if c.key == key)
+        return [cell] + [next(c for c in self._made(next(iter(self._levels_of(key))))[0] if c.key == key)    # vet: ok (a word's one or two other readings, at a press)
                          for key in others]
 
     def _known_again(self):

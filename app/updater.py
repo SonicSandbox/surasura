@@ -750,7 +750,7 @@ def download(url, dest, progress_cb=None, timeout=STALL_TIMEOUT, pauses=None):
         if done:
             headers["Range"] = f"bytes={done}-"
         try:
-            with tls.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
+            with tls.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:    # vet: ok (one call a try, never one an item)
                 status = getattr(resp, "status", None) or resp.getcode()
                 if done and status != 206:
                     done = 0                                 # the whole file again: written over from its start

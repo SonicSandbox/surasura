@@ -595,7 +595,7 @@ class NeedsCards(QWidget):
                     row.addWidget(stop)
                 if self.shown(name, e, ln):
                     row.addWidget(self._button(card, name, e, ln))
-                if name == "not_manga" and "read_pages" in names:
+                if name == "not_manga" and "read_pages" in names:    # vet: ok (a line's two names)
                     card.lines[ln.key] = said, ln.text, stop, row.itemAt(row.count() - 1).widget()
                     self._say_line(card, ln.key)
             box.addLayout(row)

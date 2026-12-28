@@ -771,8 +771,8 @@ def test_a_marked_tests_child_meets_the_anki_port_as_it_is():
 
 # --- No test reaches a local AnkiConnect-compatible service (port 8770) -------------------------------------------- #
 # It answers from the user's own collection with Anki shut, and takes writes. A stand-in listens on the very port here,
-# so every line below shows what would have reached a real one. (The port taken, by a real one say: the test is skipped
-# before anything is tried.)
+# so every line below shows what would have reached a real one. (Another run's stand-in on the port is waited for; the
+# port still taken after that, by a real one say: the test is skipped before anything is tried.)
 _ASK = ("import os, sys, urllib.request\n"
         "from app import anki_connect\n"
         "try:\n    print(anki_connect.invoke('version', 'http://127.0.0.1:8770', timeout=5))\n"
@@ -803,10 +803,17 @@ def service():
         def process_request(self, request, address):
             got.append(address)                         # a connection alone, too
             super().process_request(request, address)
-    try:
-        server = Server(("127.0.0.1", 8770), Answer)
-    except OSError:
+    made = []
+
+    def ours():
+        try:
+            made.append(Server(("127.0.0.1", 8770), Answer))
+        except OSError:
+            return False
+        return True
+    if not _wait_for(ours, 60):
         pytest.skip("port 8770 is taken on this machine")
+    server = made[0]
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield got
     server.shutdown()

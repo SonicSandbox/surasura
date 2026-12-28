@@ -653,18 +653,18 @@ def test_earlier_copies_never_count_a_part_of_this_very_epub_given_up(book):  # 
 
 
 # --- NEEDS-22: the pressed line itself says how it goes ----------------------------------------------------------- #
-def _line_of(path):
+def _line_of(path, paused=False):
     """(the line's words, its buttons) as *Needs you* shows it, or None once it is gone."""
     from app.connect import status
     from app.services import needs
-    rec = status.read(["ja"], path=path)["languages"]["ja"]
+    rec = dict(status.read(["ja"], path=path)["languages"]["ja"], paused=paused)
     return next(((e.title, e.actions) for e in needs.entries(None, connect=rec) if e.kind == runner.ADD_AUDIO_NEED), None)
 
 
 @pytest.mark.parametrize("why, said", [
     (None, runner.ADD_AUDIO_NEXT), (runner.LINING_UP_FILE.format(k=2, n=14), "file 2 of 14"),
     (runner.ANKI_CLOSED, runner.ANKI_CLOSED), (runner.LINING_UP_AFTER, "after another book's"),
-    (runner.LINING_UP_MODEL, "speech model first"), (runner.GENERATE_FIRST, runner.GENERATE_FIRST),
+    (runner.LINING_UP_MODEL, "speech model first"), ("another", runner.ADD_AUDIO_TURN), (runner.GENERATE_FIRST, runner.GENERATE_FIRST),
     (runner.LINING_UP_STOPPED, None), (runner.STOPPED_BY_YOU, None)])
 def test_the_pressed_line_says_what_runs_or_what_it_waits_for(book, fake_miner, tmp_path, monkeypatch,  # noqa: F811
                                                               why, said):
@@ -684,12 +684,20 @@ def test_the_pressed_line_says_what_runs_or_what_it_waits_for(book, fake_miner, 
     assert _line_of(path) == (offer["say"], ("add_audio", "dismiss")) and "20 to 30 minutes" in offer["say"]
     got = actions.add_audio("ja", offer["id"], {"connect_enabled": True}, path=path)
     title, buttons = _line_of(path)                                   # before Connect has read the ask
+    held, _none = _line_of(path, paused=True)
+    assert runner.PAUSED in held and got["title"] in held and runner.ADD_AUDIO_NEXT not in held
     assert runner.ADD_AUDIO_NEXT in title and "each hour of audio" in title and buttons == ("dismiss",)
     with book["steps"]._open("ja") as store, Ledger(path) as ledger:
         store.ask_mining([got["line_up"]])
         inbox.consume(store, "ja", ledger)
         [job] = [j for j in ledger.jobs("ja") if j["item_id"] == got["line_up"]]
-        ledger.set_state(job["id"], "waiting" if why else "queued", reason=why)
+        other = why == "another"            # an episode before it is being made
+        ledger.set_state(job["id"], "waiting" if why and not other else "queued", reason=None if other else why)
+        if other:
+            from app.connect import status
+            ledger.queue("ja", got["line_up"] + 1000, "ask", 99)
+            ledger.set_state(ledger.job("ja", got["line_up"] + 1000)["id"], "mining")
+            monkeypatch.setattr(status, "running", lambda: True)
     if said is None:
         assert _line_of(path) == (offer["say"], ("add_audio", "dismiss"))
         return
@@ -700,15 +708,22 @@ def test_the_pressed_line_says_what_runs_or_what_it_waits_for(book, fake_miner, 
     assert _line_of(path) == (offer["say"], ("add_audio", "dismiss")), "it ended with no line-up: asked again"
 
 
-def test_an_ask_nobody_read_leaves_the_question_and_its_button(tmp_path):
-    """Why: the toast's Undo takes the ask back; the line must not say *it comes next* for good."""
+def test_an_ask_taken_back_leaves_the_question_and_its_button(book, tmp_path):  # noqa: F811
+    """Why: the toast's Undo takes the ask back; the line must not say *it comes next* for good — nor go back to its
+    question while the ask stands (Connect paused, or not started yet)."""
     import datetime
     from app.connect import status
+    first = book["steps"].first_part("ja", book["book"])
     with Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
         ledger.conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (
-            f"{runner.ADD_AUDIO_ASKED}ja:x", json.dumps({"item": 5, "part": 7, "title": STAR,
+            f"{runner.ADD_AUDIO_ASKED}ja:x", json.dumps({"item": 5, "part": first, "title": STAR,
                                                          "pressed_at": "2026-12-28T01:00:00Z"})))
         at = datetime.datetime(2026, 12, 28, 1, 1, tzinfo=datetime.timezone.utc)
-        assert status._lining(ledger.conn, "ja", 5, [], now=at)["part"] == 7
-        assert status._lining(ledger.conn, "ja", 5, [], now=at + datetime.timedelta(minutes=5)) == {}
+        assert status._lining(ledger.conn, "ja", 5, [], now=at)["part"] == first
+        later = at + datetime.timedelta(minutes=5)
+        with book["steps"]._open("ja") as store:
+            store.ask_mining([first])
+            assert status._lining(ledger.conn, "ja", 5, [], now=later)["part"] == first
+            store.ask_mining([first], asked=False)
+            assert status._lining(ledger.conn, "ja", 5, [], now=later) == {}
         assert status._lining(ledger.conn, "zh", 5, [], now=at) == {}

@@ -148,7 +148,7 @@ MINE_FAILED_SAY = ("{title}: Anki Miner stopped twice while making its cards. Tr
                    "it made are kept.")
 # … and a swap's (UKAI-FOLLOW item 4, PROVISIONAL words): one word's new sentence, never made, and what the swap does
 # next by itself (`swap.after_failed`): another line, the learner's own again (never another in its place), or nothing
-SWAP_FAILED_SAY = "{title}: ⇄ Anki Miner stopped twice on {whose} new sentence. {next}"
+SWAP_FAILED_SAY = "{title}: ⇄ {whose} new sentence couldn't be made, tried twice. {next}"
 SWAP_NEXT = {"other": "Another line is tried next.", "same": "It is tried again later.",
              "none": "No other line is tried for now."}
 # … and when its runs failed for some words alone (`ALONE`, below): which words, and Anki Miner's own words for why
@@ -208,10 +208,11 @@ ADD_AUDIO_WAIT = ("「{title}」 has its audiobook now. Line them up, so the car
 # ... once pressed, what that line says in place of its question (`status._lining`; PROVISIONAL words)
 ADD_AUDIO_NEXT = LINING_UP + " it comes next"
 ADD_AUDIO_START = LINING_UP + " starting"
+ADD_AUDIO_TURN = LINING_UP + " after the cards being made now"
 ADD_AUDIO_HELD = "Its audiobook isn't lined up yet. {why}"
 ADD_AUDIO_ANSWER = "it waits for your answer about Anki Miner's speech model, on this page."
 ADD_AUDIO_LONG = " · 20 to 30 minutes for each hour of audio"
-ADD_AUDIO_UNREAD_S = 180        # an ask Connect hasn't read by then was undone, or nothing runs: the question again
+ADD_AUDIO_UNREAD_S = 180        # an ask not read by then: is it still asked, or was it undone (the question again)?
 ADD_AUDIO_WAITING, ADD_AUDIO_LINED, ADD_AUDIO_GONE = "waiting", "lined", "gone"   # the record's stage: offered
 # before its line-up / after / it can't be lined up any more (its line fixed)
 NO_AUDIOBOOK, DISMISSED = "none", "dismissed"     # *Mine without audio*; the card dismissed
@@ -3808,7 +3809,7 @@ def _fail_mining(steps, ledger, lang, job, record=True):
     elif job.get("kind") == SWAP:     # one word's new sentence: its swap tries another episode next
         from app.connect import swap
         first = next(iter((ledger.picked(job["id"]) or {}).get("words") or ()), None)
-        whose = f"「{first['word']}」's" if first else "its"
+        whose = f"「{first['word']}」's" if first else "Its"
         say, kind = SWAP_FAILED_SAY.format(title=title, whose=whose,
                                            next=SWAP_NEXT[swap.after_failed(ledger, job)]), "mine-failed"
     else:

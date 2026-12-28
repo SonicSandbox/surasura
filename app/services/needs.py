@@ -806,7 +806,8 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
                          say="", data={"at": f.at, "text": f.text, "log": generate_log if generate else None}))
     for n in _one_per_cause((connect or {}).get("needs") or ()):
         kind = n.get("kind")
-        title = n.get("lining") or n.get("say") or ""       # (*Line it up* pressed: the line says how it goes)
+        title = n.get("paused" if connect.get("paused") else "lining") or n.get("say") or ""    # (*Line it up* pressed:
+        #                                                                                 the line says how it goes)
         ids = n.get("need_ids") or (n["id"],)
         if len(ids) > 1:
             title = STRINGS["swaps_stopped"].format(n=f"{len(ids):,}", say=title)

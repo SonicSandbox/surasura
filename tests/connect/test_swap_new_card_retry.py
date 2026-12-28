@@ -235,8 +235,9 @@ def test_a_swap_failed_twice_names_its_word_and_the_next_episode_in_needs_you(le
     title = steps.title(lang, job) or "An episode"
     assert need["kind"] == "mine-failed", "Try again stays the row's way on"
     assert need["say"] == runner.SWAP_FAILED_SAY.format(
-        title=title, whose=f"「{word}」's" if named else "its", next=runner.SWAP_NEXT["other"])
+        title=title, whose=f"「{word}」's" if named else "Its", next=runner.SWAP_NEXT["other"])
     assert (word in need["say"]) is named and "episode" not in need["say"]
+    assert "Anki Miner stopped" not in need["say"], "a word its dictionary lacks fails the same way: nothing stopped"
 
 
 @pytest.mark.parametrize("by, line_id, tried, after", [

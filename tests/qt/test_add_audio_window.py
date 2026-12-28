@@ -134,3 +134,18 @@ def test_the_line_follows_the_line_up_while_the_page_is_open(world, monkeypatch)
     assert wait_until(lambda: title() == "file 2 of 14", 5)
     gathers = ny.gathers
     assert not wait_until(lambda: ny.gathers > gathers + 1, 0.3), "nothing moved: nothing gathered"
+
+
+def test_a_pause_of_connects_circle_is_said_on_the_line_at_the_press_and_goes_with_the_resume(world):  # noqa: F811
+    """Why: paused, nothing lines up, and the line went on saying *it comes next*."""
+    _seed, win, _writer, ny = world(connect={"needs": [{
+        "id": 1, "kind": "book-add-audio", "say": "?", "item": 5, "at": "x", "part": 7, "lining": "comes next",
+        "paused": "paused"}], "jobs": [], "gaps": []})
+    ny.read_settings = lambda: dict(win.services.settings.get(), connect_enabled=True)
+    ny.refresh()
+    title = lambda: next((e.title for e in ny.shown_entries() if e.kind == "book-add-audio"), None)  # noqa: E731
+    assert wait_until(lambda: title() == "comes next", 5)
+    win.set_paused({"miner"})
+    assert wait_until(lambda: title() == "paused", 5)
+    win.set_paused(frozenset())
+    assert wait_until(lambda: title() == "comes next", 5)

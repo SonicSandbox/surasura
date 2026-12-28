@@ -538,8 +538,9 @@ def _needs(conn, lang):
 
 def _lining(conn, lang, item, jobs, now=None):
     """*Line it up* pressed on the line of the audiobook `item` (`actions.add_audio` keeps the part it asked for): what
-    runs, or what it waits for -> {"part": its item, "lining": the line's words}; {} while it isn't pressed, once its
-    job ended or was stopped (the question, and its button, again), or when nobody read the ask (undone)."""
+    runs, or what it waits for -> {"part": its item, "lining": the line's words, "paused": them while Anki Miner's circle
+    is paused (`services.needs` picks: the window's own settings know it at the press)}; {} while it isn't pressed, once
+    its job ended or was stopped (the question, and its button, again), or when the ask was undone."""
     from app.connect import runner
     rec = next((r for r in (runner._json_or_none(v) or {} for (v,) in conn.execute(
         "SELECT value FROM meta WHERE key >= ? AND key < ?", (f"{runner.ADD_AUDIO_ASKED}{lang}:",
@@ -552,15 +553,18 @@ def _lining(conn, lang, item, jobs, now=None):
         ended = conn.execute("SELECT MAX(updated_at) FROM jobs WHERE language = ? AND item_id = ? AND kind != ?",
                              (lang, rec["part"], book.SWAP)).fetchone()[0]
         old = book.stamp_key(rec["pressed_at"]) <= book.stamp_key(_ago(runner.ADD_AUDIO_UNREAD_S, now))
-        if old or ended and book.stamp_key(ended) >= book.stamp_key(rec["pressed_at"]):
+        if old and not _still_asked(lang, rec["part"]) or ended and book.stamp_key(ended) >= book.stamp_key(rec["pressed_at"]):
             return {}
-        say = runner.ADD_AUDIO_NEXT + runner.ADD_AUDIO_LONG
+        say = runner.ADD_AUDIO_TURN if any(j["state"] in book.IN_FLIGHT for j in jobs) else runner.ADD_AUDIO_NEXT
+        say += runner.ADD_AUDIO_LONG
     else:
         why = job["reason"]
         if why in (runner.LINING_UP_STOPPED, runner.STOPPED_BY_YOU):
             return {}
         if job["state"] in book.IN_FLIGHT:
             say = runner.ADD_AUDIO_START + runner.ADD_AUDIO_LONG
+        elif why == runner.TURN:
+            say = runner.ADD_AUDIO_TURN + runner.ADD_AUDIO_LONG
         elif not why:
             say = runner.ADD_AUDIO_NEXT + runner.ADD_AUDIO_LONG
         elif runner.lining_up(why):
@@ -570,7 +574,24 @@ def _lining(conn, lang, item, jobs, now=None):
             say = runner.ADD_AUDIO_HELD.format(why=runner.ADD_AUDIO_ANSWER[:1].upper() + runner.ADD_AUDIO_ANSWER[1:])
         else:
             say = runner.ADD_AUDIO_HELD.format(why=why)
-    return {"part": rec["part"], "lining": f"「{rec.get('title') or ''}」: {say}"}
+    title = f"「{rec.get('title') or ''}」: "
+    return {"part": rec["part"], "lining": title + say,
+            "paused": title + runner.ADD_AUDIO_HELD.format(why=runner.PAUSED)}
+
+
+def _still_asked(lang, item_id):
+    """Does the library still hold the learner's *Mine now* on `item_id` (its toast's Undo takes it back)? One that
+    can't be read just now: yes, as it was."""
+    db = _store_path(lang)
+    try:
+        conn = sqlite3.connect(pathlib.Path(db).as_uri() + "?mode=ro", uri=True, timeout=1.0, isolation_level=None)
+        try:
+            row = conn.execute("SELECT mine_asked FROM items WHERE id = ?", (item_id,)).fetchone()
+        finally:
+            conn.close()
+    except Exception:
+        return True
+    return row is not None and row[0] is not None
 
 
 def _ago(seconds, now=None):

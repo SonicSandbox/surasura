@@ -1174,7 +1174,7 @@ class NeedsYou(QObject):
         self._again = False
         self._lined = ()                         # `_lining`'s last words, looked at while a line here lines a book up
         self._line_timer = QTimer(self)
-        self._line_timer.timeout.connect(self._lining_moved)
+        self._line_timer.timeout.connect(self.lining_moved)
         self._hidden_now = {}                    # alpha 4 D2: key -> the day *Not now* hid it (None: *Stop asking*) —
         #                                          off the page at the press, before its write lands
         self._landed = {}                        # A4A-11: key -> the first gather that reads its write (from it on
@@ -1396,8 +1396,8 @@ class NeedsYou(QObject):
         except Exception:
             return None
 
-    def _lining_moved(self):
-        """A line-up's words moved while Connect's own line stood still (another job stands before it): gathered again."""
+    def lining_moved(self):
+        """A line-up's words moved (or Connect's circle was paused or resumed: `shell.set_paused`) while Connect's own line stood still (another job stands before it): gathered again."""
         now = self._lining() if self._alive() else ()
         if not now:
             self._line_timer.stop()
@@ -1414,7 +1414,8 @@ class NeedsYou(QObject):
         try:
             from app.qt.shell import connect_feed
             items = connect_feed(self.language, self.win.services.settings).latest().items
-            return tuple((i, items[i].kind, items[i].tip) if i in items else (i,) for i in parts)
+            held = "miner" in getattr(self.win.services, "paused", ())       # (its circle paused: the line says so)
+            return tuple((held, i, items[i].kind, items[i].tip) if i in items else (held, i) for i in parts)
         except Exception:
             return ()
 
@@ -1536,6 +1537,8 @@ class NeedsYou(QObject):
         def gather():
             settings = read_settings() or {}
             connect = read_connect(lang) if settings.get("connect_enabled") else None
+            if connect is not None and settings_manager.paused(settings, "miner"):
+                connect = dict(connect, paused=True)
             sound = _read_sound(sound_count, lang) if connect is not None else None   # AUDIO-FILL: Connect's count
             rels = [e.rel_path for r in view.rows for e in r.episodes if e.rel_path] if view.mode == "store" else []
             roots = find_offline(lang, rels, data_dir) if rels else []

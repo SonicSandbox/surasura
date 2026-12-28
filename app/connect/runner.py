@@ -146,9 +146,11 @@ PARTIAL_NEED = "audiobook-partial"
 MINE_FAILED = "Anki Miner stopped twice while making its cards"
 MINE_FAILED_SAY = ("{title}: Anki Miner stopped twice while making its cards. Try again makes the rest; the cards "
                    "it made are kept.")
-# … and a swap's (UKAI-FOLLOW item 4, PROVISIONAL words): one word's new sentence, never made — the swap asks another
-# episode's line by itself (`swap.look`); "Its" when the pick kept no word
-SWAP_FAILED_SAY = "{title}: ⇄ {whose} new sentence couldn't be made twice: another episode is tried next."
+# … and a swap's (UKAI-FOLLOW item 4, PROVISIONAL words): one word's new sentence, never made, and what the swap does
+# next by itself (`swap.after_failed`): another line, the learner's own again (never another in its place), or nothing
+SWAP_FAILED_SAY = "{title}: ⇄ {whose} new sentence couldn't be made, tried twice. {next}"
+SWAP_NEXT = {"other": "Another line is looked for next.", "same": "It is tried again later.",
+             "none": "No other line is tried for now."}
 # … and when its runs failed for some words alone (`ALONE`, below): which words, and Anki Miner's own words for why
 # (Anki's *cannot create note …* in the field; a clip ffmpeg couldn't cut reads the same way: review r3 N1). Michi-RM3:
 # its own *Needs you* kind (MINE_REFUSED: *Skip this word* beside *Try again*, `actions.skip_refused`); and when Anki's
@@ -202,7 +204,15 @@ ADD_AUDIO_NEED = "book-add-audio"
 SWAP_UPDATE_NEED = "swap-update"
 ADD_AUDIO_ASKED = "add_audio_asked:"
 ADD_AUDIO_WAIT = ("「{title}」 has its audiobook now. Line them up, so the cards Connect made from it before can get the "
-                  "narrator's voice?")                   # (AUDIO-FILL, PROVISIONAL words)
+                  "narrator's voice? It can take many hours.")   # (PROVISIONAL words)
+# ... once pressed, what that line says in place of its question (`status._lining`; PROVISIONAL words)
+ADD_AUDIO_NEXT = LINING_UP + " it comes next"
+ADD_AUDIO_TURN = LINING_UP + " after the cards being made now"
+ADD_AUDIO_HELD = "Its audiobook isn't lined up yet. {why}"
+ADD_AUDIO_MINING = "Its first part's cards are being made now."     # (without its line-up, or begun before the press)
+ADD_AUDIO_ANSWER = "it waits for your answer about Anki Miner's speech model, on this page."
+ADD_AUDIO_LONG = " · it can take many hours"
+ADD_AUDIO_UNREAD_S = 30         # an ask not read by then: is it still asked, or was it undone (the question again)?
 ADD_AUDIO_WAITING, ADD_AUDIO_LINED, ADD_AUDIO_GONE = "waiting", "lined", "gone"   # the record's stage: offered
 # before its line-up / after / it can't be lined up any more (its line fixed)
 NO_AUDIOBOOK, DISMISSED = "none", "dismissed"     # *Mine without audio*; the card dismissed
@@ -3095,7 +3105,7 @@ def _mine(steps, ledger, lang, job, record=True):
     ran = False                     # a batch ran in this call: the next one waits for an update staged meanwhile
     for _ in range(3):              # a batch in doubt is tried once more; a second failure ends it
         _drop_short(steps, ledger, lang, jid)   # MEDIA-EXPECTED: a delete a review or a busy Anki put off, first
-        batches = _read_back(steps, ledger, lang, job, picked)
+        batches = _read_back(steps, ledger, lang, job, picked, doubt=not ran)
         todo = [w for w in words if _outcome(ledger, jid, w) in UNSETTLED]
         todo = _carded_since_pick(steps, ledger, lang, job, todo)     # SWAP-KEEP dup-b: never a second card
         todo = _chosen_since_pick(ledger, lang, job, picked, todo)    # ASK-MOVE-2: never another line than the one chosen
@@ -3540,7 +3550,9 @@ def _beside_suspended(steps, ledger, lang, job, picked, todo, attempt, got):
             return
         except (Needs, Skip):
             return                              # an Anki Miner with no `render`: refused, as before
-        if done is not None and not done.get("doubt"):
+        if done is not None and any(o["outcome"] == "uncertain" for o in done["outcomes"]) and not done.get("doubt"):
+            row["outcome"] = "uncertain"        # its card's answer was lost: found by the job's tag before a new try
+        elif done is not None and not done.get("doubt"):
             got["outcomes"] = _merge(got["outcomes"], done["outcomes"], ("duplicate",))
             log.info("Connect: job %s: a new card beside note %s, which you suspended", job["id"], old)
 
@@ -3786,7 +3798,7 @@ def _fail_mining(steps, ledger, lang, job, record=True):
     Needs you; nothing is tried a third time."""
     _record_end(steps, ledger, lang, job, record)
     ledger.set_state(job["id"], "failed", reason=MINE_FAILED)
-    title = steps.title(lang, job) or "An episode"
+    title = _place_name(steps, lang, job)
     alone = _alone(ledger, job["id"]) or {}
     said, refused = alone.get("said"), set(alone.get("words") or ())
     words = [w["word"] for w in (ledger.picked(job["id"]) or {}).get("words") or ()
@@ -3797,13 +3809,21 @@ def _fail_mining(steps, ledger, lang, job, record=True):
                                       hint=CLOZE_HINT if UNKNOWN_REASON in str(said) else "")
         kind = MINE_REFUSED
     elif job.get("kind") == SWAP:     # one word's new sentence: its swap tries another episode next
+        from app.connect import swap
         first = next(iter((ledger.picked(job["id"]) or {}).get("words") or ()), None)
-        whose = f"{first['word']}'s" if first else "Its"
-        say, kind = SWAP_FAILED_SAY.format(title=title, whose=whose), "mine-failed"
+        whose = f"「{first['word']}」's" if first else "Its"
+        say, kind = SWAP_FAILED_SAY.format(title=title, whose=whose,
+                                           next=SWAP_NEXT[swap.after_failed(ledger, job)]), "mine-failed"
     else:
         say, kind = MINE_FAILED_SAY.format(title=title), "mine-failed"
     _failed_need(ledger, lang, job, kind, say)
     raise _Finished("failed")
+
+
+def _place_name(steps, lang, job):
+    """What a failed job's line calls its item: a book's title and part (`Steps.book_part`), else its title."""
+    book_part = getattr(steps, "book_part", None)
+    return (book_part(lang, job) if book_part is not None else None) or steps.title(lang, job) or "An episode"
 
 
 def _record_end(steps, ledger, lang, job, record):
@@ -3886,7 +3906,7 @@ def _crashed(steps, ledger, lang, job, e, store_now):
         if _started(ledger, jid) and not _crash_end_recorded(steps, ledger, lang, job, store_now):
             return False
         try:
-            title = steps.title(lang, job) or "An episode"
+            title = _place_name(steps, lang, job)
         except Exception:
             title = "An episode"
         ledger.set_state(jid, "failed", reason=CRASH_FAILED)
@@ -4023,18 +4043,25 @@ def _merge(outcomes, found, also=()):
             for o in outcomes]
 
 
-def _read_back(steps, ledger, lang, job, picked):
+def _read_back(steps, ledger, lang, job, picked, doubt=False):
     """The job's last batch left `running` — Connect was stopped mid-batch (its Anki Miner ended with it), or stopped on
     an error in it (CRASH-COUNT): what reached Anki is found by the job's tag first, never mined twice, and the batch
     is `uncertain`; Connect's own stop is no failure of Anki Miner's (adversary #18). -> the job's batches (read again
-    only after one was ended). Raises Wait (Anki gone)."""
+    only after one was ended). `doubt`: an earlier look's words still in doubt (Anki was gone before their tag check,
+    #16) are found the same way: Anki Miner makes a second card where its profile takes duplicates. Raises Wait (Anki
+    gone)."""
     jid = job["id"]
     batches = ledger.batches(jid)
     last = batches[-1] if batches else None
-    if last is None or last["state"] != "running":
-        return batches
     words = picked.get("words") or []
     by_key = {(w["word"], w["reading"]): w for w in words}
+    if last is None or last["state"] != "running":
+        unsure = [w for w in words if _outcome(ledger, jid, w) == "uncertain"] if doubt else []
+        made = [o for o in steps.by_tag(lang, job, picked, unsure) if o["outcome"] == "made"] if unsure else []
+        if made:
+            with ledger.transaction():
+                ledger.record_outcomes(jid, last["attempt"], _enriched(made, by_key))
+        return batches
     found = steps.by_tag(lang, job, picked, [w for w in words if _outcome(ledger, jid, w) in UNSETTLED])
     ledger.end_batch(jid, last["attempt"], "uncertain", _enriched(found, by_key))
     return ledger.batches(jid)
@@ -4523,6 +4550,16 @@ class Steps:
             return None                     # a title only names the episode in a message
         entry = item.get("entry") or {}
         return entry.get("title") or (os.path.basename(item.get("rel_path") or "") or None)
+
+    def book_part(self, lang, job):
+        """`library.book_part` of the job's item; None for another kind, or while the library can't be read (a name only:
+        never what stops a failed job's line)."""
+        from app.connect import library
+        try:
+            with self._open(lang) as store:
+                return library.book_part(store, job["item_id"])
+        except Exception:
+            return None
 
     def pairing(self, lang, job):
         """The item's pairing; a busy store is a Wait, never "no pairing" (adversary P2.4-A #10)."""
@@ -6246,7 +6283,8 @@ class Steps:
                 self._mark_line_up(lang, ab, "none")
             return None
         if status == lineup.RUNNING:
-            raise _lining(LINING_UP_FILE.format(k=lineup.file_line(state)[0], n=lineup.file_line(state)[1]), key)
+            raise _lining(LINING_UP_FILE.format(k=lineup.file_line(state)[0], n=lineup.file_line(state)[1]) +
+                          lineup.how_far(state), key)
         if lineup.running(key):             # stopped, its child not ended yet: never a second run on its folder
             raise _lining(LINING_UP_STOPPING, key)
         if status == lineup.STOPPED and not state.get("own_stop") and not _newer(asked, state.get("stopped_at")):
@@ -6639,7 +6677,8 @@ class Steps:
     def _swap_render(self, lang, job, picked, words, attempt, ready):
         """A swap's word rendered on its line (`anki_miner.render_line`: nothing sent to Anki, no word audio — the card
         keeps its own: FS-R), its media named by the line -> (word, rendered, why): `rendered` None when there's none (no
-        `render`: why `swap.NO_RENDER`; Anki Miner's refusal of the line, the word not found on it: why None). `ready`:
+        `render`: why `swap.NO_RENDER`; Anki Miner's answer, no dictionary entry or the word not on its line: that
+        outcome (`_render_said`); its refusal of the line: why None). `ready`:
         `_swap_setup`'s. Raises the waits mining raises."""
         from app import settings_manager
         from app.connect import anki_miner, book_units, media_names, power, swap
@@ -6679,8 +6718,8 @@ class Steps:
             raise _miner_wait_or_needs(e, self.url) from None
         word = words[0] if words else None
         rendered = got.get((word["word"], word["reading"])) if word else None
-        if rendered is None:
-            return word, None, None             # Anki Miner didn't find the word on that line
+        if rendered is None or rendered.get("answer"):
+            return word, None, (rendered or {}).get("answer")
         if not picked.get("reading"):           # a book's line has no clip; an audio episode's cover is shared (Z-16)
             values, named = media_names.by_line(
                 rendered.get("fields"), {os.path.basename(p): p for p in rendered.get("files") or ()},
@@ -6702,17 +6741,24 @@ class Steps:
         sentence changed by hand since, its note type): the swap makes a new card instead, said once. A render that
         gave no card (Anki Miner's refusal or crash, the word not found on the line, a note it can't write) is a batch
         in doubt (`_render_again`): tried again as any, a second failure the job's (SWAP-FALLBACK), never a new card."""
-        from app.connect import swap
+        from app import anki_connect, locks
+        from app.connect import runfile, sentence_audio, swap
         ready = self._swap_setup(lang, job)
         mapping = ready[3][2]
+        try:
+            before = swap.written(swap.AnkiSwap(self.url), ledger, row)     # Connect ended after the write, before its
+        except anki_connect.AnkiError as e:                                 # record: recorded now, never a second card
+            raise _anki_wait(self.url, "mining", e) from None
+        if before is not None:
+            return _in_place_made(words[0], before, mapping)
         word, rendered, why = self._swap_render(lang, job, picked, words, attempt, ready)
         if why == swap.NO_RENDER:               # FS-FLIP × AM-FIX: no new card can be made either (`swap_new_card`):
             raise Needs(SWAP_UPDATE_NEED, swap.UPDATE_TO_SWAP, standing=True)    # it waits, then keeps the same card
         _fixed(ledger, lang, kinds=(SWAP_UPDATE_NEED,))     # render answered: Anki Miner was updated
+        if why:
+            return _render_said(word, why, mapping)
         if rendered is None:
             return _render_again(job, words, mapping)
-        from app import anki_connect, locks
-        from app.connect import runfile, sentence_audio
         first = swap.first_met_tag(ledger, row["old_note"], lambda: self._open(lang))     # decision 15, TAGS-118
         now = runfile.card_tags(*(self.source(lang, job) or (None,)))       # the episode its new line is cut from
         try:
@@ -6731,9 +6777,7 @@ class Steps:
         if kind == swap.NEW_CARD:
             swap.fall_back(ledger, row, said)
             return None
-        outcome = dict(_unsure(word), outcome="made", note_id=int(said), mined_form=word["word"])
-        return {"outcomes": [outcome], "app": None, "doubt": False, "deck": getattr(mapping, "deck", None),
-                "in_place": True}
+        return _in_place_made(word, said, mapping)
 
     def suspended_twin(self, lang, word, row):
         """PRESS-POWER: the note that made Anki Miner call `word` a duplicate (`row`: its outcome, the names it was sent
@@ -6788,6 +6832,8 @@ class Steps:
         if why == swap.NO_RENDER:
             raise Needs(SWAP_UPDATE_NEED, swap.UPDATE_TO_SWAP, standing=True)
         _fixed(ledger, lang, kinds=(SWAP_UPDATE_NEED,))     # render answered: Anki Miner was updated
+        if why:
+            return _render_said(word, why, mapping)
         if rendered is None:
             return _render_again(job, words, mapping)
         tags = (runfile.job_tag(_tag(job)), *runfile.card_tags(*(self.source(lang, job) or (None,))),
@@ -6801,6 +6847,9 @@ class Steps:
         except locks.Busy as e:
             raise Wait(anki_connect.busy_message(e), True, "mining") from None
         except anki_connect.AnkiError as e:
+            if getattr(e, "maybe_added", False):    # in doubt, as Anki Miner's: looked for by the job's tag before it
+                return {"outcomes": [_unsure(w) for w in words], "app": None, "doubt": False,          # is sent again
+                        "deck": getattr(mapping, "deck", None)}
             raise _anki_wait(self.url, "mining", e) from None
         outcome = dict(_unsure(word), outcome="made", note_id=int(note), mined_form=word["word"])
         return {"outcomes": [outcome], "app": None, "doubt": False, "deck": getattr(mapping, "deck", None)}
@@ -7027,6 +7076,13 @@ def _unsure(word):
             "line_start": word.get("line_start")}
 
 
+def _in_place_made(word, note, mapping):
+    """An in-place swap's batch's answer: the old card's note made."""
+    outcome = dict(_unsure(word), outcome="made", note_id=int(note), mined_form=word["word"])
+    return {"outcomes": [outcome], "app": None, "doubt": False, "deck": getattr(mapping, "deck", None),
+            "in_place": True}
+
+
 def _render_again(job, words, mapping):
     """SWAP-FALLBACK (the lead, 2026-12-14): an in-place swap's render that gave no card it can write -> the batch's
     answer in doubt, as a crashed `mine`'s: `_mine` reads it back by the job's tag (render sent nothing: none), counts
@@ -7035,6 +7091,13 @@ def _render_again(job, words, mapping):
     new card beside its old one (`Steps.swap_new_card`), never `mine`, which refuses it as the old card's duplicate."""
     log.info("Connect: job %s's swap rendered no card: tried again", job.get("id"))
     return {"outcomes": [_unsure(w) for w in words], "app": None, "doubt": True, "deck": getattr(mapping, "deck", None)}
+
+
+def _render_said(word, outcome, mapping):
+    """NEEDS-22: a render Anki Miner answered with no (`outcome`: its dictionary has no entry for the word, or the line
+    doesn't hold it) -> the batch's settled answer, as `mine`'s: never tried again, never *stopped*."""
+    return {"outcomes": [dict(_unsure(word), outcome=outcome)], "app": None, "doubt": False,
+            "deck": getattr(mapping, "deck", None)}
 
 
 def anki_wait(reason):

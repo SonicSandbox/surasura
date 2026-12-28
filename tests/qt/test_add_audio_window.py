@@ -14,7 +14,7 @@ import pytest
 pytest.importorskip("PyQt6")
 
 from app.connect import runner
-from app.qt import strings
+from app.qt import needs, strings
 from tests.qt.conftest import wait_until
 from tests.qt.test_needs_you import button, world  # noqa: F401 (the fixture)
 
@@ -113,3 +113,39 @@ def test_the_line_has_no_answer_without_card_sounds_undo(world):  # noqa: F811
                                                                      "add_sound_undo": None})
     entry = next(e for e in ny.entries if e.kind == runner.ADD_AUDIO_NEED)
     assert "add_audio" not in {b.property("action") for b in ny.cards.buttons(entry.key)}
+
+
+def test_the_line_follows_the_line_up_while_the_page_is_open(world, monkeypatch):  # noqa: F811
+    """Why: Connect's own line can stand still for hours (another job's) while the line-up goes from file to file."""
+    say = {"n": 1}
+
+    def connect(_lang):
+        return {"needs": [{"id": 1, "kind": "book-add-audio", "say": "?", "item": 5, "at": "x", "part": 7,
+                           "lining": f"file {say['n']} of 14"}], "jobs": [], "gaps": []}
+    monkeypatch.setattr(needs, "LINING_MS", 20)
+    monkeypatch.setattr(needs.NeedsYou, "_lining", lambda self: ((7, "lining_up", say["n"]),) if any(
+        (e.data or {}).get("part") for e in self.entries) else ())
+    _seed, _win, _writer, ny = world(connect=connect("ja"))
+    ny.read_connect = connect
+    ny.refresh()
+    title = lambda: next((e.title for e in ny.shown_entries() if e.kind == "book-add-audio"), None)  # noqa: E731
+    assert wait_until(lambda: title() == "file 1 of 14", 5)
+    say["n"] = 2
+    assert wait_until(lambda: title() == "file 2 of 14", 5)
+    gathers = ny.gathers
+    assert not wait_until(lambda: ny.gathers > gathers + 1, 0.3), "nothing moved: nothing gathered"
+
+
+def test_a_pause_of_connects_circle_is_said_on_the_line_at_the_press_and_goes_with_the_resume(world):  # noqa: F811
+    """Why: paused, nothing lines up, and the line went on saying *it comes next*."""
+    _seed, win, _writer, ny = world(connect={"needs": [{
+        "id": 1, "kind": "book-add-audio", "say": "?", "item": 5, "at": "x", "part": 7, "lining": "comes next",
+        "paused": "paused"}], "jobs": [], "gaps": []})
+    ny.read_settings = lambda: dict(win.services.settings.get(), connect_enabled=True)
+    ny.refresh()
+    title = lambda: next((e.title for e in ny.shown_entries() if e.kind == "book-add-audio"), None)  # noqa: E731
+    assert wait_until(lambda: title() == "comes next", 5)
+    win.set_paused({"miner"})
+    assert wait_until(lambda: title() == "paused", 5)
+    win.set_paused(frozenset())
+    assert wait_until(lambda: title() == "comes next", 5)

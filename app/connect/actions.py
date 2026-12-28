@@ -48,8 +48,7 @@ import os
 
 from app.connect import ledger as book
 
-LINE_UP_FIRST = ("「{title}」 is lined up with its audiobook first: its row shows how far. Then its cards get the "
-                 "narrator's voice from Add sound.")                    # (AUDIO-FILL, PROVISIONAL words)
+LINE_UP_FIRST = "Lining up its audiobook: Needs you says how far"      # (a toast: PROVISIONAL words)
 SETUP_NEED = "anki-miner-setup"         # Connect's line for it (`runner._miner_wait_or_needs`: `anki-miner-<kind>`)
 LINED_UP = "「{title}」 is lined up with its audiobook: Add sound gives its cards the narrator's voice."
 
@@ -427,6 +426,14 @@ def add_audio(language, need_id, settings, path=None):
     if not asked or not asked.get("epub"):
         return {"ok": False, "say": None}
     got = line_up(language, asked["epub"], settings, path=path, title=asked.get("title"))
+    if got.get("line_up") is not None:          # its line says how that part's job stands from now on (`status._lining`)
+        with book.Ledger(path) as ledger, ledger.transaction():
+            for key, value in ledger.conn.execute("SELECT key, value FROM meta WHERE key >= ? AND key < ?", (
+                    f"{runner.ADD_AUDIO_ASKED}{language}:", f"{runner.ADD_AUDIO_ASKED}{language};")).fetchall():
+                rec = runner._json_or_none(value) or {}
+                if rec.get("item") == row[0] and rec.get("epub") == asked["epub"]:
+                    ledger.conn.execute("UPDATE meta SET value = ? WHERE key = ?", (json.dumps(
+                        dict(rec, part=got["line_up"], pressed_at=book._now()), sort_keys=True, ensure_ascii=False), key))
     if not got.get("lined"):
         return got
     from app.connect import card_sound

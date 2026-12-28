@@ -78,6 +78,7 @@ class _Render:
         self.run_dir, self.lang = str(run_dir), lang
         self.info = {"app": "3.14.0", "features": list(features)}
         self.sent = []
+        self.status = "rendered"
 
     def preflight(self, *a, **k):
         return self.info, "p1"
@@ -94,8 +95,9 @@ class _Render:
         fields = {"Word": word, "Sentence": other.replace(word, f"<b>{word}</b>"), "SentenceAudio": "",
                   "Picture": "", "MiscInfo": "図書館で @ ¶4", "Hint": ""}
         with open(os.path.join(folder, "render-001.json"), "w", encoding="utf-8") as f:
-            json.dump({"words": [{"word": word, "mined_form": word, "status": "rendered", "line_start": None,
-                                  "unit_index": 3, "location": "¶4", "fields": fields, "files": []}]}, f,
+            made = self.status == "rendered"
+            json.dump({"words": [{"word": word, "mined_form": word, "status": self.status, "line_start": None,
+                                  "unit_index": 3, "location": "¶4", "fields": fields if made else None, "files": []}]}, f,
                       ensure_ascii=False)
         return {"ok": True, "runs": [{"run_id": run_id, "ok": True, "file": "render-001.json"}]}
 
@@ -365,3 +367,54 @@ def test_job_552_with_its_crash_still_there_ends_failed_at_the_second_start_with
     # swap waits (`swap._finish`): nothing loops; the swap's own later jobs on the item end, and close its lines
     after = swap._rows(ledger, "id = ?", (row["id"],))[0]
     assert after["state"] == swap.WAITS and json.loads(after["tried"]) == [job["item_id"]] * swap.TRIES, after
+
+
+# --------------------------------------------------------------------------- #
+# NEEDS-22: Anki Miner answered, and the answer is no: never a failure to try again
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("kind", ["in place", "new card"])
+@pytest.mark.parametrize("answer, state, why", [("no_definition", swap.WAITS, swap.NO_DEFINITION),
+                                                ("not_found", swap.ASKED, None)])
+def test_a_word_the_dictionary_lacks_is_answered_once_and_never_looked_at_again(ledger, tmp_path, monkeypatch, kind,
+                                                                               answer, state, why):
+    """Why: a person's name (春樹) has no entry; the run ended well with that answer, was tried again as a crash, said
+    as one, and the swap then went from episode to episode for a word no line can help."""
+    lang = "ja"
+    anki = _card(Anki(), lang)
+    row = _in_place_swap(ledger, lang, anki, monkeypatch, tmp_path) if kind == "in place" else \
+        _simple_swap(ledger, lang, anki, monkeypatch)
+    job = ledger.job_by_id(row["job_id"])
+    steps, render = _steps(tmp_path, monkeypatch, anki, lang)
+    render.status = answer
+    step, of = (steps.swap_in_place, swap.in_place_row) if kind == "in place" else (steps.swap_new_card,
+                                                                                    swap.new_card_row)
+    done = step(lang, job, _picked(_text(tmp_path, lang)), _book_words(lang), 1, ledger, of(ledger, row["job_id"]))
+    assert not done["doubt"] and [o["outcome"] for o in done["outcomes"]] == [answer] and len(render.sent) == 1
+    assert not any(op[0] in ("add_note", "update") for op in anki.log)
+    ledger.start_batch(job["id"], 1, str(tmp_path))
+    ledger.end_batch(job["id"], 1, "done", [dict(o, reading=row.get("reading") or "") for o in done["outcomes"]])
+    ledger.set_state(job["id"], "done")
+    out = {"queued": 0, "made": 0, "waits": 0, "dropped": 0}
+    swap._finish(ledger, lang, swap._rows(ledger, "id = ?", (row["id"],))[0], out, state_of=lambda *_a: None)
+    [after] = swap._rows(ledger, "id = ?", (row["id"],))
+    assert (after["state"], after["why"]) == (state, why)
+    if why:
+        assert not swap._due(dict(after, tried_at=1.0, tried_files=1), 2, 5.0), "no file, Generate or hour helps it"
+        swap._set(ledger, row["id"], tried_at=1.0)
+        assert not swap.due(ledger, lang), "and no Connect run opens the library for it alone"
+        swap._set(ledger, row["id"], why=swap.TRIED)
+        assert swap.due(ledger, lang), "another reason's wait is over by then"
+        swap._set(ledger, row["id"], why=why)
+        assert after["tried_at"] and [w["no_at"] for w in swap.status_of(ledger.conn, lang)["waits"]] == [1], \
+            "when it was answered: a second no says its card again"
+        from app.services import needs
+        [card] = needs._swap_entries({"swaps": {"made": [], "waits": [dict(after, word="春樹")]}}, frozenset())
+        assert "dictionary has no entry" in card.lines[0].text and "once a new episode" not in card.say
+        [first, same, again] = [needs._swap_entries({"swaps": {"made": [], "waits": [dict(after, no_at=at)]}}, frozenset())[0].key
+                                for at in (5, 5, 6)]
+        assert first == same != again, "asked again and answered no again: said again, though its card was OK'd"
+        both = [dict(after, word="春樹"), dict(after, id=99, word="図書館", why=swap.NOT_FOUND)]
+        [card] = needs._swap_entries({"swaps": {"made": [], "waits": both}}, frozenset())
+        assert "isn't tried again" in card.say and "once a new episode" in card.say
+        [card] = needs._swap_entries({"swaps": {"made": [], "waits": both[1:]}}, frozenset())
+        assert "isn't tried again" not in card.say and "once a new episode" in card.say

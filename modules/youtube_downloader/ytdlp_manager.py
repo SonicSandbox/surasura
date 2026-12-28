@@ -19,6 +19,7 @@ import tempfile
 import time
 import urllib.request
 
+from app import tls
 from app.path_utils import persistent_root
 
 # Official latest-release assets.
@@ -68,7 +69,7 @@ def download(log=print):
     tmp = dest + ".part"
     log(f"Downloading yt-dlp from {url} ...")
     req = urllib.request.Request(url, headers={"User-Agent": "Surasura"})
-    with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
+    with tls.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
         shutil.copyfileobj(r, f)
     os.replace(tmp, dest)
     if sys.platform != "win32":

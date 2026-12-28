@@ -45,6 +45,7 @@ import http.client
 
 from app import __version__
 from app import path_utils
+from app import tls
 
 _USER_AGENT = "Surasura-Readability-Analyzer"
 
@@ -749,7 +750,7 @@ def download(url, dest, progress_cb=None, timeout=STALL_TIMEOUT, pauses=None):
         if done:
             headers["Range"] = f"bytes={done}-"
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
+            with tls.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:    # vet: ok (one call a try, never one an item)
                 status = getattr(resp, "status", None) or resp.getcode()
                 if done and status != 206:
                     done = 0                                 # the whole file again: written over from its start
@@ -798,6 +799,8 @@ def download(url, dest, progress_cb=None, timeout=STALL_TIMEOUT, pauses=None):
             if not _retryable(e):
                 raise
             last = e
+            if tls.refused(e):                               # a certificate refused is refused again: said at once
+                break
     raise DownloadError(last) from last
 
 

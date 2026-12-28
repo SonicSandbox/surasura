@@ -84,6 +84,7 @@ def _read_detail(language, settings):
     # every level's cells here, once a read: a level switch on the window's thread makes none
     cells = {level: jlpt.cells(level, got.counts, got.known, got.aside, first, got.marked) for level in jlpt.LEVELS} \
         if got is not None else {}
+    jlpt.places()                                     # (what a ✓ looks up: worked out here, not under the first one)
     jlpt_words.warm(language)                         # the panel's first rest finds its modules imported
     return {"read": got, "first": first, "shows": shows, "grammar": grammar, "cells": cells,
             "known_points": set(grammar_marks.known(language))}
@@ -156,13 +157,21 @@ class WordGrid(QWidget):
         self.setFixedHeight(0)
 
     # --- placing ---------------------------------------------------------------------------------------------- #
-    def set_cells(self, cells, heads=None):
-        """The cells to show and their groups' heads ({first cell's index: words}); the first batch placed."""
+    def set_cells(self, cells, heads=None, keep=False):
+        """The cells to show and their groups' heads ({first cell's index: words}); the first batch placed (`keep`: as
+        many as were, so the page keeps its place). The same cells under new head words: those heads alone."""
         cells, heads = list(cells), dict(heads or {})
         if (cells, heads) == (self.cells, self.heads):
             return
+        if cells == self.cells and heads.keys() == self.heads.keys():
+            self.heads = heads
+            for k, (rect, index, head) in enumerate(self.items):
+                if head is not None and k + 1 < len(self.items) and heads[self.items[k + 1][1]] != head:
+                    self.items[k] = (rect, index, heads[self.items[k + 1][1]])
+                    self.update(rect.toAlignedRect())
+            return
         self.cells, self.heads = cells, heads
-        self._replace(SHOWN)
+        self._replace(max(SHOWN, self.placed) if keep else SHOWN)
 
     def _replace(self, count):
         self.items, self._tops, self.placed, self.hover, self._at = [], [], 0, None, {}
@@ -887,10 +896,10 @@ def grammar_groups(table, known_points):
     return waiting, met, basics, absent
 
 
-def word_heads(cells, shows):
+def word_heads(cells, shows, known=()):
     """3B's heads for Coming up's cells: (the cells in group order, {first cell's index: words}) — the first two shows
-    by name (*First in …* · *Then in …*, each with its count), then *Later* for the rest; no heads when no show is
-    named (before a Generate's clear lines, a place with no file)."""
+    by name (*First in …* · *Then in …*, each with its count, less the `known` keys ✓ just marked), then *Later* for the
+    rest; no heads when no show is named (before a Generate's clear lines, a place with no file)."""
     from app.services import jlpt_words
     groups = jlpt_words.groups(cells, shows)
     if not any(show for show, _c in groups):
@@ -899,7 +908,8 @@ def word_heads(cells, shows):
     for n, (show, members) in enumerate(groups):
         words = (strings.JLPT_GROUP_REST if show is None else
                  (strings.JLPT_GROUP_FIRST if n == 0 else strings.JLPT_GROUP_THEN).format(show=show))
-        heads[len(out)] = words + strings.JLPT_GROUP_COUNT.format(n=parts.n(len(members)))
+        heads[len(out)] = words + strings.JLPT_GROUP_COUNT.format(
+            n=parts.n(sum(c.key not in known for c in members)))
         out.extend(members)
     return out, heads
 
@@ -917,7 +927,12 @@ class JlptSection(parts.Slab):
         self.pick = "waiting"                             # the chip asked for (Coming up when it opens; None: every)
         self.filter = None                                # ... and the chip lit now (`_draw_words`)
         self.detail = None
-        self.level_made = (None, {})                      # (the read, {level: (cells, apart, counts, {chip: shown})})
+        self.level_made = (None, {})                      # (the read, {level: (cells, apart, {chip: (shown, heads)})})
+        # ✓ and its Undo, over whatever the last read says until one begun after their writes agrees (`_landed`)
+        self.marks = {}                                   # key -> (its cell as it was, known now)
+        self.pinned = set()                               # ... those that keep their place: until another view is asked
+        self.point_marks = {}                             # a grammar point's id -> known now
+        self.writes = 0                                   # presses and writes landed (a read knows what it missed)
         self.asked = 0
         self.looks = {}                                   # key -> jlpt_words.Look: the panel's reads, kept
         self.looks_meanings = None                        # the journey's *Meanings* the kept reads followed
@@ -1014,17 +1029,20 @@ class JlptSection(parts.Slab):
         if figures != self.figures:
             self.looks.clear()                            # a new read (a Generate, a sync): the panel reads again
         self.figures = figures
-        self.levels = [tuple(level) for level in (figures.get("jlpt") or [])]
+        levels = [tuple(level) for level in (figures.get("jlpt") or [])]
+        same = bool(levels) and levels == self.levels and self.detail is not None    # (its own read drew them already)
+        self.levels = levels
         head = jlpt_headline(self.levels)
         if self.level is None and head:
             self.level = head[0][0]
         self.bars.set_levels(self.levels, self.level)
         self._question()
-        if self.isVisible():
+        if self.isVisible() and not same:
             self.load()
 
     def showEvent(self, event):
         super().showEvent(event)
+        self._unpin()
         if self.area is None:
             self.area = _scroll_area(self.parentWidget())
             if self.area is not None:
@@ -1044,24 +1062,36 @@ class JlptSection(parts.Slab):
         asked, language = self.asked, self.page.language
         if self.detail is not None and self.detail.get("language") != language:
             self.detail = None                            # never another language's grid under this one's read
+            self.marks, self.point_marks = {}, {}
+            self.grid.known_now.clear()
+            self._unpin()
         if self.detail is None:
             parts.set_text(self.state, strings.JLPT_READING)
+        writes = self.writes
         bridge.run_in_worker(_detail, language, _settings(self.page.shell), lambda: asked == self.asked,
-                             then=lambda got: self._landed(asked, language, got),
+                             then=lambda got: self._landed(asked, language, got, writes),
                              failed=lambda info: self._landed(asked, language, None))
 
-    def _landed(self, asked, language, got):
+    def _landed(self, asked, language, got, writes=None):
         if sip.isdeleted(self) or asked != self.asked or self.page is None or language != self.page.language:
             return
         if got is None:                                   # a failed read keeps what is drawn (or shows nothing)
             got = self.detail if self.detail is not None else {"read": None, "grammar": None}
         got["language"] = language
         self.detail = got
-        if got.get("read") is not None:                   # the bars say what this read's grid does
-            self.levels = [tuple(level) for level in got["read"].levels]
+        read = got.get("read")
+        if writes == self.writes:                         # (it holds every ✓ and Undo: only a kept place needs its mark)
+            self.point_marks = {}
+            self.marks = {key: (cell, known) for key, (cell, known) in self.marks.items()
+                          if key in self.pinned and read is not None and known == (
+                              jlpt.mark_id(cell) in read.marked if jlpt.is_apart(key) else read.known(key))}
+            self._known_again()
+        if read is not None:                              # the bars say what this read's grid does
+            self.levels = [tuple(level) for level in read.levels]
+            for name in {name for key in self.marks for name in self._levels_of(key)}:
+                self._count_level(name)
             self.bars.set_levels(self.levels, self.level)
-        self.grid.known_now.clear()                       # (the read holds every ✓ written before it)
-        self._draw()
+        self._draw(keep=True)
 
     def set_level(self, level):
         """`level`'s words (a level is Words' own: from Grammar, Words again)."""
@@ -1069,12 +1099,14 @@ class JlptSection(parts.Slab):
         self.bars.set_levels(self.levels, level)
         if self.view != "words":
             self.set_view("words")
-        elif moved:
+        elif moved:                                       # (the lit level again: the grid keeps its place)
+            self._unpin()
             self._question()
             self._draw()
 
     def set_view(self, view):
         self.view = view
+        self._unpin()
         self.view_buttons[view].setChecked(True)
         self.g_card.put_away()
         parts.show(self.words, view == "words")
@@ -1089,12 +1121,13 @@ class JlptSection(parts.Slab):
 
     def _filtered(self, key):
         self.pick = key
+        self._unpin()
         self._draw_words()
         self._settled()
 
-    def _draw(self):
+    def _draw(self, keep=False):
         if self.view == "words":
-            self._draw_words()
+            self._draw_words(keep)
         else:
             self._draw_grammar()
         self._settled()
@@ -1119,7 +1152,111 @@ class JlptSection(parts.Slab):
             self.g_rest.stop()
 
     # --- Words -------------------------------------------------------------------------------------------------- #
-    def _draw_words(self):
+    def _made(self, level):
+        """`level`'s (cells, words counted apart, {chip: (shown, heads)}) as the read and the marks since have them,
+        made once a read: a mark in its kept place stands as it was, one whose place is let go is what it is now."""
+        if self.level_made[0] is not self.detail:         # a new read: every level made again
+            self.level_made = (self.detail, {})
+        made = self.level_made[1]
+        if level not in made:
+            got = self.detail["read"]
+            cells, apart = (self.detail.get("cells") or {}).get(level) or \
+                jlpt.cells(level, got.counts, got.known, got.aside, self.detail.get("first"), got.marked)
+            if self.marks:
+                own = {key: known and key not in self.pinned for key, (_c, known) in self.marks.items()
+                       if jlpt.is_apart(key) and level in self._levels_of(key)}
+                out = [self._as_marked(c) for c in cells if c.key not in own]
+                out += [self.marks[key][0]._replace(state="known") for key, joined in own.items() if joined]
+                cells = jlpt.in_order(out)
+                if own:
+                    was = {jlpt.apart_key(w) for w in apart}
+                    apart = [w for w in jlpt.words() if w.level == level
+                             and not own.get(jlpt.apart_key(w), jlpt.apart_key(w) not in was)]
+            made[level] = (cells, apart, {})
+        return made[level]
+
+    def _as_marked(self, cell):
+        """A read's `cell` under its mark, if it has one (each level's own spelling: 後 in one, あと in the other)."""
+        if cell.key not in self.marks:
+            return cell
+        was, known = self.marks[cell.key]
+        return cell._replace(state="known" if known and cell.key not in self.pinned else was.state, uses=was.uses,
+                             first=was.first)
+
+    def _counts(self, level):
+        """{state: how many} of `level` as it stands now, `apart` too: the one sum its chips, bar and tile read."""
+        cells, apart, _shown = self._made(level)
+        known = self.grid.known_now
+        counts = Counter("known" if c.key in known else c.state for c in cells)
+        joined = sum(jlpt.apart_key(w) in known for w in apart) if known else 0
+        counts["known"] += joined
+        counts["apart"] = len(apart) - joined
+        return counts
+
+    def _count_level(self, name):
+        counts = self._counts(name)
+        self.levels = [(*level[:2], *(counts[k] for k in ("known", "waiting", "aside", "absent", "apart")))
+                       if level[0] == name else level for level in self.levels]
+
+    @staticmethod
+    def _levels_of(key):
+        """The levels that list `key` (one word can be in two)."""
+        return jlpt.places()[0].get(key, ())
+
+    def _known_with(self, cell):
+        """The cells a ✓ on `cell` makes known, as the next read will say: its own, and its spelling's other readings'
+        (明日 あした and あす: `jlpt.places`); one counted apart, that word alone."""
+        if jlpt.is_apart(cell.key):
+            return [cell]
+        others = jlpt.places()[1].get(cell.key[0], set()) - {cell.key}
+        return [cell] + [next(c for c in self._made(next(iter(self._levels_of(key))))[0] if c.key == key)    # vet: ok (a word's one or two other readings, at a press)
+                         for key in others]
+
+    def _known_again(self):
+        """The keys painted known in place (one set, both grids'), and every level made again."""
+        self.grid.known_now.clear()
+        self.grid.known_now.update(key for key, (_cell, known) in self.marks.items() if known)
+        self.level_made = (None, {})
+
+    def _unpin(self):
+        """Another view asked: a marked word goes where it now belongs."""
+        if self.pinned:
+            self.pinned.clear()
+            self.level_made = (None, {})
+
+    def _mark(self, cell, known):
+        """`cell` marked known, or its ✓ taken back: everything about it on the page moves now, the cell in its place
+        — its levels' bars, the chips, the group's head, the fold's line, the tile and the rail. The hundredth ✓ of a
+        burst does what the first did: a level is made again only for an Undo, or a word that had left its place."""
+        self.writes += 1
+        if (self.detail or {}).get("read") is None:
+            return
+        moved, names = [c for c in self._known_with(cell) if c.key not in self.marks or
+                        self.marks[c.key][1] != known], set()
+        again = not known or any(c.key in self.marks and c.key not in self.pinned for c in moved)
+        for c in moved:
+            was = self.marks[c.key][0] if c.key in self.marks else c
+            if was.state == "known" and not known:        # (its ✓ was read since: what it is without it)
+                read = self.detail["read"]
+                was = was._replace(state=jlpt.state(c.key, read.counts, lambda _key: False, read.aside))
+            self.marks[c.key] = (was, known)
+            self.pinned.add(c.key)
+            (self.grid.known_now.add if known else self.grid.known_now.discard)(c.key)
+            names.update(self._levels_of(c.key))
+        if again:
+            self.level_made = (None, {})
+        for name in names:
+            self._made(name)[2].clear()                   # (the groups' heads count the marks)
+            self._count_level(name)
+        self.bars.set_levels(self.levels, self.level)
+        if self.view == "words":
+            self._draw_words(keep=True)
+        for beside in self._besides():
+            for c in moved:
+                beside.grid.update_key(c.key)
+        self.page.levels_marked(self.levels)
+
+    def _draw_words(self, keep=False):
         got = (self.detail or {}).get("read")
         if got is None or self.level is None:
             self.grid.set_cells([])
@@ -1128,19 +1265,12 @@ class JlptSection(parts.Slab):
                 parts.set_text(self.state, "")
             return
         parts.set_text(self.state, "")
-        held, made = self.level_made
-        if held is not self.detail:                       # a new read: every level made again
-            made = {}
-            self.level_made = (self.detail, made)
-        if self.level not in made:                        # once a level a read (a switch back reads none of it)
-            cells, apart = (self.detail.get("cells") or {}).get(self.level) or \
-                jlpt.cells(self.level, got.counts, got.known, got.aside, self.detail.get("first"), got.marked)
-            counts = Counter(c.state for c in cells)     # one pass (the chips' four counts)
-            counts["absent"] += counts["aside"]
-            made[self.level] = (cells, apart, counts, {})
-        cells, apart, counts, shown_by = made[self.level]
-        # Coming up when it opens; a level with nothing coming up opens on every word
-        self.filter = None if self.pick == "waiting" and not counts["waiting"] else self.pick
+        cells, _apart, shown_by = self._made(self.level)
+        counts = self._counts(self.level)
+        counts["absent"] += counts["aside"]
+        # Coming up when it opens; a level with nothing coming up opens on every word (never under the last ✓)
+        if not (keep and self.pinned):
+            self.filter = None if self.pick == "waiting" and not counts["waiting"] else self.pick
         swatches = {"known": "accent", "waiting": "jlpt-coming", "absent": ("cut", True)}
         self.chips.set_chips([(key, f"{words}  {parts.n(counts[key])}",
                                strings.JLPT_FILTER_TIP.format(what=strings.JLPT_FILTER_WHAT[key]), swatches[key])
@@ -1150,10 +1280,11 @@ class JlptSection(parts.Slab):
                      or (self.filter == "absent" and c.state == "aside")]
             heads = {}
             if self.filter == "waiting":                  # 3B: the first two shows by name, then the rest
-                shown, heads = word_heads(shown, self.detail.get("shows") or {})
+                shown, heads = word_heads(shown, self.detail.get("shows") or {}, self.grid.known_now)
             shown_by[self.filter] = (shown, heads)
-        self.grid.set_cells(*shown_by[self.filter])
-        self.set_fold(len(apart), parts.plural(strings.JLPT_APART, len(apart)).format(n=parts.n(len(apart))))
+        self.grid.set_cells(*shown_by[self.filter], keep=keep)
+        n = counts["apart"]                               # (the fold stays under its last ✓)
+        self.set_fold(n or len(_apart), parts.plural(strings.JLPT_APART, n).format(n=parts.n(n)))
         self._draw_apart()
 
     def _fold_moved(self, opened):
@@ -1164,14 +1295,14 @@ class JlptSection(parts.Slab):
 
     def _draw_apart(self):
         """The level's words Surasura can't count yet in the fold's own grid, while it is open."""
-        if not self.opened or self.level not in self.level_made[1]:
+        if not self.opened or self.level is None or (self.detail or {}).get("read") is None:
             return
         if self.apart is None:
             self.apart = Beside(self, self.fold)
             self.apart.grid.known_now = self.grid.known_now       # one set of ✓s: a word is known in both or neither
             self.fold_box.addWidget(self.apart)
         self.apart.grid.set_cells([jlpt.Cell(w.word, w.reading, jlpt.apart_key(w), "apart", 0, None)
-                                   for w in self.level_made[1][self.level][1]])
+                                   for w in self._made(self.level)[1]])
 
     def _peek(self, cell, beside=None):
         """1B: the word the pointer rested on (or pressed) in the panel — the word and reading at once, its meaning
@@ -1212,15 +1343,6 @@ class JlptSection(parts.Slab):
             if beside.panel.cell is not None and beside.panel.cell.key == key:
                 beside.panel.show_look(got, mine)
 
-    def _tally(self, cell, by, name):
-        """The bar of the level `name` follows a ✓ at once (`by` 1; its Undo −1): one more known, one fewer of what the word was
-        — a word counted apart joins the words the share is of. The next read says the same."""
-        at = {"waiting": 3, "aside": 4, "absent": 5, "apart": 6}.get(cell.state)
-        if at is not None:
-            self.levels = [(*level[:2], level[2] + by, *(n - by * (i == at) for i, n in enumerate(level[3:], 3)))
-                           if level[0] == name else level for level in self.levels]
-            self.bars.set_levels(self.levels, self.level)
-
     def _know_word(self, beside=None):
         """✓ Known: the word written known (the shell's `mark_words`, a worker; a word counted apart by its own mark,
         `grammar_marks`), dimmed in place at once; the toast's Undo takes it back."""
@@ -1230,53 +1352,46 @@ class JlptSection(parts.Slab):
         services = getattr(shell, "services", None)
         if cell is None or services is None or not hasattr(services, "mark_words"):
             return
-        language, key, level = self.page.language, cell.key, self.level
+        language, key = self.page.language, cell.key
         if jlpt.is_apart(key):                            # this word alone: never KnownWord.json (its key is another's)
             from app.services import grammar_marks
             write, marks = grammar_marks.apply, [jlpt.mark_id(cell)]
             more, undo = (True, grammar_marks.WORDS), grammar_marks.undo
         else:
             write, marks, more, undo = services.mark_words, [(key[0], "known")], (), services.undo_marks
-        self.grid.known_now.add(key)                      # at once: the cell, the panel and the level's bar
-        self._tally(cell, 1, level)
-        beside.grid.update_key(key)
+        self._mark(cell, True)                            # at once: the cell, the panel and every number about it
         beside.panel.show_word(cell, True, self.looks.get(key), beside.panel.mine, key in self.carded)
 
         def done(result):
             if sip.isdeleted(self):
                 return
             if result is None or not getattr(result, "done", False) or getattr(result, "error", None):
-                self._unknow(cell, level)
+                self._unknow(cell)
                 return
-            if key not in self.grid.known_now:            # a read begun before the write landed since: it can't know
-                self.load()
+            self.writes += 1                              # (a read begun before the write landed can't know it)
+            self.page.follow()
             toasts = getattr(shell, "toasts", None)
             if toasts is not None:
                 toasts.show(strings.JLPT_WORD_KNOWN_TOAST.format(word=cell.word),
                             undo=lambda: bridge.run_in_worker(undo, language, result.undo_id, *more[1:],
                                                               then=lambda r: getattr(r, "error", None)
-                                                              or self._unknow(cell, level),
+                                                              or self._unknow(cell),
                                                               failed=lambda _i: None, tier=window_idle.T1))
         press.run(beside.panel.know, "jlpt-known:" + "|".join(key), write, language, marks, *more,
-                  then=done, failed=lambda _info: self._unknow(cell, level), win=shell)
+                  then=done, failed=lambda _info: self._unknow(cell), win=shell)
 
-    def _unknow(self, cell, level):
-        """`cell`'s ✓, given at `level`, taken back (its Undo, or a write that failed): as it was, in place — a read since the ✓ made the
-        grids again with the word known: read again."""
+    def _unknow(self, cell):
+        """`cell`'s ✓ taken back (its Undo, or a write that failed): as it was, in its place."""
         if sip.isdeleted(self):
             return
         key = cell.key
-        if key not in self.grid.known_now:
-            self.load()
-            return
-        self.grid.known_now.discard(key)
-        self._tally(cell, -1, level)
+        self._mark(cell, False)
         for beside in self._besides():
-            beside.grid.update_key(key)
             shown = beside.panel.cell
             if shown is not None and shown.key == key:
-                beside.panel.show_word(shown, shown.state == "known", self.looks.get(key), beside.panel.mine,
+                beside.panel.show_word(self.marks.get(key, (cell,))[0], False, self.looks.get(key), beside.panel.mine,
                                        key in self.carded)
+        self.page.follow()
 
     def _card_word(self):
         """⛏: a card asked for the word (`jlpt_words.ask_card`: the journey's *Add now*), then the thinking glyph."""
@@ -1317,7 +1432,9 @@ class JlptSection(parts.Slab):
                 parts.show(link, False)
                 body.setVisible(False)
             return
-        waiting, met, basics, absent = grammar_groups(table, self.detail.get("known_points"))
+        waiting, met, basics, absent = grammar_groups(table, (
+            set(self.detail.get("known_points") or ()) - self.point_marks.keys()) | {
+                point for point, known in self.point_marks.items() if known})
         unread = table.get("unread") or 0
         parts.set_text(self.g_state, strings.JLPT_UNREAD.format(n=parts.n(unread)) if unread else "")
         parts.show(self.g_state, unread)
@@ -1371,24 +1488,32 @@ class JlptSection(parts.Slab):
         from app.services import grammar_marks
         language = self.page.language
         pattern = next((p.pattern for p in jlpt.points() if p.id == point_id), point_id)
-        if self.detail is not None:                       # at once: the row moves to Met (the write follows)
-            self.detail["known_points"] = set(self.detail.get("known_points") or ()) | {point_id}
-            self._draw()
+        self._mark_point(point_id, True)                  # at once: the row moves to Met (the write follows)
 
         def done(result):
             if result is None or not getattr(result, "done", False) or getattr(result, "error", None):
-                self.load()                               # the write failed: what the file says
+                self._mark_point(point_id, False)         # the write failed
                 return
-            self.load()                                   # what the file now says (a read begun before the write)
+            self.writes += 1                              # (a read begun before the write landed can't know it)
             toasts = getattr(self.page.shell, "toasts", None)
             if toasts is not None:
                 toasts.show(strings.JLPT_KNOWN_TOAST.format(pattern=pattern),
-                            undo=lambda: self._undo(language, result.undo_id))
+                            undo=lambda: self._undo(language, result.undo_id, point_id))
 
         bridge.run_in_worker(grammar_marks.apply, language, [point_id], then=done,
-                             failed=lambda _info: self.load())
+                             failed=lambda _info: self._mark_point(point_id, False), tier=window_idle.T1)
 
-    def _undo(self, language, undo_id):
+    def _mark_point(self, point_id, known):
+        """A grammar point known, or not any more: the list, its count and *Met* move now; no library read (nothing
+        else counts them)."""
+        if sip.isdeleted(self):
+            return
+        self.writes += 1
+        self.point_marks[point_id] = known
+        if self.view == "grammar":
+            self._draw()
+
+    def _undo(self, language, undo_id, point_id):
         from app.services import grammar_marks
-        bridge.run_in_worker(grammar_marks.undo, language, undo_id, then=lambda _r: self.load(),
-                             failed=lambda _info: self.load())
+        bridge.run_in_worker(grammar_marks.undo, language, undo_id, tier=window_idle.T1, failed=lambda _i: None,
+                             then=lambda r: getattr(r, "error", None) or self._mark_point(point_id, False))

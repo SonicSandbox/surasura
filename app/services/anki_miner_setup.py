@@ -223,11 +223,11 @@ def _fetch(url, as_json=False):
         raise _Refused("the download isn't enabled")
     if not _github(url):
         raise _Refused(f"not one of GitHub's hosts: {url}")
-    from app import update_checker
+    from app import tls, update_checker
     headers = {"User-Agent": update_checker._USER_AGENT}
     if as_json:
         headers["Accept"] = "application/vnd.github+json"
-    opener = urllib.request.build_opener(_GitHubOnly())
+    opener = tls.opener(_GitHubOnly())
     response = opener.open(urllib.request.Request(url, headers=headers), timeout=TIMEOUT_S)
     if not as_json:
         return response

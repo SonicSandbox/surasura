@@ -732,6 +732,20 @@ def test_a_failed_download_is_a_failed_state_and_a_report_never_a_dialog(world):
     assert svc.cancel() is False
 
 
+def test_a_download_whose_certificate_was_refused_isnt_told_as_no_connection(world):
+    """TLS-ROOTS: GitHub answered and this PC refused its certificate: *Check your connection* would send the learner
+    looking in the wrong place. The offer stays, with the releases page as the way out."""
+    import ssl
+    refused = updater.DownloadError(ssl.SSLCertVerificationError(1, "certificate verify failed: certificate has expired"))
+    refused.__cause__ = refused.detail
+    world.stage = Stage(error=refused)
+    svc = world.offered(world.service())
+    assert svc.start()
+    assert h.until(lambda: svc.state().state == U.AVAILABLE and svc.state().retry, seconds=10)
+    said = svc.state().message
+    assert said.startswith(U.NOT_VERIFIED) and "releases page" in said and "connection" not in said
+
+
 def test_a_download_the_connection_let_down_stays_on_offer_said_plainly_and_try_again_works(world):
     """A Send report (2026-11-18): GitHub's connection timed out (WinError 10060) on every try, and the bar said
     "Couldn't download the update: <urlopen error [WinError 10060] …>". Now: the release stays on offer (`retry`), the

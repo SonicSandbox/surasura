@@ -63,6 +63,7 @@ KNOWN_EVERY_S = 600.0       # REVIEW-LAG: a Generate owed only to new known word
                             # Generate that finished (any asker's: each read the known words) — the automatic
                             # Generate's own limit (`automation.GENERATE_EVERY`); the words that came meanwhile, after it
 REVIEW_LOOK_S = 20.0        # ... and while Anki's reviewer is open, looked at again this often (one Generate after it)
+OFF_SAID_S = 10.0           # a mark no Generate will follow by itself is said this long (`owed`), never for good
 LOOKS = ("start", "settled")   # `changed` reasons that are looks, not changes (nor is a host's ask, "replan: …": it
                                # follows a change or a look already told)
 REDRAW_ARG = "--from-plan"     # F7: the analyzer's redraw of the journey from the plan after a plain move
@@ -337,6 +338,11 @@ class JourneyKeeper:
         self._changed_at = None     # the wall clock of the newest `changed` / `marked` (its *Why:* line's time)
         self._why_reasons = []      # every change and mark since the last request, newest last (help cards' *Why:*)
         self.asked = 0              # background runs asked for
+        self._marks = False         # `owed`: a word marked by hand no run has read yet
+        self._marked_at = 0.0       # ... when the newest was (a run begun after it reads it, whoever asked)
+        self._marks_run = False     # ... and the keeper's run that reads them is on its way
+        self._slow = False          # ... the quiet time is the battery's
+        self._off = False           # ... the last look found the background Generate off
         controller.on_end(self._ended)
         subscribe = getattr(controller, "subscribe", None)
         if subscribe is not None:
@@ -356,6 +362,8 @@ class JourneyKeeper:
             self._why_reasons.append(reason)
             self._changes = self._changes or not is_look(reason)
             self._last_change = time.monotonic()
+            if reason == "marked":
+                self._marks, self._marked_at = True, self._last_change
             self._changed_at = time.time()
             self._again = reason            # set before the state is read: a run that ends meanwhile still looks
         if not self.generating():
@@ -425,6 +433,29 @@ class JourneyKeeper:
         if not self.generating():
             self._look_again()          # nothing in flight (or it ended as we looked): the look now
 
+    def owed(self):
+        """What the list changed by a hand's mark waits for (STATS-FOLLOW), for the window's line: (why, n) — "soon" ·
+        "battery" (n seconds after the last mark) · "rest" (about n minutes: the rest after a run) · "running" · "off"
+        (nothing makes it by itself: said OFF_SAID_S) — or None: none owed, or the bar's own job line says what its run
+        waits for. Memory only (the window's poll asks)."""
+        with self._lock:
+            if self._closed or not (self._marks or self._marks_run):
+                return None
+            now = time.monotonic()
+            since, slow, settle, off = now - self._last_change, self._slow, self._settle, self._off
+            rest = self._rest_until - max(now, self._last_change + settle)
+        try:
+            state = self.controller.state().state
+        except Exception:
+            return None
+        if state in IN_FLIGHT:
+            return ("running", 0) if state == "running" else None      # (another's run too: this list comes after it)
+        if off:
+            return ("off", 0) if since < OFF_SAID_S else None
+        if rest > 30.0:
+            return "rest", max(1, round((self._rest_until - now) / 60.0))
+        return ("battery", round(settle)) if slow else ("soon", 0)
+
     def generating(self):
         """Whether a Generate runs, stops or waits its turn (any asker's) — False when the controller can't say."""
         try:
@@ -487,9 +518,13 @@ class JourneyKeeper:
             elif state not in IN_FLIGHT and self._running_since is not None:
                 ended = time.monotonic()
                 self._rest_until = ended + min(ended - self._running_since, REST_MAX_S)
+                if state == "current" and self._running_since > self._marked_at:
+                    self._marks = False     # (Generate pressed after the ✓: the list has it, nothing is owed)
                 self._running_since = None
+            if state not in IN_FLIGHT:
+                self._marks_run = False
             if state == "stale":
-                self._again = None
+                self._again, self._marks = None, False
                 if self._timer is None:     # stopped by hand, nothing armed: no catch-up on its way (the next change
                     self._wanted = False    # or focus asks again); no reader waits on it
             if self._again is None or state in IN_FLIGHT:
@@ -547,25 +582,27 @@ class JourneyKeeper:
         """(`_fire`'s.) The look itself."""
         try:
             settings = self._read_settings()
-            settle = settle_seconds(settings, self._battery())
+            battery = self._battery()
+            settle = settle_seconds(settings, battery)
+            off = self._enabled is not None and not self._enabled()     # (said now, not once the quiet time is over)
         except Exception as e:              # settings.json unreadable this moment: no run on guessed settings
             print(f"Journey: the settings can't be read now ({e}); the next move asks again")
             with self._lock:
                 if armed == self._armed:
-                    self._wanted = False   # nothing on its way: no reader waits on it
+                    self._wanted = self._marks = False   # nothing on its way: no reader waits on it
             return
         with self._lock:
             if self._closed or armed != self._armed:
                 return                      # closed, or a newer move armed another timer
             self._timer = None
-            self._settle = settle
+            self._settle, self._slow, self._off = settle, bool(battery) and settle > SETTLE_S, off
             wanted = self._wanted
             left = 0.0 if wanted else max(self._last_change + settle, self._rest_until) - time.monotonic()
             if left > 0.005:
                 self._arm(left)             # on the battery, a longer quiet time set, or the rest after a run
                 return
             self._looking = armed
-        if self._enabled is not None and not self._enabled():
+        if off:
             with self._lock:
                 if armed == self._armed:
                     self._wanted = False   # nothing will bring it: no reader waits on it
@@ -589,7 +626,7 @@ class JourneyKeeper:
             with self._lock:
                 if armed == self._armed:
                     self.reasons = []
-                    self._wanted = False   # current after all: nothing to catch up
+                    self._wanted = self._marks = False   # current after all: nothing to catch up
                     self._changes = False
             self._released("nothing owed now", armed)
             return
@@ -601,7 +638,7 @@ class JourneyKeeper:
             with self._lock:
                 if armed == self._armed:
                     self.reasons = []
-                    self._wanted = False
+                    self._wanted = self._marks = False
                     self._changes = False
             self._released("nothing owed now", armed)
             return
@@ -680,6 +717,7 @@ class JourneyKeeper:
             self._changes = False
             render_only = self._render_only
             self._asking_render = render_only or redraw
+            self._marks, self._marks_run = False, self._marks
         try:
             argv = None
             if redraw:
@@ -695,6 +733,7 @@ class JourneyKeeper:
         except Exception:
             with self._lock:
                 self._asking_render = False
+                self._marks_run = False         # (said no more: only the next move asks again)
             raise
         self._released("the redraw asked" if redraw else "a Generate asked")
         with self._lock:

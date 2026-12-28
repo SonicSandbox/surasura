@@ -108,6 +108,10 @@ def test_a_waiting_swap_reads_back_needs_yous_reason_and_a_dropped_undone_or_els
     swap._set(ledger, ids["elsewhere"], state=swap.MADE, item_id=8)        # the pressed line gone: another file's
     swap._set(ledger, ids["made"], state=swap.MADE, item_id=9)             # a book's line (`b<item>`): its item
     out = door_routes.swaps_state(lang, None, journey_door.App())
+    assert "retry" not in out[0], "it comes up by itself: a press again stays one ask"
+    swap._set(ledger, ids["waits"], why=swap.NO_DEFINITION)
+    assert door_routes.swaps_state(lang, None, journey_door.App())[0]["retry"], "only a press asks for it again"
+    swap._set(ledger, ids["waits"], why=swap.TRIED)
     assert [(a["word"], a["line"], a["state"]) for a in out] == [
         (f"{word}waits", "pwaits", "waits"), (f"{word}made", "b9", "made")]   # an ask from before: its own line id
     assert out[0]["why"] == door_routes.ASK_NONE.format(needs.STRINGS["swap_why"]["tried"])

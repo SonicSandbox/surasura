@@ -457,6 +457,10 @@ STRINGS = {
     # UXDEBT-CONNECT 8 (FRICTION-SETTINGS, PROVISIONAL): never "your next Generate" — it runs by itself
     "swap_waits_say": ("Each new card is made once a new episode or book says its word again, or once your library "
                        "is read again."),
+    "swap_waits_say_never": ("No other sentence can help. Once Anki Miner has a dictionary with it, press ⇄ in the "
+                             "journey again."),      # (every word: no dictionary entry)
+    "swap_waits_say_some": ("A word with no entry isn't tried again by itself. Another's card is made once a new episode or book says "
+                            "it again, or once your library is read again."),
     # NEEDS-FIX (PROVISIONAL): each word's own reason (Connect's `sentences.why_none`, Swap's TRIED)
     "swap_waits_line": "「{word}」: {why}",
     # SWAP-KEEP s4 (PROVISIONAL; Sonic 2026-12-17: once, on his press): earlier swaps left an old card in reviews
@@ -806,14 +810,17 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
                          say="", data={"at": f.at, "text": f.text, "log": generate_log if generate else None}))
     for n in _one_per_cause((connect or {}).get("needs") or ()):
         kind = n.get("kind")
-        title = n.get("say") or ""
+        title = n.get("paused" if connect.get("paused") else "lining") or n.get("say") or ""    # (*Line it up* pressed:
+        #                                                                                 the line says how it goes)
         ids = n.get("need_ids") or (n["id"],)
         if len(ids) > 1:
             title = STRINGS["swaps_stopped"].format(n=f"{len(ids):,}", say=title)
         out.append(Entry(key=f"connect:{n['id']}", kind=kind, title=title, lines=(),
-                         actions=CONNECT_ACTIONS.get(kind, ()) + ("dismiss",), unseen=not n.get("seen_at"), say="",
+                         actions=(() if n.get("lining") else CONNECT_ACTIONS.get(kind, ())) + ("dismiss",),
+                         unseen=not n.get("seen_at"), say="",
                          data={"need_id": n["id"], "item_id": n.get("item"), "connect": True, "at": n.get("at"),
                                **({"need_ids": tuple(ids)} if len(ids) > 1 else {}),
+                               **({"part": n["part"]} if n.get("part") is not None else {}),
                                **_episode_of(by_id, n.get("item")), **_update_version(kind)}))
     for gap in reversed((connect or {}).get("gaps") or ()):
         entry = _gap_entry(gap, seen, [i for i, _n in connect.get("pressed") or ()])
@@ -1155,6 +1162,7 @@ def _manga_entry(manga, seen, hidden=frozenset()):
         return None
     offer, whys = manga.get("offer"), manga.get("why") or {}
     lines, paths = [], {}
+    say = {manga_pages.NO_MINER: "manga_say_none", manga_pages.OLD_MINER: "manga_say_old"}.get(offer)
     for v in left:
         name = os.path.basename(v["path"])
         title = os.path.splitext(name)[0] if name.lower().endswith((".cbz", ".zip")) else name
@@ -1167,14 +1175,30 @@ def _manga_entry(manga, seen, hidden=frozenset()):
             continue
         paths[key] = v["path"]
         lines.append(NeedLine(key=key, text=text, item_id=None, label=title, number=v.get("pages"), rel_path=None,
-                              actions=("read_pages",) if offer == manga_pages.READY and not v.get("outside") else ()))
-    title = STRINGS["manga_title_one"] if len(paths) == 1 else STRINGS["manga_title"].format(n=len(paths))
-    say = STRINGS[{manga_pages.NO_MINER: "manga_say_none", manga_pages.OLD_MINER: "manga_say_old"}.get(
-        offer, "manga_say_one" if len(paths) == 1 else "manga_say")]
+                              actions=(("read_pages",) if offer == manga_pages.READY and not v.get("outside") else ())
+                              + ("not_manga",)))
+    return _manga_card(lines, paths, say, seen)
+
+
+def _manga_card(lines, paths, say, seen):
+    """The card of the volumes `lines` ({their keys: their paths}); `say`: what Anki Miner lacks, or None."""
+    one = len(paths) == 1
     key = f"{MANGA_RAW}:{_digest(sorted(paths))}"
-    return Entry(key=key, kind=MANGA_RAW, title=title, lines=tuple(lines), actions=(), say=say,
+    return Entry(key=key, kind=MANGA_RAW, lines=tuple(lines), actions=(),
+                 title=STRINGS["manga_title_one"] if one else STRINGS["manga_title"].format(n=len(paths)),
+                 say=STRINGS[say or ("manga_say_one" if one else "manga_say")],
                  unseen=key not in seen and not all(k in seen for k in paths),
-                 data={"paths": paths, "held": tuple(paths)})
+                 data={"paths": paths, "held": tuple(paths), "say": say})
+
+
+def manga_without(entry, hidden):
+    """The manga card as it is once its lines `hidden` were answered with their ✕ (the page at the press, before the
+    next gather) -> an Entry; None: no line left."""
+    left = {k: p for k, p in entry.data["paths"].items() if k not in hidden}
+    if len(left) == len(entry.data["paths"]):
+        return entry
+    return _manga_card([ln for ln in entry.lines if ln.key in left], left, entry.data.get("say"),
+                       () if entry.unseen else left) if left else None
 
 
 def _gone_entry(group, hits, seen):
@@ -2011,15 +2035,18 @@ def _swap_entries(connect, seen, answered=frozenset()):
                          say=say, data={"id": int(made["id"]), "word": made.get("word"), "why": why}))
     waits = list(swaps.get("waits") or ())
     if waits:
-        key = f"{SWAP_WAITS}:" + ",".join(str(w["id"]) for w in waits)
+        # (one tried again on a press and answered no again: said again)
+        key = f"{SWAP_WAITS}:" + ",".join(f"{w['id']}@{w['no_at']}" if w.get("no_at") else str(w["id"]) for w in waits)
         if key not in answered:
             title = (STRINGS["swap_waits_title"].format(word=waits[0].get("word") or "") if len(waits) == 1 else
                      STRINGS["swap_waits_title_many"].format(n=len(waits)))
             lines = tuple(NeedLine(key=f"{SWAP_WAITS}:{w['id']}", text=STRINGS["swap_waits_line"].format(
                 word=w.get("word") or "", why=_swap_wait_why(w.get("why"))), item_id=None, label=w.get("word") or "",
                 number=None, rel_path=None, actions=()) for w in waits)      # NEEDS-FIX: each word, its own reason
+            never = [w.get("why") == "no_definition" for w in waits]
             out.append(Entry(key=key, kind=SWAP_WAITS, title=title, lines=lines, actions=("leave_swap_wait",),
-                             unseen=key not in seen, say=STRINGS["swap_waits_say"],
+                             unseen=key not in seen, say=STRINGS["swap_waits_say_never" if all(never) else
+                                                                 "swap_waits_say_some" if any(never) else "swap_waits_say"],
                              data={"words": [w.get("word") for w in waits]}))
     return out
 

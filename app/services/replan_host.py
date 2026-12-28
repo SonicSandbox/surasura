@@ -508,6 +508,10 @@ class Replan:
         keeper, _host = self._pair()
         keeper.changed("marked")
 
+    def list_owed(self):
+        """What the list a hand's mark changes waits for (`JourneyKeeper.owed`). No wait, no read."""
+        return self._pair()[0].owed()
+
     def report_changed(self):
         """A setting only the report reads written (Settings' Journey rows: the theme, a switch; a6 #5): the keeper
         looks as for a stone (`marked`: a Generate in flight is never withdrawn), so its quiet run re-renders the

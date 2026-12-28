@@ -79,6 +79,7 @@ from collections import namedtuple
 from app import audiobooks
 from app import episode_names as en
 from app import library_store as ls
+from app import page_names
 from app.path_utils import (BOOK_EXTENSIONS, MANGA_EXTENSIONS, decode_text, read_text, restart_trash_clock,
                             write_source_marker)
 from app.unicode_ranges import HAN, KANA_LETTERS
@@ -1140,17 +1141,17 @@ def _save_cache(language, data):
 # 06-manga-read-the-pages.md: a manga volume that is only its page images — known by names and counts alone
 PAGE_IMAGES = (".jpg", ".jpeg", ".png", ".webp", ".avif")     # what mokuro reads as a page (its `get_img_paths`)
 PAGE_ARCHIVES = (".cbz", ".zip")
-PAGES_MIN = 10                  # page images a folder or a `.zip` holds, and nothing else, to be a volume (a `.cbz`: any)
 _OS_FILES = frozenset(("thumbs.db", "desktop.ini", "comicinfo.xml"))   # beside the pages: no matter
 
 
-def _archive_pages(path):
+def _archive_pages(path, above=()):
     """The page images a `.cbz` / `.zip` names (its list of names alone: no image is opened), one per name without its
-    suffix, as mokuro counts them; 0 for a `.zip` that holds fewer than PAGES_MIN, or anything else (a zip of subtitles,
-    of documents). Raises OSError / BadZipFile for one that can't be read."""
+    suffix, as mokuro counts them; 0 for a `.zip` that holds anything else (a zip of subtitles, of documents) or whose
+    pictures are no volume's by their names (`page_names.is_volume`; `above`: the names of the folders it lies in, the
+    nearest first). Raises OSError / BadZipFile for one that can't be read."""
     import zipfile
     from app.connect import runner
-    pages, other = set(), False
+    pages, other = {}, False
     with zipfile.ZipFile(path) as z:
         for name in z.namelist():
             base = name.rsplit("/", 1)[-1]
@@ -1158,10 +1159,21 @@ def _archive_pages(path):
                     name.startswith("__MACOSX/"):
                 continue
             if base.lower().endswith(PAGE_IMAGES):
-                pages.add(os.path.splitext(name)[0])
+                pages.setdefault(os.path.splitext(name)[0], name)
             else:
                 other = True
-    return len(pages) if path.lower().endswith(".cbz") or not other and len(pages) >= PAGES_MIN else 0
+    if path.lower().endswith(".cbz"):
+        return len(pages)
+    if other or not pages:
+        return 0
+    names, zipped = list(pages.values()), [os.path.splitext(os.path.basename(path))[0], *above]
+    inside = {name.rpartition("/")[0] for name in names}
+    if len(inside) == 1:                                 # one folder in it: that folder's name may say it, or the zip's
+        inner = [part for part in reversed(inside.pop().split("/")) if part]
+        names = [name.rsplit("/", 1)[-1] for name in names]
+        if inner and page_names.is_volume(names, inner + zipped):
+            return len(pages)
+    return len(pages) if page_names.is_volume(names, zipped) else 0
 
 
 def _raw_volumes(entry):
@@ -1174,16 +1186,16 @@ def _raw_volumes(entry):
     texts = {key: set(d.get("mokuro") or ()) for key, d in dirs.items()}
     out, held = {}, set()
     for key, d in dirs.items():
-        if d.get("pages"):
+        if d.get("volume"):
             folder = os.path.normpath(d["path"])
             above, name = ls.path_key(os.path.dirname(folder)), ls.path_key(os.path.basename(folder))
             outside = above not in dirs
             if outside and os.path.exists(folder + ".mokuro") or not outside and name in texts[above]:
                 continue
             held.add((above, name))
-            out[folder] = {"path": folder, "pages": d["pages"], "outside": outside}
+            out[folder] = {"path": folder, "pages": d["volume"], "outside": outside}
     for key, d in dirs.items():
-        for file, (_size, _mtime, pages) in sorted((d.get("archives") or {}).items()):
+        for file, (_size, _mtime, pages) in sorted((d.get("zips") or {}).items()):
             name = ls.path_key(os.path.splitext(file)[0])
             if pages and name not in texts[key] and (key, name) not in held:
                 held.add((key, name))
@@ -1199,10 +1211,10 @@ def _listing(folder, links=None, audio=None, pages=None):
     folder): a list given gets [(path, why)] of what isn't a subfolder to read as it is — a folder link (why None:
     the look decides, `_Look._link`), a cloud folder not on this computer, a Windows shortcut (`.lnk`). `audio` (Hon,
     H-7): a list given gets the names of its audio files (`audiobooks.is_audio`, never stat'd here). `pages` (06): a
-    dict given gets what tells a manga volume with no text — "images" (its page images' names, no suffix), "other" (it holds
+    dict given gets what tells a manga volume with no text — "images" ({its page images' names, no suffix: the file}), "other" (it holds
     anything else), "mokuro" (its `.mokuro` files' names), "archives" [(name, path, stat)]; names alone but for an archive's stat."""
     if pages is not None:
-        pages.update(images=set(), other=False, mokuro=set(), archives=[])
+        pages.update(images={}, other=False, mokuro=set(), archives=[])
     from app.connect import runner
     texts, epubs, vids, subs, ghosts, unread = [], [], {}, [], 0, False
     try:
@@ -1215,7 +1227,7 @@ def _listing(folder, links=None, audio=None, pages=None):
                     if pages is not None and not entry.name.startswith(".") and low not in _OS_FILES:
                         stem, ext = os.path.splitext(entry.name)
                         if low.endswith(PAGE_IMAGES) and not entry.is_dir():
-                            pages["images"].add(stem)
+                            pages["images"].setdefault(stem, entry.name)
                         else:
                             pages["other"] = True
                             if ext.lower() == ".mokuro":
@@ -1584,13 +1596,18 @@ class _Look:
 
     # --- listing (S4) ---------------------------------------------------------------------------------------------- #
 
-    def _pages_here(self, found, held):
-        """What a folder's listing keeps of manga volumes with no text (`_raw_volumes` reads it) -> (the keys its cache
+    def _pages_here(self, folder, found, held):
+        """What `folder`'s listing keeps of manga volumes with no text (`_raw_volumes` reads it) -> (the keys its cache
         entry gets, an archive that can't be read yet: the folder is listed again). An archive's names are read once
-        for its size and time (`held`: the entry before)."""
-        keep, waits, was = {}, False, (held or {}).get("archives") or {}
-        if len(found["images"]) >= PAGES_MIN and not found["other"]:
-            keep["pages"] = len(found["images"])
+        for its size and time (`held`: the entry before). The keys `volume` and `zips` were `pages` and `archives` while
+        any 10 pictures were a volume (3.0.28): what an older look kept under those is never read."""
+        keep, waits, was = {}, False, (held or {}).get("zips") or {}
+        images = found["images"]
+        rel = os.path.relpath(folder, self.base)             # (the source's own name, then the folders in it)
+        above = [] if rel == "." else rel.replace("\\", "/").split("/")[::-1]
+        above.append(os.path.basename(os.path.normpath(self.base)))
+        if images and not found["other"] and page_names.is_volume(list(images.values()), above):
+            keep["volume"] = len(images)
         if found["mokuro"]:
             keep["mokuro"] = sorted(found["mokuro"])
         import zipfile
@@ -1603,7 +1620,7 @@ class _Look:
                 n = old[2]
             else:
                 try:
-                    n = _archive_pages(path)
+                    n = _archive_pages(path, above)
                 except OSError:                              # held by another program, a share's hiccup: asked again
                     waits = True
                     continue
@@ -1612,7 +1629,7 @@ class _Look:
                     if self._recent(st):                     # still being written
                         waits = True
                         continue
-            keep.setdefault("archives", {})[name] = stamp + [n]
+            keep.setdefault("zips", {})[name] = stamp + [n]
         return keep, waits
 
     def _walk(self, root, dirs):
@@ -1684,7 +1701,7 @@ class _Look:
             seen[fkey] = {"path": folder, "mtime_ns": None if self._recent(st) or unread else mtime, "subs": subs}
             if with_it:
                 seen[fkey]["subtitles"] = with_it
-            manga, writing = self._pages_here(found_pages, held)
+            manga, writing = self._pages_here(folder, found_pages, held)
             seen[fkey].update(manga)
             if writing:                                      # (its bytes growing never moves the folder's time)
                 seen[fkey]["mtime_ns"] = None
@@ -2427,7 +2444,9 @@ class _Look:
 
     def _kept(self, held, dirs, seen):
         """A folder whose time didn't move: are its subtitle folders (listed with it) as they were too? Their
-        entries are carried over when they are."""
+        entries are carried over when they are. One an older look kept pictures of is listed once more (`_pages_here`)."""
+        if "pages" in held or "archives" in held:
+            return False
         kept = {}
         for path in held.get("subtitles") or []:
             k = ls.path_key(path)

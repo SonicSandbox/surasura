@@ -693,7 +693,13 @@ def read_invitation(phone):
     return (shown["text"], shown["left"], qr.matrix(shown["text"])), phone.state()
 
 
-def _let_go(signal, slot):
+def _let_go(owner, signal, slot):
+    """`slot` off `signal`, unless its `owner` went first: a window's children go in the order they were made, so a
+    bridge made before the page goes before it, and a signal kept from a deleted object calls into freed memory (an
+    access violation). The app's window makes its page area first; another order must not crash."""
+    from PyQt6 import sip
+    if sip.isdeleted(owner):
+        return
     try:
         signal.disconnect(slot)
     except (TypeError, RuntimeError):                   # (already gone)
@@ -895,9 +901,10 @@ class Live(QObject):
             slot.addWidget(forget)
             self.parts[row_id] = {"mark": mark, "forget": forget}
             if getattr(self.shell, "bridge", None) is not None:     # paired or forgotten while Settings is open
-                signal, slot = self.shell.bridge.ukai_paired, self._ukai_changed
+                window_bridge = self.shell.bridge               # (it outlives a page; a window that goes may take it first)
+                signal, slot = window_bridge.ukai_paired, self._ukai_changed
                 signal.connect(slot)
-                self.destroyed.connect(lambda _o=None: _let_go(signal, slot))  # (the window's bridge outlives a page)
+                self.destroyed.connect(lambda _o=None: _let_go(window_bridge, signal, slot))
             self._read_ukai()
         elif row_id == "ukai_setup":                    # 鵜 Ukai inside Surasura (UKAI-SETUP): a browser's button, the folder
             from app.services import ukai_setup
@@ -926,9 +933,10 @@ class Live(QObject):
             slot.addWidget(door)
             self.parts[row_id] = {"mark": mark, "link": door}
             if getattr(self.shell, "bridge", None) is not None:
-                changed, heard = self.shell.bridge.phone_changed, self._phone_changed
+                window_bridge = self.shell.bridge
+                changed, heard = window_bridge.phone_changed, self._phone_changed
                 changed.connect(heard)
-                self.destroyed.connect(lambda _o=None: _let_go(changed, heard))
+                self.destroyed.connect(lambda _o=None: _let_go(window_bridge, changed, heard))
             self._read_phone()
         elif row_id in COMING:
             hint = QLabel(COMING[row_id])

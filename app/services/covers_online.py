@@ -50,6 +50,7 @@ from collections import OrderedDict, deque, namedtuple
 from urllib.parse import parse_qs, urlsplit
 
 from app import path_utils
+from app import tls
 from app.episode_names import season_folder, show_key
 from app.services import airing, covers
 
@@ -445,13 +446,16 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
         return new
 
 
-_OPENER = urllib.request.build_opener(_Redirects())
+_opener = None              # made at the first request (its certificates take ~0.1 s to read), kept for the rest
 
 
 def _open(request, allowed):
     """`request` sent (TIMEOUT_S), its redirects checked by `allowed(url)`."""
+    global _opener
+    if _opener is None:
+        _opener = tls.opener(_Redirects())
     request.allowed = allowed
-    return _OPENER.open(request, timeout=TIMEOUT_S)
+    return _opener.open(request, timeout=TIMEOUT_S)
 
 
 # --- the fetcher ---------------------------------------------------------------------------------------------------- #

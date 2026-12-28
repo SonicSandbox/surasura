@@ -217,7 +217,7 @@ def test_a_network_gone_mid_read_is_the_networks_and_tried_again(tmp_path, monke
     answers = [_Response(200, body, [body[:half], gone]), _Response(206, body[half:], [body[half:]])]
     asked = []
 
-    def urlopen(request, timeout=None):
+    def urlopen(request, timeout=None, context=None):
         asked.append(request.get_header("Range"))
         return answers.pop(0)
     monkeypatch.setattr(updater.urllib.request, "urlopen", urlopen)
@@ -239,7 +239,7 @@ def test_a_trickle_ends_its_try_and_never_hangs(tmp_path, monkeypatch):
     trickle = _Response(200, body, [body[i:i + 100] for i in range(0, 5000, 100)])
     asked = []
 
-    def urlopen(request, timeout=None):
+    def urlopen(request, timeout=None, context=None):
         asked.append(request.get_header("Range"))
         if len(asked) == 1:
             return trickle

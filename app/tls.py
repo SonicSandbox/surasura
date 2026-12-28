@@ -24,13 +24,18 @@ logger = logging.getLogger(__name__)
 _PEM = re.compile(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", re.S)
 
 
+def roots_in(path):
+    """The certificates of a PEM bundle as DER, a list (package_app.py checks a build's bundle with it too)."""
+    with open(path, encoding="ascii", errors="replace") as f:
+        return [ssl.PEM_cert_to_DER_cert(pem) for pem in _PEM.findall(f.read())]
+
+
 def _public_roots():
     """certifi's roots as DER, one after another (OpenSSL 3 reads its PEM file in ~280 ms, this in ~35), or b"" when
     there is no certifi to read: Windows' store alone, as before."""
     try:
         import certifi
-        with open(certifi.where(), encoding="ascii", errors="replace") as f:
-            return b"".join(ssl.PEM_cert_to_DER_cert(pem) for pem in _PEM.findall(f.read()))
+        return b"".join(roots_in(certifi.where()))
     except (ImportError, OSError, ValueError) as e:
         logger.warning("certifi's roots couldn't be read (%s): Windows' store alone", e)
         return b""

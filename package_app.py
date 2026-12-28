@@ -788,6 +788,42 @@ def swap_sqlite(final_dist, config):
     return None
 
 
+# ISRG Root X2, the root GitHub's certificate leads to since 2026-12-26: the sha256 of the certificate itself.
+ISRG_ROOT_X2 = "69729b8e15a86efc177a57afb7171dfc64add28c2fca8cf1507e34453ccb1470"
+
+
+def check_roots(final_dist):
+    """The public roots `app/tls.py` trusts beside Windows' store are in the program (TLS-ROOTS): certifi's bundle,
+    read as the app reads it, with ISRG Root X2 in it, and certifi's module in each program that holds `app.tls`.
+    Without one of them Surasura would trust Windows' store alone, silently, and some PCs would find no update.
+    -> (failures, "certifi <version>, <n> roots", or None when the bundle can't be read)."""
+    import hashlib
+    import ssl
+    from app import tls
+    failures = []
+    for exe in ("Surasura.exe", CLI_EXE_NAME):
+        frozen = frozen_modules(os.path.join(final_dist, exe)) or ()        # (unreadable: check_program says so)
+        if tls.__name__ in frozen and "certifi" not in frozen:
+            failures.append(f"{exe} holds {tls.__name__} and not certifi: its secure calls would trust Windows' store "
+                            "alone")
+    path = os.path.join(final_dist, "_internal", "certifi", "cacert.pem")
+    try:
+        roots = tls.roots_in(path)
+        with open(path, "rb") as f:
+            begun = f.read().count(b"-----BEGIN CERTIFICATE-----")
+        if begun != len(roots):
+            raise ValueError(f"cut short: {begun} certificates begin in it, {len(roots)} end")
+        ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=b"".join(roots))
+    except (OSError, ValueError) as e:                      # (an SSLError is an OSError)
+        return failures + ["_internal/certifi/cacert.pem, the public roots app/tls.py trusts, can't be read "
+                           f"({e})"], None
+    if ISRG_ROOT_X2 not in {hashlib.sha256(root).hexdigest() for root in roots}:
+        failures.append("_internal/certifi/cacert.pem holds no ISRG Root X2, GitHub's root: some PCs would find no "
+                        "update (pip install -U certifi, then build again)")
+    version = next((row[1] for row in read_licence_index(final_dist) or () if row[0] == "certifi"), "?")
+    return failures, f"certifi {version}, {len(roots)} roots"
+
+
 def check_program(final_dist, config):
     """The post-build checks (S3.1 D15–D17), also runnable on a built folder: `python package_app.py --check
     dist\\Surasura`. -> (failures, facts): failures a list of reasons (empty = all passed)."""
@@ -869,6 +905,9 @@ def check_program(final_dist, config):
         if carried_qt:
             failures.append(f"the program carries {carried_qt}, which build_config's qt_never_bundle keeps out of "
                             "every build (Qt-third-party-notices.txt doesn't list what they carry)")
+    # The public roots of its secure calls.
+    root_failures, facts["roots"] = check_roots(final_dist)
+    failures += root_failures
     # The bundled software's licence texts: INDEX.txt names every part the program carries, each with its texts.
     failures += check_licences(final_dist)
     facts["licences"] = [f"{row[0]} {row[1]}" for row in read_licence_index(final_dist) or ()]
@@ -1563,7 +1602,7 @@ def build(zip_output=False, skip_tests=False, release=False, full_update=False, 
     tsubasa_failures, facts["tsubasa"] = check_tsubasa(final_dist)
     failures += tsubasa_failures
     print(f"Checks: programs {facts.get('exes')}, SQLite {facts.get('sqlite')}, "
-          f"PyQt6 {facts.get('qt_modules', 'not bundled')}, {facts['tsubasa']}")
+          f"PyQt6 {facts.get('qt_modules', 'not bundled')}, {facts['tsubasa']}, {facts.get('roots')}")
     if failures:
         print("Build failed:\n  " + "\n  ".join(failures))
         return False

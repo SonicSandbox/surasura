@@ -100,6 +100,7 @@ Z-15 (`ocr`, 3.13's `cli/api/ocr.py`; `ocr` in `features`) and `setup --ocr`: an
              "hold": 2.0,                                   # seconds it runs (progress written, its cancel seen)
              "linger": 2.0,                                 # seconds it goes on once its .mokuro is written (100 %)
              "title_id": "t",                               # mokuro's `Title.set_uuid`: every `.mokuro` in the folder given it
+             "crash": "once" | "always",                    # mokuro's own process crashes
              "card_loses": 2,                               # pages lost on the graphics card, read on the processor
              "half": true,                                  # ended (its cancel, a kill) as it writes the `.mokuro`
              "message": "mokuro failed: …"},                # OCR_FAILED's words
@@ -724,6 +725,11 @@ def _ocr(argv, plan):
         elif spec.get("card_loses") and os.environ.get("CUDA_VISIBLE_DEVICES") != "-1":
             open(os.path.join(_cache(volume), "read-now.json"), "w").close()
             said = dict(said, pages=said["pages"] - spec["card_loses"], pages_failed=spec["card_loses"])
+        crash = os.path.join(_cache(volume), "crashed.json")
+        if spec.get("crash") == "always" or spec.get("crash") and not os.path.exists(crash):
+            open(crash, "w").close()
+            runs.append(ended("OCR_FAILED", "mokuro did not produce volume.mokuro (exit code 3221225477)."))
+            continue
         if isinstance(said, str):
             runs.append(ended(said, spec.get("message", "mokuro failed")))
             continue

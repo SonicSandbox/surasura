@@ -61,6 +61,7 @@ NO_PAGE = "Anki Miner couldn't read one of its pages"      # PROVISIONAL
 CLOSED_FOLDER = "its folder takes no new file, and its text goes beside it"           # PROVISIONAL
 NO_ROOM = "not enough room on drive {drive}: it needs {need} GB for a while, {free} GB is free"                # PROVISIONAL
 NO_PAGES = "no page image is in it any more"                   # PROVISIONAL
+CRASHED = "Anki Miner's page reader stopped by itself: press again to go on from there"                  # PROVISIONAL
 DISK_FULL = "this computer's disk is full"
 ROOM = 200 * 2 ** 20                # left free beside a volume's copy
 PIECE = 2 ** 20                     # copied between two looks at a stop
@@ -393,6 +394,12 @@ _FRAME = re.compile(r"(?:> |  )File ")
 _LOGGED = re.compile(r"\| (?:ERROR|CRITICAL) *\| .*? - (\S.*)$")
 
 
+def _crashed(words):
+    """Do Anki Miner's `words` say that mokuro's process crashed (a Windows fault's exit code), not that it failed?"""
+    code = re.match(r"mokuro did not produce .*\(exit code (\d+)\)", str(words or ""))
+    return bool(code) and int(code[1]) >= 0xC0000000
+
+
 def _plain(words, else_="Anki Miner couldn't read it"):
     """Anki Miner's own words as one plain line, cut: its first — but the reason below a *mokuro did not produce …*: the
     error its last traceback ends in, else the last one logged."""
@@ -408,6 +415,8 @@ def _plain(words, else_="Anki Miner couldn't read it"):
         elif logged:
             said = logged[-1][1]
     from app.connect import anki_miner
+    if _crashed(words):
+        return CRASHED
     if anki_miner.NO_SPACE.search(said):
         return DISK_FULL
     return said if len(said) <= LONG else said[:LONG - 1].rstrip() + "…"
@@ -563,11 +572,15 @@ def _read(language, volume, settings, stop, on_progress, path, yes, on_install, 
         with open(job_path, "w", encoding="utf-8") as f:
             json.dump(job, f, ensure_ascii=False)
 
-        def ask():
+        def ask(again=True):
             said = _run(miner[0], ["ocr", job_path], os.path.join(run_dir, "verdict.json"), over,
                         lambda: anki_miner.cancel(run_dir, run_id), poll, READ_TIMEOUT, bind=True,
                         env=None if card else NO_CARD)
-            return said, next((r for r in said.get("runs") or () if isinstance(r, dict) and r.get("run_id") == run_id), None)
+            run = next((r for r in said.get("runs") or () if isinstance(r, dict) and r.get("run_id") == run_id), None)
+            if again and _crashed((run or said).get("message")) and not over():
+                log.warning("mokuro crashed at %s: once more, from the pages it read", volume)
+                return ask(again=False)
+            return said, run
         held = _held(copy)
         verdict, run = ask()
         pages, lost = _counts(run_dir, run_id, run)

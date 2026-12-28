@@ -3095,7 +3095,7 @@ def _mine(steps, ledger, lang, job, record=True):
     ran = False                     # a batch ran in this call: the next one waits for an update staged meanwhile
     for _ in range(3):              # a batch in doubt is tried once more; a second failure ends it
         _drop_short(steps, ledger, lang, jid)   # MEDIA-EXPECTED: a delete a review or a busy Anki put off, first
-        batches = _read_back(steps, ledger, lang, job, picked)
+        batches = _read_back(steps, ledger, lang, job, picked, doubt=not ran)
         todo = [w for w in words if _outcome(ledger, jid, w) in UNSETTLED]
         todo = _carded_since_pick(steps, ledger, lang, job, todo)     # SWAP-KEEP dup-b: never a second card
         todo = _chosen_since_pick(ledger, lang, job, picked, todo)    # ASK-MOVE-2: never another line than the one chosen
@@ -4023,18 +4023,25 @@ def _merge(outcomes, found, also=()):
             for o in outcomes]
 
 
-def _read_back(steps, ledger, lang, job, picked):
+def _read_back(steps, ledger, lang, job, picked, doubt=False):
     """The job's last batch left `running` — Connect was stopped mid-batch (its Anki Miner ended with it), or stopped on
     an error in it (CRASH-COUNT): what reached Anki is found by the job's tag first, never mined twice, and the batch
     is `uncertain`; Connect's own stop is no failure of Anki Miner's (adversary #18). -> the job's batches (read again
-    only after one was ended). Raises Wait (Anki gone)."""
+    only after one was ended). `doubt`: an earlier look's words still in doubt (Anki was gone before their tag check,
+    #16) are found the same way: Anki Miner makes a second card where its profile takes duplicates. Raises Wait (Anki
+    gone)."""
     jid = job["id"]
     batches = ledger.batches(jid)
     last = batches[-1] if batches else None
-    if last is None or last["state"] != "running":
-        return batches
     words = picked.get("words") or []
     by_key = {(w["word"], w["reading"]): w for w in words}
+    if last is None or last["state"] != "running":
+        unsure = [w for w in words if _outcome(ledger, jid, w) == "uncertain"] if doubt else []
+        made = [o for o in steps.by_tag(lang, job, picked, unsure) if o["outcome"] == "made"] if unsure else []
+        if made:
+            with ledger.transaction():
+                ledger.record_outcomes(jid, last["attempt"], _enriched(made, by_key))
+        return batches
     found = steps.by_tag(lang, job, picked, [w for w in words if _outcome(ledger, jid, w) in UNSETTLED])
     ledger.end_batch(jid, last["attempt"], "uncertain", _enriched(found, by_key))
     return ledger.batches(jid)

@@ -7,6 +7,9 @@ other duties are the bar suite's stand-ins.
 """
 import threading
 import time
+from types import SimpleNamespace
+
+import pytest
 
 from app.qt import shell, strings
 from app.services import generate as G
@@ -149,21 +152,25 @@ def test_a_replan_whose_finish_hangs_never_holds_the_quit_past_its_cap(qapp, mon
     assert released and released[0] < 1.5
 
 
-def test_make_duties_makes_one_replan_with_a_labelled_keeper(qapp):
+@pytest.mark.parametrize("freeze", [False, True])
+def test_make_duties_makes_one_replan_with_a_labelled_keeper(qapp, freeze):
     """The duties made after the first paint make the window's replan too (one keeper and one host for the language
-    open); its keeper's runs carry *Journey: updating sentences…* (G7)."""
+    open); its keeper's runs carry *Journey: updating sentences…* (G7), and it reads the plan with the collector paused
+    exactly when the window's library reader does (KEEPER-GC)."""
     registry = JobRegistry()
     controller = G.GenerateController(registry, settle=0)
     log = []
     services = shell.Services(registry=registry, status=StatusService(registry, reader=QuietReader()),
                               controller=controller, updates=FakeUpdates(log), automation=FakeAutomation(log),
                               chores=FakeChores(log))
+    services.library = SimpleNamespace(freeze_gc=freeze)
     assert services.replan is None
     services.make_duties()
     assert isinstance(services.replan, R.Replan) and services.replan.language == services.language
     keeper = services.replan.keeper
     assert isinstance(keeper.controller, G.Labelled) and keeper.controller._label == G.JOURNEY_LABEL
-    assert "replan" in services.status.providers
+    assert "replan" in services.status.providers and keeper._freeze_gc is freeze
+    services.library = None
     services.shutdown(0.05)
 
 

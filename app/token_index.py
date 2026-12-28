@@ -4359,13 +4359,18 @@ def _chosen_paren_readings(language, settings=None):
     """What a Japanese book's kana in parentheses right after kanji become when settings.json chooses
     other than the default (logic.paren_readings: "any" or "off" — analyzer.strip_text_conventions
     reads it), else None: hiragana only, an unknown value, or a Chinese store the rule never reaches.
-    Read fresh, as the boundaries are."""
+    Read fresh, as the boundaries are. The analyzer (its known options) is imported only for a choice that isn't the
+    default: the window asks before its first frame (`shell.reread_check`), and that import held the frame (START-FIRST)."""
     if language != "ja":
         return None
     try:
-        from app import analyzer, settings_manager
-        option = analyzer.paren_readings(settings_manager.loaded(settings)["logic"])
+        from app import settings_manager
+        logic = settings_manager.loaded(settings)["logic"]
         default = settings_manager.DEFAULT_SETTINGS["logic"]["paren_readings"]
+        if logic.get("paren_readings", default) == default:
+            return None
+        from app import analyzer
+        option = analyzer.paren_readings(logic)
     except Exception:
         return None
     return None if option == default else option

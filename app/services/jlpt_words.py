@@ -116,8 +116,14 @@ def lines(language, key, spelling="", top=LINES, runs=None):
     (the journey's search, `word_find`)."""
     from app import jlpt
     from app.connect import sentences
+    from app.services import library_reader
     written = {tuple(key): spelling} if jlpt.is_apart(key) else None
-    got = sentences.choose(language, [tuple(key)], top=top, runs=runs, written=written).get(tuple(key)) or []
+    paused = library_reader.pause_gc()      # its files' words are thousands of lists let go of at once: every few
+    try:                                    # searches they set off a full collection, the window's thread waiting on it
+        got = sentences.choose(language, [tuple(key)], top=top, runs=runs, written=written).get(tuple(key)) or []
+    finally:
+        if paused:
+            library_reader.resume_gc()      # (never `run_paused`: its own full collection at the end is that wait)
     out = []
     for choice in got[:top]:
         text = (choice.text or "").strip()

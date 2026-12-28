@@ -53,6 +53,7 @@ KINDS = {
     "grammar": SURASURA,        # YARDSTICK: the grammar step after a Japanese Generate (`chores.grammar`)
     "mine": MINER, "mine-wait": MINER, "anki-miner-install": MINER, "anki-miner-setup": MINER,
     "transcribe": MINER,                                      # Michi-NS: Anki Miner makes a show's subtitles
+    "read-pages": MINER,                                      # 06: Anki Miner reads a manga volume's pages
     "junban": JUNBAN, "backfill": JUNBAN, "replan": JUNBAN,
     "anki-sync": ANKI, "anki-backlog": ANKI, "anki-session": ANKI, "known-import": ANKI, "mine-anki": ANKI,
     "ankiconnect-install": ANKI,                              # 3.0.1: *Install AnkiConnect for me*

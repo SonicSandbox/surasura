@@ -125,8 +125,8 @@ ITEM_MENU = {
     "pin": ("Study its cards first", "Its cards come first in your Anki order"),
     "unpin": ("Done with its cards", "Its cards go back to their place in your order"),
     "type": ("What is it?", "Say what it is: its words, its icon and how it counts follow"),
-    "split": ("Split here…", "Make the episodes after this point a part of its own (one Undo joins them back)"),
-    "join": ("Join with…", "Join another part of the same title to this one, in episode order"),
+    "split": ("Split here…", "Make what comes after this point a part of its own (one Undo joins it back)"),
+    "join": ("Join with…", "Join another part of the same title to this one, in order"),
     "cover": ("Change cover…", "Choose the picture it shows"),
     # Kura-AB3 A2 (PROVISIONAL): a book lined up with its audiobook after some of its cards were made
     # Kura-TX (PROVISIONAL; the audit's ask 2): any book's row names its audiobook up front
@@ -193,13 +193,12 @@ ITEM_SPLIT_AFTER_TIP = "Split it after {ep}: {rest} becomes a part of its own"
 ITEM_SPLIT_HERE = "Split here (after {ep})"
 ITEM_SPLIT_DONE = "Split {title}: {rest} is a part of its own"
 ITEM_JOIN_PART = "{range} · {where}"
-ITEM_JOIN_PART_TIP = "Join {range} to this part, in episode order"
+ITEM_JOIN_PART_TIP = "Join {range} to this part, in order"
 ITEM_JOIN_WHERE = {"now": "#{n} in Current", "soon": "#{n} in Current (Soon)", "goal": "in Goal",
                    "graduated": "in Finished", "arrivals": "in New arrivals"}
 ITEM_JOINED = "Joined {range}"
-ITEM_RANGE = "Ep {a}–{b}"
-ITEM_RANGE_ONE = "Ep {a}"
 ITEM_RANGE_FILES = "{n} files"
+ITEM_RANGE_FILES_ONE = "1 file"
 ITEM_PINNED = "{title}: its cards come first"
 ITEM_UNPINNED = "{title}: done with its cards"
 ITEM_SEEN_ON = "{title}: seen before, its sentences count as watched"          # SPOILER-SAFE (Q4; PROVISIONAL)
@@ -214,7 +213,7 @@ ITEM_REMOVE_BOOK_ONLY = "Only this row's {k} parts"
 ITEM_REMOVE_BOOK_ONLY_TIP = "Remove just the parts in this row; the rest of the book stays"
 SEAM_LABEL = "✂ Split here"
 SEAM_TIP = "✂ Split here\n• Click to make {rest} a part of its own"
-JOIN_LABEL = "Join as one show"                  # only after the hand holds on the part (`item_menu.JOIN_REST_MS`)
+JOIN_LABEL = "Join as one"                       # only after the hand holds on the part (`item_menu.JOIN_REST_MS`)
 # LM11b G2: another show dropped on a show once the hand rests on it (`item_menu.JOIN_REST_MS`): one row of both
 JOIN_GROUP_LABEL = "Drop to group"
 ITEM_GROUPED_WITH = "Grouped {other} with {title}"
@@ -1505,12 +1504,12 @@ JITEN_CREDIT_URL = "https://github.com/mattias"
 # Extract
 EXTRACT_NAME = "Extract"
 EXTRACT_FILE_NAME = "The file to extract"
-EXTRACT_FILE_HINT = "An EPUB, a text or subtitle file, or an Anki deck"
+EXTRACT_FILE_HINT = "An EPUB, a manga's .mokuro, a text or subtitle file, or an Anki deck"
 EXTRACT_BROWSE = "Choose a file…"
-EXTRACT_BROWSE_TIP = "Choose an EPUB, text or subtitle file, or an .apkg deck."
+EXTRACT_BROWSE_TIP = "Choose an EPUB, a manga's .mokuro, a text or subtitle file, or an .apkg deck."
 EXTRACT_PICK_TITLE = "Choose a file to extract"
-EXTRACT_PICK_FILTER = ("Supported files (*.epub *.txt *.md *.srt *.ass *.ssa *.apkg);;Anki decks (*.apkg);;"
-                       "EPUB files (*.epub);;Text files (*.txt *.md);;Subtitle files (*.srt *.ass *.ssa);;"
+EXTRACT_PICK_FILTER = ("Supported files (*.epub *.mokuro *.txt *.md *.srt *.ass *.ssa *.apkg);;Anki decks (*.apkg);;"
+                       "EPUB files (*.epub);;Manga text (*.mokuro);;Text files (*.txt *.md);;Subtitle files (*.srt *.ass *.ssa);;"
                        "All files (*.*)")
 EXTRACT_OUT_NAME = "The new folder's name"
 EXTRACT_OUT_HINT = "Name of the new folder"
@@ -2020,6 +2019,11 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "find_with_hato": ("Find them with hato", "hato looks for their subtitles on jimaku.cc by each show's title, with "
                                               "your jimaku key, and fits each one to its video. From then on it looks "
                                               "for every new video with no subtitle by itself"),
+    # 06 (PROVISIONAL words): a manga volume that is only its page images
+    "read_pages": ("Read its pages", "Anki Miner reads the text on each page, on this computer, one volume at a time, and "
+                                     "writes it beside the volume (no page is changed). It then comes in as a book does.\n"
+                                     "• Can take a long while without an NVIDIA card"),
+    "stop_pages": ("Stop", "Stop here.\n• Pages read so far are kept: the next press goes on from there"),
     # Zh-H (PROVISIONAL): the Chinese library's card — hato 1.3's Chinese sites, on the learner's own keys
     "find_with_hato_zh": ("Find them with hato", "hato looks for their subtitles on assrt.net, then OpenSubtitles, by "
                                                  "each show's title, with your own free keys (hato's Settings), and "
@@ -2290,6 +2294,44 @@ NEEDS_SUBS_NO_MINER = "Anki Miner 3.11 or later makes subtitles from the audio: 
 NEEDS_SUBS_BUSY = "Anki Miner is busy (its setup, or another one being made): press again in a moment"
 NEEDS_SUBS_MODEL_FAILED = "Anki Miner's speech model didn't download: {why}"
 NEEDS_SUBS_BESIDE = "Kept in Surasura's library only: their video folder took no copy beside the video"
+# 06 (PROVISIONAL words): *Read its pages*
+NEEDS_PAGES_ASK = "Install Anki Miner's page reader?"
+NEEDS_PAGES_BODY = ("Anki Miner downloads these once, into its own folder:\n"
+                    "• its page reader: about 3 GB, 7 GB with an NVIDIA card\n"
+                    "• the models it reads with: about 1 GB more\n"
+                    "• its reader for subtitles drawn in a video's picture\n"
+                    "• the dictionaries it recommends that aren't there yet; yours stay as they are\n"
+                    "Your pages are read on this computer and never leave it.")
+NEEDS_PAGES_YES = "Install it"
+NEEDS_PAGES_YES_TIP = "Anki Miner downloads all of it, then reads this volume's pages."
+NEEDS_PAGES_NO = "Not now"
+NEEDS_PAGES_NO_TIP = "Nothing is downloaded: the volume keeps waiting with no text"
+NEEDS_PAGES_MODELS_ASK = "Download what Anki Miner reads pages with?"
+NEEDS_PAGES_MODELS_BODY = ("The first time it reads a manga's pages, Anki Miner downloads its reading models: up to about "
+                           "1 GB, once, into its own folder. Everything after it happens on this computer.")
+NEEDS_PAGES_MODELS_YES = "Download it"
+NEEDS_PAGES_MODELS_YES_TIP = "Anki Miner downloads its reading models, then reads this volume's pages."
+NEEDS_PAGES_JOB = "Reading its pages · {title}"
+NEEDS_PAGES_JOB_COPY = "Copying {title} to this computer first"
+NEEDS_PAGES_JOB_INSTALL = "Installing Anki Miner's page reader"
+# ... its volume's row meanwhile (`needs._read_pages`): {what} one of the three, or that it stops
+NEEDS_PAGES_ROW, NEEDS_PAGES_ROW_PCT = "{title}: {what}", "{title}: {what} · {pct}%"
+NEEDS_PAGES_ROW_READ = "Reading its pages"
+NEEDS_PAGES_ROW_COPY = "Copying it to this computer first"
+NEEDS_PAGES_ROW_INSTALL = NEEDS_PAGES_JOB_INSTALL
+NEEDS_PAGES_ROW_STOPS = "Stopping…"
+NEEDS_PAGES_ROW_IN = "Read. It comes in in a moment"       # PROVISIONAL
+NEEDS_PAGES_DONE = "Read {title}'s pages: it comes in in a moment"
+NEEDS_PAGES_DONE_LOST = "Read {title}'s pages, but {lost}: it comes in in a moment"
+NEEDS_PAGES_BUSY = "Another volume's pages are being read: press again once it's done"
+NEEDS_PAGES_STOPPED = "Stopped reading {title}'s pages"
+NEEDS_PAGES_FAILED = "{title}'s pages couldn't be read: {why}"
+NEEDS_PAGES_NOT_INSTALLED = "Anki Miner's page reader didn't install: {why}"
+NEEDS_PAGES_NO_READER = "Anki Miner's page reader isn't ready yet: press again in a moment"
+NEEDS_PAGES_BY_HAND = "Install its page reader in Anki Miner: Utilities → Manga OCR → Install mokuro. Then press again"
+NEEDS_PAGES_NO_MINER = "Anki Miner 3.13 or newer reads a manga's pages: Settings → Tools"
+NEEDS_PAGES_HAS_TEXT = "{title} has its text already: it comes in in a moment"
+NEEDS_PAGES_GONE = "{title} isn't there any more"
 NEEDS_HATO_ON = "hato looks for these subtitles now, and for every new video with none from now on"
 NEEDS_HATO_WAITS = "Yes kept · hato's look waits"    # Mado-PZ2: 届 paused holds it (PAUSED_WAITS)
 NEEDS_MINER_UPDATED = "Anki Miner is updated · Surasura makes the waiting cards by itself"

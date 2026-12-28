@@ -18,6 +18,8 @@ option. Made-up sentences and general Japanese (窮鼠猫を噛む) throughout.
 """
 import json
 import os
+import subprocess
+import sys
 from collections import Counter
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -192,6 +194,20 @@ def test_the_token_store_signature_names_the_choice_only_when_it_is_not_the_defa
     assert ti.build_signature("ja").endswith("|paren_readings=off")
     _write_settings({"logic": {"paren_readings": "katakana"}})
     assert ti.build_signature("ja") == "ja|reinforce=False", "an unknown value reads as the default"
+
+
+@pytest.mark.parametrize("language, choice, loaded", [("ja", "hiragana", False), ("zh", "any", False), ("ja", "any", True)])
+def test_the_shipped_choices_signature_never_imports_the_analyzer(language, choice, loaded):
+    """START-FIRST: the window asks for it before its first frame (`shell.reread_check`); the analyzer's import beside the
+    window's build held that frame ~80 ms. Only a reading the learner chose is checked against the analyzer's options."""
+    code = ("import sys; from app import token_index as t; "
+            f"print(t.build_signature({language!r}, settings={{'logic': {{'paren_readings': {choice!r}}}}}), "
+            "'app.analyzer' in sys.modules)")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = subprocess.run([sys.executable, "-c", code], cwd=root, env=dict(os.environ, PYTHONPATH=root),
+                         capture_output=True, text=True, timeout=60)
+    assert out.stdout.split() == [f"{language}|reinforce=False" + ("|paren_readings=any" if loaded else ""), str(loaded)], \
+        out.stderr[-2000:]
 
 
 def test_a_new_choice_re_reads_every_book_once(tmp_path, monkeypatch):

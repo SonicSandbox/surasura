@@ -254,7 +254,9 @@ LEVEL_NO_VIDEO = "Its video isn't on this computer: its new words' cards wait fo
 BOOKS_WAIT = "Waits for Anki Miner to read books: Surasura makes its cards by itself once Anki Miner can."
 # A4M1-3 (lean taken, PROVISIONAL): an audiobook's or a podcast's the same way, until Anki Miner mines audio (Z-16)
 AUDIO_WAIT = "Waits for Anki Miner to mine audio: Surasura makes its cards by itself once Anki Miner can."
-WAIT_REASONS = {"books": BOOKS_WAIT, "audio": AUDIO_WAIT}       # `library.waits_for`'s kinds -> the job's line
+# M1 (PROVISIONAL words): a manga part the same way, until Connect mines manga (M3, Z-14)
+MANGA_WAIT = "Surasura doesn't make cards from manga yet: it makes these by itself once an update of Surasura does."
+WAIT_REASONS = {"books": BOOKS_WAIT, "audio": AUDIO_WAIT, "manga": MANGA_WAIT}   # `library.waits_for`'s kinds -> its line
 # Netflix and Disney+ (鵜 Ukai SPEC §6 U-S4, by mattias in #474; `app/connect/browser.py`): their video is never fetched
 # (DRM: nothing tries). The job picks its words from the transcript's own cues, hands their lines to Ukai and waits
 # with this line until Ukai has recorded them in the browser (`_browser_clips`); each clip then goes to Anki Miner as a
@@ -2169,7 +2171,7 @@ def _pick(steps, ledger, lang, job, record=True):
         picked["sources"] = sources                 # Kantan-SD 6: the other episodes its words' lines are cut from
     if mode != _ALLOWED:
         picked[SPOILERS] = mode                     # SPOILER-FALLBACK s6: the mode it was picked for (`_spoilers_moved`)
-    left = _left_out(got, declined, outcomes, skipped, best)
+    left = _taken_by_none(ledger, lang, _left_out(got, declined, outcomes, skipped, best), words)
     if left:
         picked["left"] = left                       # Kantan-MA: why a word of it gets no card (`ledger.left_of`)
     held = [[w.get("word"), w.get("reading")] for w in got.get("not_offered") or ()
@@ -2639,6 +2641,22 @@ def _left_out(got, declined, outcomes, skipped, elsewhere=()):
                 "why": w.get("why") or (LEFT_WAITS if w.get("waits") else LEFT_ELSEWHERE),
                 **_needs(w)} for w in elsewhere)
     return out
+
+
+def _taken_by_none(ledger, lang, left, words):
+    """TAKEN-WORDS: a word of `left` kept from its lines for another word's card (`line-taken`) where no card holds one
+    of them — none of `words`, the cards this job makes, and none made before: the other word waits itself, its line
+    holding more new words than one. So this one says what is true of it, that each of its lines holds another new word
+    (PROVISIONAL). What it waits for stands: `level.relook` looks at it again. -> `left`"""
+    from app.connect.ledger import LEFT_LINE_TAKEN, LEFT_NOT_I1
+    taken = [w for w in left if w.get("why") == LEFT_LINE_TAKEN and w.get("needs")]
+    if taken:
+        from app.connect import sentences
+        held = {sentences.norm_line(w.get("line_text") or "") for w in words} | ledger.used_lines(lang)
+        for w in taken:
+            if not any(line in held for line in w["needs"] if isinstance(line, str)):
+                w["why"] = LEFT_NOT_I1
+    return left
 
 
 def _online(steps, lang, job):

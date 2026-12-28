@@ -70,16 +70,29 @@ _compound_joins = None
 _compound_parts = None
 _counters = None
 _LOCK = threading.Lock()     # one decode per table, whichever thread asks first
+_SLICE = 1 << 14             # characters of a table read in one step (`_in_slices`)
 
 
-def _take(name):
+def _take(name, read=json.loads):
     """The table stored as `name`, decoded — or None when it cannot be read. Its text is dropped from the module:
     nothing reads it again, and it held about the table's compressed size for the process's life."""
     text, globals()[name] = globals()[name], None
     try:
-        return json.loads(zlib.decompress(base64.b64decode(text)).decode("utf-8"))
+        return read(zlib.decompress(base64.b64decode(text)).decode("utf-8"))
     except Exception:
         return None
+
+
+def _in_slices(text):
+    """The JSON of a flat table ({word: [text or number, …]}: no list or table inside an entry), read _SLICE characters at a
+    time, cut between two entries: one read of it whole is one call that holds the interpreter's lock, and the window's
+    thread, through it. The same table, in the same order."""
+    table, at, end = {}, 1, len(text) - 1
+    while at < end:
+        cut = text.find('],"', at + _SLICE) + 1 or end
+        table.update(json.loads("{" + text[at:cut] + "}"))
+        at = cut + 1
+    return table
 
 
 def aliases():
@@ -109,7 +122,7 @@ def affix_joins():
     if _affix_joins is None:
         with _LOCK:
             if _affix_joins is None:
-                table = _take("_AFFIX_JOINS_B64") or {}
+                table = _take("_AFFIX_JOINS_B64", _in_slices) or {}
                 try:
                     for word, entry in table.items():
                         table[word] = tuple(entry)
@@ -127,7 +140,7 @@ def compound_joins():
     if _compound_joins is None:
         with _LOCK:
             if _compound_joins is None:
-                table = _take("_COMPOUND_JOINS_B64") or {}
+                table = _take("_COMPOUND_JOINS_B64", _in_slices) or {}
                 try:
                     for word, entry in table.items():
                         table[word] = (entry[0] or word, entry[1], entry[2], entry[3])

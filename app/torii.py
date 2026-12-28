@@ -1,7 +1,8 @@
 """Torii, a local AnkiConnect-compatible service: it answers AnkiConnect's calls on this computer with Anki shut, from the
 learner's own collection. Surasura **reads** through it — the known words and the cards waiting in Anki — when Anki is
-closed, and only then: AnkiConnect is asked first, always, and nothing here runs while it answers. **No write goes
-through it, whatever is pressed** (`anki_connect._send` refuses one; `at`: an address typed in by hand).
+closed, and only then: AnkiConnect is asked first, always, and nothing here runs while it answers. **It writes through it
+only where a writer opens the way for itself** (`writing`), one writer at a time and only the actions tried
+(`anki_connect.SHUT_WRITES`); every other write is refused (`anki_connect._send`; `at`: an address typed in by hand).
 
 - **Where it is**: `torii.json` in the shared tools folder (`tools_entry.tools_dir`), read fresh each time (`find`).
   No file, or one that can't be used: it isn't there, and Surasura is as it was without it. Never looked for on the
@@ -16,6 +17,7 @@ through it, whatever is pressed** (`anki_connect._send` refuses one; `at`: an ad
 Standard library only at the top, and light. Never Anki's engine or the service's own code in Surasura: over HTTP only
 (`anki_connect`).
 """
+import contextlib
 import json
 import os
 import subprocess
@@ -136,6 +138,18 @@ def ready(report, language):
     except Exception as e:
         print(f"Torii wasn't read through: {e}")
         return None
+
+
+@contextlib.contextmanager
+def writing(url, language):
+    """A writer's way in, around all it does (its look at the review, its reads, the write lock, its writes): Anki closed
+    and a Torii that may write `language`'s collection — the block's requests go there; else nothing changes, and a
+    closed Anki is said as ever. The learner's press on its worker, never the window's thread (`ready` may start it).
+    Without Torii: one file looked for, Anki not asked once more."""
+    from app import anki_connect
+    port = ready(anki_connect.probe(url), language) if find() is not None else None
+    with anki_connect.through(port, writes=True):
+        yield
 
 
 def stopped(port):

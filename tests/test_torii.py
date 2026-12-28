@@ -520,7 +520,7 @@ def test_no_writer_reaches_it(name):
                 with anki_connect.through(port):
                     call(url)
             except anki_connect.AnkiError as e:
-                assert e.kind == "refused" or "refused" in str(e) or "Torii" in str(e) or "only reads" in str(e), e
+                assert e.kind == "refused" or "refused" in str(e) or "Torii" in str(e) or "while Anki is closed" in str(e), e
         writes = [a for a in wire.to(PORT) if a not in anki_connect.READ_ACTIONS and a != "multi"]
         assert writes == [] and wire.to(18765) == []
         try:

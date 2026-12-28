@@ -53,6 +53,11 @@ two above. Every caller reads one address, `address(settings)`.
 `through(port)`, every request of the calling thread goes to that port of this computer instead of its `url`, and a write
 is refused in `_send`, whoever asks and whatever lock it holds — `sync()` and `save_deck_config()` too. A write to an
 address that is Torii's own (typed in by hand) is refused as well.
+
+**Writes through Torii**: only inside `through(port, writes=True)`, which a writer opens for itself (`app/torii.writing`),
+and only the actions of `SHUT_WRITES`, holding the write lock as ever. Each goes only into the profile Torii works on
+(`ownProfile`: Anki may be opened in the middle of a run, on another one). Nothing is sent twice: a refusal, or an answer
+that never came, is Anki closed (`_refused_by_torii`). Torii syncs around its writes itself; Surasura asks for none.
 """
 
 import contextlib
@@ -115,6 +120,13 @@ READ_ACTIONS = frozenset({
     "guiBrowse", "guiSelectCard",           # 順's *Try it* / *Show them in Anki*: Anki's browser opened (sorted by
                                             # due, which it remembers); no card or note changed
 })
+
+
+# What may be written with Anki closed, through Torii (`through`): each sets a value, so the same press again can't double
+# it, and each is tried on a real collection, Anki closed and open (tests/test_torii_writes.py; TORII-9B's register). An
+# action comes in here with its writer and its test, never before.
+SHUT_WRITES = frozenset({"changeDeck"})
+SHUT_WRITE_S = 60               # a write's time there, at least: Torii may wait 12 s for Anki and 20 s for a sync first
 
 
 class AnkiError(Exception):
@@ -182,16 +194,16 @@ def _forbidden_in(action, params):
     return None
 
 
-def _write_in(action, params):
+def _write_in(action, params, but=frozenset()):
     """The first action in `action` (or a `multi`'s sub-actions, nested ones included) that isn't on
-    READ_ACTIONS, or None when the request only reads."""
+    READ_ACTIONS (nor in `but`), or None when the request only reads."""
     if action == "multi" and isinstance(params, dict):
         for sub in params.get("actions") or []:
-            found = _write_in(sub.get("action"), sub.get("params")) if isinstance(sub, dict) else "multi"
+            found = _write_in(sub.get("action"), sub.get("params"), but) if isinstance(sub, dict) else "multi"
             if found:
                 return found
         return None
-    return None if action in READ_ACTIONS else str(action)
+    return None if action in READ_ACTIONS or action in but else str(action)
 
 
 # --------------------------------------------------------------------------- #
@@ -416,32 +428,50 @@ def closed_for_run(url):
     return port is not None and port in {int(p) for p in ports.split(",") if p.strip().isdigit()}
 
 
-_THROUGH = threading.local()       # .port: this thread's requests go there (`through`)
+_THROUGH = threading.local()       # .port: this thread's requests go there; .writes: SHUT_WRITES too (`through`)
 
 
 @contextlib.contextmanager
-def through(port):
+def through(port, writes=False):
     """Every request this thread makes in the block goes to `port` of this computer — Torii's (`app/torii.ready`) —
     whatever `url` it was given: the callers' `url` stays the learner's own address (the known-words sync keeps it in
-    its state, and another one makes the next sync a full one). Reads only: a write is refused (`_send`). `port` None:
-    nothing changes."""
-    before = getattr(_THROUGH, "port", None)
-    _THROUGH.port = port if port is not None else before
+    its state, and another one makes the next sync a full one). Reads only: a write is refused (`_send`) — but, with
+    `writes`, SHUT_WRITES go (`app/torii.writing`). `port` None: nothing changes."""
+    before = getattr(_THROUGH, "port", None), getattr(_THROUGH, "writes", False)
+    if port is not None:
+        _THROUGH.port, _THROUGH.writes = port, writes
     try:
         yield
     finally:
-        _THROUGH.port = before
+        _THROUGH.port, _THROUGH.writes = before
+
+
+def writes_shut():
+    """Is this thread on a writer's route to Torii (Anki closed)? For work that Torii can only do half of."""
+    return getattr(_THROUGH, "port", None) is not None and getattr(_THROUGH, "writes", False)
 
 
 def _reads_only(action, params, port, url):
-    """Raise when `action` is a write that would reach Torii: this thread reads through it (`port`), or `url` is its."""
-    write = _write_in(action, params)
+    """Raise when `action` is a write that would reach Torii: this thread reads through it (`port`; a writer's own route
+    takes SHUT_WRITES), or `url` is its."""
+    opened = port is not None and getattr(_THROUGH, "writes", False)
+    write = _write_in(action, params, SHUT_WRITES if opened else frozenset())
     if write is None:
         return
     from app import torii
     if port is not None or torii.at(url):
         raise AnkiError(torii.ONLY_READS if port is None else
-                        f"'{write}' changes Anki, and Surasura only reads while Anki is closed.", kind="refused")
+                        f"'{write}' changes Anki, and Surasura doesn't do that while Anki is closed.", kind="refused")
+
+
+def _refused_by_torii(told, error):
+    """The AnkiError for what Torii didn't do (`told`: its reply's `torii`, with the reason's `code`): Anki closed to
+    every caller, whatever is in the way — they wait and look again, and send nothing twice, as after an answer that
+    never came (`uncertain` is that) — with Torii's own words. An Anki that is open and says nothing is a busy one."""
+    code = told.get("code") if isinstance(told, dict) else None
+    refused = AnkiError(str(error), kind="offline")
+    refused.timed_out = code == "anki_busy"
+    return refused
 
 
 def _loopback_only(url):
@@ -515,6 +545,10 @@ def _send(action, url, timeout, params):
         error.timed_out = False
         raise error
     payload = {"action": action, "version": API_VERSION, "params": params}
+    if port is not None and getattr(_THROUGH, "writes", False):
+        payload["torii"] = {"client": "Surasura", "ownProfile": True}
+        if _write_in(action, params):
+            timeout = max(timeout, SHUT_WRITE_S)
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     # Content-Type only. No Origin header, deliberately: its absence is what keeps AnkiConnect from
     # showing the user a permission prompt on every run.
@@ -543,7 +577,7 @@ def _send(action, url, timeout, params):
         raise AnkiError(f"Unexpected reply shape from '{action}' — is this really AnkiConnect?",
                         kind="protocol")
     if reply["error"] is not None:
-        raise refusal(action, reply["error"])
+        raise _refused_by_torii(reply["torii"], reply["error"]) if "torii" in reply else refusal(action, reply["error"])
     return reply["result"]
 
 

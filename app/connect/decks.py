@@ -199,6 +199,13 @@ def _set_homes(url, cards, home):
 
 
 def move(settings, language, deck=None, wait=0.0, cancel=None, on_wait=None):
+    """`_move`, with Anki closed too where Torii is there (`app/torii.writing`). Never raises."""
+    from app import anki_connect, torii
+    with torii.writing(anki_connect.address(settings), language):
+        return _move(settings, language, deck, wait, cancel, on_wait)
+
+
+def _move(settings, language, deck, wait, cancel, on_wait):
     """*Move them to <deck>* -> {"ok", "say", "moved", "deck", "id"} (`id`: the snapshot its Undo names, whenever
     anything may have moved: a move Anki stopped answering in the middle of is undone the same way). `deck`: the deck
     the learner's button named — Surasura's deck changed since, nothing is moved. Never raises."""
@@ -255,6 +262,12 @@ def move_back(settings, snapshot, wait=0.0, cancel=None, on_wait=None):
         deck, came = str(record["deck"]), {str(d): [int(c) for c in ids] for d, ids in record["from"].items()}
     except Exception:
         return {"ok": False, "say": UNDO_GONE}
+    from app import anki_connect, torii
+    with torii.writing(anki_connect.address(settings), record.get("language")):     # (Anki closed too, as the move)
+        return _move_back(settings, path, record, deck, came, wait, cancel, on_wait)
+
+
+def _move_back(settings, path, record, deck, came, wait, cancel, on_wait):
     try:
         url, held, problem = _held(settings, wait, cancel, on_wait)
     except Exception as e:

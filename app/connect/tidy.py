@@ -82,6 +82,7 @@ class Refused(Exception):
 NOTHING = "Nothing to tidy: no more cards wait than your limit."
 ALL_KEPT = "the cards past your limit are yours to keep: studied, changed, moved or set aside by you."
 NOT_UNDOABLE = "That tidy can't be undone now."
+ANKI_CLOSED = "Anki has to be open for this: it makes the copy of your cards first. Nothing was changed."   # (PROVISIONAL)
 NOT_SAVED = "Anki didn't save a copy of the cards, so nothing was deleted."
 NOT_READ_BACK = "The copy of the cards couldn't be saved and read back, so nothing was deleted."
 MOVED_MEANWHILE = "A card was moved in Anki while Surasura read it, so nothing was deleted. It looks again next time."
@@ -476,6 +477,9 @@ def run(anki, ledger, language, note_ids, why=AUTO, open_store=None, limit=None,
     delete takes has done its job first (Ignore on the list, Swap queued); one that can't read deletes nothing
     (`MOVES_UNREAD`). Raises Reviewing, Refused (none may go: `ALL_KEPT`; `NOT_SAVED`; the sync's words;
     `MOVES_UNREAD`), the lock's Busy, AnkiConnect's errors."""
+    from app import anki_connect
+    if anki_connect.writes_shut():      # its copy is Anki's own export: asked for before the first card moves (`_backup`)
+        raise Refused(ANKI_CLOSED)
     ensure(ledger)
     ids = [int(n) for n in dict.fromkeys(note_ids)]
     limit = len(ids) if limit is None else int(limit)

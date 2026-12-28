@@ -2062,7 +2062,7 @@ class RowDelegate(QStyledItemDelegate):
 
     def paint_join(self, p, r, label=None):
         """The part a dragged part would join, once held on (G3; Sonic 2026-11-01): a green tint, a green dashed outline
-        and `label` (*Join as one show*; LM11b G2: *Drop to group* on another show)."""
+        and `label` (*Join as one*; LM11b G2: *Drop to group* on another show)."""
         label = label or strings.JOIN_LABEL
         f = fz()
         p.save()
@@ -3380,8 +3380,7 @@ def _rest_of(row, k):                                # --- W3.2 Q8: the files fr
     eps = row.episodes[k:]
     nums = [e.number for e in eps if e.number is not None]
     if len(nums) == len(eps) and nums:
-        return strings.ITEM_RANGE.format(a=nums[0], b=nums[-1]) if len(nums) > 1 else \
-            strings.ITEM_RANGE_ONE.format(a=nums[0])
+        return view_rows.span_text(getattr(eps[0], "media", None) or row.media, nums[0], nums[-1])
     return eps[0].label if len(eps) == 1 else f"{eps[0].label} – {eps[-1].label}"
 
 
@@ -3712,7 +3711,7 @@ class RowsView(QListView):
         self._q8_update(seam)
 
     def set_join(self, key, label=None):
-        """The part a drag would join (or None): its outline and `label` (None: *Join as one show*), that row alone
+        """The part a drag would join (or None): its outline and `label` (None: *Join as one*), that row alone
         repainted."""
         label = label or strings.JOIN_LABEL
         if key == self.join_key and label == self.join_label:

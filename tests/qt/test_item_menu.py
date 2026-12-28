@@ -449,6 +449,33 @@ def test_joining_the_later_part_onto_the_earlier_is_one_join_with_the_target_fir
     assert [c.op for c in writer.undone] == ["join"]
 
 
+@pytest.mark.parametrize("media, said", [("lightnovel", "Parts 1–12"), ("book", "Parts 1–12"), ("podcast", "#1–12"),
+                                         ("drama", "Ep 1–12")])
+def test_a_join_and_a_split_name_a_books_parts_as_its_row_does_never_episodes(world, media, said):
+    # why: two rows of a book joined said *Joined Ep 11–30*, where its row says *Parts 11–30*
+    _seed, win, writer = world()
+    a, _b = split_parts(win)
+    row = rows_of(win)[a]
+    row = row._replace(media=media, episodes=tuple(e._replace(media=media) for e in row.episodes))
+    rest = item_menu.part_of(row)._replace(key="rest", piece_id=990, ids=tuple(range(9005, 9013)),
+                                           numbers=tuple(range(5, 13)))
+    win.items.join(item_menu.part_of(row), rest)
+    assert calls(writer, "join")[-1][2]["piece_ids"] == [row.piece_id, 990]
+    assert wait_until(lambda: win.toasts.card.message == strings.ITEM_JOINED.format(range=said), 5)
+    assert item_menu.range_text(rest._replace(numbers=(12,), ids=(9012,))) == view_rows.range_text(media, [12], 1)
+    assert item_menu.range_text(rest._replace(numbers=(None, None), ids=(1, 2))) == strings.ITEM_RANGE_FILES.format(n=2)
+    assert item_menu.range_text(rest._replace(media="youtube")) == strings.ITEM_RANGE_FILES.format(n=8)
+    assert rows._rest_of(row, 1) == view_rows.range_text(media, [2, 3, 4], 3)       # *Split here*'s tip and toast
+    assert rows._rest_of(row, 3) == view_rows.range_text(media, [4], 1)
+
+
+def test_the_words_of_a_join_fit_a_book_too():
+    # why: one label and one tip for every kind of title, so none may say show or episode
+    said = " ".join((strings.JOIN_LABEL, strings.ITEM_JOIN_PART_TIP, *strings.ITEM_MENU["join"],
+                     *strings.ITEM_MENU["split"])).lower()
+    assert strings.JOIN_LABEL == "Join as one" and "show" not in said and "episode" not in said
+
+
 def test_joining_the_earlier_part_onto_the_later_is_one_join_ahead_and_one_undo(world):
     # E22: the target keeps its place; episode order kept: Ep 1–4 just before Ep 5 — the store's one command (S5)
     _seed, win, writer = world()
@@ -503,7 +530,7 @@ def test_a_part_held_over_the_other_part_holds_the_rows_still_and_outlines_it(wo
     assert win.moves.running.target[0] == "list" and lst.join_key is None, "no hold yet: a move"
     rest(win)
     d = win.moves.running
-    assert d.target == ("join", rs[a].key) and lst.join_label == strings.JOIN_LABEL == "Join as one show"
+    assert d.target == ("join", rs[a].key) and lst.join_label == strings.JOIN_LABEL
     parting = d.parting
     assert parting.slot == parting.src and all(parting.target(r) == 0 for r in range(len(rs)))   # no gap opens
     assert lst.join_key == rs[a].key

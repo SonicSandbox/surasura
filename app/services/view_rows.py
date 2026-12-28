@@ -724,23 +724,32 @@ def heard_item(item):
 # --- end L6.3
 
 
+def _range_words(media):
+    """(one, many, without numbers): the words a title's kind of file is counted in — *Ep 5*, *#5*, *Part 5*."""
+    if media in EPISODIC:
+        return STRINGS["ep"], STRINGS["eps"], STRINGS["unit_eps"]
+    if media == "podcast":
+        return STRINGS["num"], STRINGS["nums"], STRINGS["unit_eps"]
+    return STRINGS["part"], STRINGS["parts"], STRINGS["unit_parts"]
+
+
+def span_text(media, first, last):
+    """From `first` to `last`, gaps or not, in the row's own words: *Ep 3–8*, *Parts 3–8*, *Part 3*."""
+    one, many, _unit = _range_words(media)
+    return one.format(n=first) if first == last else many.format(a=first, b=last)
+
+
 def range_text(media, numbers, count):
     """The row's range: *Ep 1–8*, *Ep 1–4, 6*, *#28–34, 36*, *Parts 5–12*, *3 videos*; without numbers for every file,
     the count (*8 episodes*)."""
     if media == "youtube":
         return STRINGS["video"] if count == 1 else STRINGS["videos"].format(n=count)
-    if media in EPISODIC:
-        one, many, unit = STRINGS["ep"], STRINGS["eps"], STRINGS["unit_eps"]
-    elif media == "podcast":
-        one, many, unit = STRINGS["num"], STRINGS["nums"], STRINGS["unit_eps"]
-    else:
-        one, many, unit = STRINGS["part"], STRINGS["parts"], STRINGS["unit_parts"]
+    _one, many, unit = _range_words(media)
     if not numbers or len(numbers) != count:
         return f"{count} {unit}"
     rs = runs(numbers)
     if len(rs) == 1:
-        a, b = rs[0]
-        return one.format(n=a) if a == b else many.format(a=a, b=b)
+        return span_text(media, *rs[0])
     head = many.split("{")[0]
     return head + ", ".join(f"{a}" if a == b else f"{a}–{b}" for a, b in rs)
 

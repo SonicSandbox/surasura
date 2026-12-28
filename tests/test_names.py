@@ -23,6 +23,8 @@ rule is Japanese-wide; the library tables are built here from made-up libraries,
 import json
 import os
 import re
+import sys
+import zlib
 from collections import Counter
 from unittest.mock import patch
 
@@ -437,6 +439,24 @@ def test_the_katakana_headwords_are_sorted_in_small_steps():
     few = names.Spellings(["ミロナイ", "ハルミナ", "ミロナイ"])
     assert "ミロナイ" in few and "ハルミナ" in few and "ミロ" not in few and "" not in few and len(few) == 3
     assert len(names.Spellings([])) == 0 and "ミロナイ" not in names.Spellings([])
+
+
+def test_the_katakana_headwords_are_read_in_small_steps_and_none_is_lost():
+    """Why: the text cut into its 139,825 spellings in one call held Python's lock as long as the sort did."""
+    from app import katakana_data
+    whole = zlib.decompress(bytes.fromhex(katakana_data._KATAKANA_HEADWORDS)).decode("utf-8").split("\n")
+    cuts, was = [], sys.getprofile()
+
+    def seen(_frame, event, arg):
+        if event == "c_call" and getattr(arg, "__name__", "") == "split":
+            cuts.append(len(arg.__self__))
+    sys.setprofile(seen)
+    try:
+        read = list(katakana_data.katakana_headwords())
+    finally:
+        sys.setprofile(was)
+    assert read == whole and len(read) > 100000
+    assert cuts and max(cuts) <= katakana_data._SLICE and sum(cuts) >= sum(map(len, whole))
 
 
 # --- katakana words the rule used to cut or glue ------------------------------------------------------------------ #

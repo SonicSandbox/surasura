@@ -15,7 +15,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 
 from app import jlpt, path_utils, run_args
-from app.qt import bridge, shell, strings
+from app.qt import bridge, shell, stats_page, strings
 from app.services import grammar_marks, journey, stats, word_marks
 from tests.qt.conftest import wait_until
 from tests.qt.test_stats_page import _settle, main  # noqa: F401  (the main window fixture)
@@ -81,6 +81,7 @@ def test_a_burst_of_checks_moves_every_number_keeps_the_grid_and_brings_one_gene
         reads, asked_here, stale, tall = page.reads, s.asked, s.detail, s.grid.height()
         twice = next(c for c in shown if len(s._levels_of(c.key)) > 1)
         burst = [c for c in shown if c.key != twice.key][:4] + [twice]
+        page._follow.setInterval(60_000)                                    # (one burst, however slow this machine is)
         for k, cell in enumerate(burst, 1):
             _press(s, s.beside, cell)
             now = _tile(page)                                               # at the press, before any write or read
@@ -94,6 +95,8 @@ def test_a_burst_of_checks_moves_every_number_keeps_the_grid_and_brings_one_gene
         other = next(name for name in s._levels_of(twice.key) if name != "N5")
         assert _tile(page)[other][2] == was[other][2] + 1, "a word of two levels is known in both"
         assert page.reads == reads and s.asked == asked_here, "no read a press"
+        assert page._follow.isActive()
+        page._follow.start(stats_page.FOLLOW_MS)                            # the burst is over
         assert wait_until(lambda: win.bar_line.full() == strings.LIST_OWED["soon"], 2), win.bar_line.full()
         asked = services.replan.keeper.asked
         assert wait_until(lambda: page.figures["known"]["total"] == 5 and page.reads == reads + 1, 10), "one read after"

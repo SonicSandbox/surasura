@@ -3,7 +3,10 @@ pressed several times, the page left open.
 
 What a wrong answer would cost a learner: twenty ✓ and not one number that moved (a laptop, preview .22), a grid that
 jumps away under the next ✓, a new list nobody says is coming."""
+import itertools
 import json
+import time
+import types
 
 import pytest
 
@@ -118,7 +121,6 @@ class _Controller:
         self.now, self.ends, self.heard = "current", [], []
 
     def state(self):
-        import types
         return types.SimpleNamespace(state=self.now, quiet=True)
 
     def on_end(self, call):
@@ -133,11 +135,11 @@ class _Controller:
 
 @pytest.mark.parametrize("battery, enabled, rest, want", [
     (False, True, 0, ("soon", 0)), (True, True, 0, ("battery", 30)), (False, True, 200, ("rest", 3)),
-    (False, False, 0, ("off", 0))])
+    (False, False, 0, ("off", 0)), (True, False, 0, ("off", 0))])
 def test_what_holds_the_list_after_a_check_is_said(battery, enabled, rest, want, monkeypatch):
     # Why: on a laptop's battery, in the rest after a run or with the switch off the list waited and nothing said so
     monkeypatch.setattr(journey, "FIRST_LOOK_S", 0.01)
-    keeper = journey.JourneyKeeper(_Controller(), "ja", settings=lambda: {"journey_settle_s": 0.02 if not enabled else 3},
+    keeper = journey.JourneyKeeper(_Controller(), "ja", settings=lambda: {"journey_settle_s": 3},
                                    battery=lambda: battery, enabled=lambda: enabled, pending=lambda: True)
     try:
         assert keeper.owed() is None
@@ -174,6 +176,33 @@ def test_a_mark_during_any_run_is_said_until_its_list_is_in(monkeypatch):
         keeper.close()
 
 
+@pytest.mark.parametrize("began_first", [False, True])
+def test_a_generate_pressed_after_a_check_leaves_nothing_owed(began_first, monkeypatch):
+    # Why: ✓, then Generate by hand: the new list was in, and the bar went on promising it for the rest after that run
+    monkeypatch.setattr(journey, "FIRST_LOOK_S", 60)                         # (no look of the keeper's own meanwhile)
+    ticks = itertools.count(1000)                                            # (a clock that moves at each look)
+    monkeypatch.setattr(journey, "time", types.SimpleNamespace(monotonic=lambda: next(ticks) / 100, time=time.time))
+    controller = _Controller()
+    keeper = journey.JourneyKeeper(controller, "ja", settings=lambda: {"journey_settle_s": 3}, battery=lambda: False,
+                                   enabled=lambda: True, pending=lambda: True)
+
+    def now(state):
+        controller.now = state
+        controller.heard[0](controller.state())
+    try:
+        if began_first:
+            now("running")
+        keeper.changed("marked")
+        if began_first:
+            keeper.changed("move")                          # (the newest reason alone is asked again at the run's end)
+        else:
+            now("running")
+        now("current")
+        assert (keeper.owed() is not None) == began_first, "a run begun before the ✓ never read it"
+    finally:
+        keeper.close()
+
+
 @pytest.mark.parametrize("broken", ["settings", "request"])
 def test_a_look_that_fails_leaves_no_line_that_never_ends(broken, monkeypatch):
     # Why: settings.json unreadable, or the ask refused: nothing comes until the next move, the bar said *in a moment*
@@ -188,6 +217,21 @@ def test_a_look_that_fails_leaves_no_line_that_never_ends(broken, monkeypatch):
     try:
         keeper.changed("marked")
         assert wait_until(lambda: keeper.owed() is None, 5), keeper.owed()
+    finally:
+        keeper.close()
+
+
+@pytest.mark.parametrize("found", ["current", "drawn"])
+def test_a_look_that_finds_nothing_to_make_ends_the_line(found, monkeypatch):
+    # Why: a list already as it should be, its order drawn too: no Generate comes, the bar said *in a moment* for good
+    monkeypatch.setattr(journey, "FIRST_LOOK_S", 0.01)
+    keeper = journey.JourneyKeeper(_Controller(), "ja", settings=lambda: {"journey_settle_s": 0.02},
+                                   battery=lambda: False, enabled=lambda: True, pending=lambda: found == "drawn",
+                                   only_moved=lambda: "drawn")
+    try:
+        keeper.changed("marked")
+        assert wait_until(lambda: keeper.owed() is None, 5), keeper.owed()
+        assert keeper.asked == 0
     finally:
         keeper.close()
 
@@ -297,25 +341,120 @@ def test_a_failed_write_after_another_view_puts_every_number_back(main, section,
 
 
 def _held(gate):
-    import time
     end = time.monotonic() + 10
     while not gate and time.monotonic() < end:
         time.sleep(0.01)
 
 
-def test_a_generates_figures_during_a_burst_keep_the_levels_as_pressed(main, section, monkeypatch):
-    # Why: a Generate begun before the ✓ lands with its own count: the number just pressed went back for a second
+def test_a_generates_figures_read_before_a_check_never_stand_over_it(main, section, monkeypatch):
+    # Why: they landed during the burst, or after the ✓'s own read: the number just pressed went back, and stayed
     page = main.stats_page
     _all_words(section)
-    old = dict(page.figures, known=dict(page.figures["known"] or {}, total=4321))
-    _press(section, section.beside, next(c for c in section.grid.cells if c.state == "absent"))
-    now = _tile(page)
-    page.follow()
+    old, began = dict(page.figures, known=dict(page.figures["known"] or {}, total=4321)), time.monotonic()
     monkeypatch.setattr(stats, "banked", lambda _language: dict(old))
-    page._banked("ja")
-    assert _tile(page) == now and page.figures["known"]["total"] == 4321
-    page._banked("zh")
-    assert page.figures["known"]["total"] == 4321
+    _press(section, section.beside, next(c for c in section.grid.cells if c.state == "absent"))
+    now, reads = _tile(page), page.reads
+    page._banked(("ja", began))
+    assert _tile(page) == now and page.figures["known"]["total"] != 4321, "during the burst"
+    assert wait_until(lambda: section.toasts and page.reads == reads + 1 and page.landed == page.reads
+                      and not page._follow.isActive(), 15)
+    page._banked(("ja", began))
+    assert _tile(page) == now and page.figures["known"]["total"] != 4321, "after its read"
+    assert wait_until(lambda: page.reads == reads + 2 and page.landed == page.reads, 15), "one read has both"
+    page._banked(("zh", time.monotonic()))
+    assert page.figures["known"]["total"] != 4321
+    page._banked(("ja", time.monotonic()))
+    assert page.figures["known"]["total"] == 4321, "read after it: drawn at once"
+
+
+def test_a_generates_figures_landing_out_of_sight_are_read_at_the_next_open(main, section):
+    # Why: back within two seconds of the last read, the page kept the old list's figures
+    page = main.stats_page
+    page.read()
+    assert wait_until(lambda: page.landed == page.reads, 15)
+    main.show_tab("current")
+    reads = page.reads
+    page._banked(("ja", time.monotonic()))
+    assert page.reads == reads
+    main.show_tab("stats")
+    assert wait_until(lambda: page.reads == reads + 1, 5)
+
+
+def test_the_lit_level_pressed_again_keeps_the_grid_and_the_fold(main, section):
+    # Why: after a ✓ its level pressed again emptied the fold, and the next ✓ took the marked words away under the pointer
+    _all_words(section)
+    first, second = [c for c in section.grid.cells if c.state == "absent"][:2]
+    _press(section, section.beside, first)
+    shown = list(section.grid.cells)
+    section.set_level(section.level)
+    section.toggle_fold()
+    assert section.opened and section.apart.grid.cells
+    _press(section, section.beside, second)
+    assert section.grid.cells == shown
+
+
+def _held_read(page, monkeypatch):
+    """The page's next read of the library held until the gate opens -> (the gate, one entry a read begun)."""
+    gate, begun, real = [], [], stats.read
+
+    def read(*args, **kwargs):
+        begun.append(1)
+        figures = real(*args, **kwargs)                     # (what it knows is what was written before it began)
+        if len(begun) == 1:
+            _held(gate)
+        return figures
+    monkeypatch.setattr(stats, "read", read)
+    page.follow()
+    assert wait_until(lambda: begun, 10)
+    return gate, begun
+
+
+def test_a_check_during_a_long_read_waits_for_it_never_a_second_beside_it(main, section, monkeypatch):
+    # Why: at 20,000 files a read is long: ✓, a rest, ✓, a rest … each rest began one more whole read beside the last
+    page = main.stats_page
+    _all_words(section)
+    was = page.figures["known"]["total"]
+    gate, begun = _held_read(page, monkeypatch)
+    rests = []                                              # each end of the burst's rest (`FOLLOW_MS`)
+    page._follow.timeout.connect(lambda: rests.append(1))
+    for k, cell in enumerate([c for c in section.grid.cells if c.state == "absent"][:2], 1):
+        _press(section, section.beside, cell)
+        assert wait_until(lambda: len(section.toasts) == k, 10)
+        over = len(rests)
+        assert wait_until(lambda: len(rests) > over, 10)
+    assert len(begun) == 1, "one read at a time"
+    gate.append(1)
+    assert wait_until(lambda: page.landed == page.reads and page.figures["known"]["total"] == was + 2, 15)
+    assert len(begun) == 2, "and one more for both"
+
+
+def test_a_generates_figures_never_throw_away_the_read_that_knows_the_check(main, section, monkeypatch):
+    # Why: a Generate's figures, read before the ✓, landed while the ✓'s own read ran: that read was dropped, and the
+    # known total stood one short until the next open
+    page = main.stats_page
+    _all_words(section)
+    old = dict(page.figures)
+    _press(section, section.beside, next(c for c in section.grid.cells if c.state == "absent"))
+    assert wait_until(lambda: section.toasts, 10)
+    gate, _begun = _held_read(page, monkeypatch)
+    monkeypatch.setattr(stats, "banked", lambda _language: dict(old))
+    page._banked(("ja", 0.0))
+    gate.append(1)
+    assert wait_until(lambda: page.landed == page.reads and not page._follow.isActive()
+                      and page.figures["known"]["total"] == old["known"]["total"] + 1, 15)
+
+
+def test_a_read_that_failed_never_stops_the_next_one(main, section, monkeypatch):
+    # Why: a ✓ waits for the read under way: one that failed never lands, and nothing would be read again
+    page = main.stats_page
+    real = stats.read
+    monkeypatch.setattr(stats, "read", lambda *_a, **_k: 1 / 0)
+    reads = page.reads
+    page.follow()
+    assert wait_until(lambda: page.reads == reads + 1 and page.status.isVisible(), 10)
+    monkeypatch.setattr(stats, "read", real)
+    page.follow()
+    assert wait_until(lambda: page.reads == reads + 2 and not page.status.isVisible(), 10)
 
 
 def test_a_grammar_check_and_its_undo_read_no_library(main, section, monkeypatch):

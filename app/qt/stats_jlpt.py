@@ -1096,11 +1096,11 @@ class JlptSection(parts.Slab):
     def set_level(self, level):
         """`level`'s words (a level is Words' own: from Grammar, Words again)."""
         moved, self.level = level != self.level, level
-        self._unpin()
         self.bars.set_levels(self.levels, level)
         if self.view != "words":
             self.set_view("words")
-        elif moved:
+        elif moved:                                       # (the lit level again: the grid keeps its place)
+            self._unpin()
             self._question()
             self._draw()
 
@@ -1295,14 +1295,14 @@ class JlptSection(parts.Slab):
 
     def _draw_apart(self):
         """The level's words Surasura can't count yet in the fold's own grid, while it is open."""
-        if not self.opened or self.level not in self.level_made[1]:
+        if not self.opened or self.level is None or (self.detail or {}).get("read") is None:
             return
         if self.apart is None:
             self.apart = Beside(self, self.fold)
             self.apart.grid.known_now = self.grid.known_now       # one set of ✓s: a word is known in both or neither
             self.fold_box.addWidget(self.apart)
         self.apart.grid.set_cells([jlpt.Cell(w.word, w.reading, jlpt.apart_key(w), "apart", 0, None)
-                                   for w in self.level_made[1][self.level][1]])
+                                   for w in self._made(self.level)[1]])
 
     def _peek(self, cell, beside=None):
         """1B: the word the pointer rested on (or pressed) in the panel — the word and reading at once, its meaning

@@ -339,6 +339,7 @@ class JourneyKeeper:
         self._why_reasons = []      # every change and mark since the last request, newest last (help cards' *Why:*)
         self.asked = 0              # background runs asked for
         self._marks = False         # `owed`: a word marked by hand no run has read yet
+        self._marked_at = 0.0       # ... when the newest was (a run begun after it reads it, whoever asked)
         self._marks_run = False     # ... and the keeper's run that reads them is on its way
         self._slow = False          # ... the quiet time is the battery's
         self._off = False           # ... the last look found the background Generate off
@@ -360,8 +361,9 @@ class JourneyKeeper:
             self.reasons.append(reason)
             self._why_reasons.append(reason)
             self._changes = self._changes or not is_look(reason)
-            self._marks = self._marks or reason == "marked"
             self._last_change = time.monotonic()
+            if reason == "marked":
+                self._marks, self._marked_at = True, self._last_change
             self._changed_at = time.time()
             self._again = reason            # set before the state is read: a run that ends meanwhile still looks
         if not self.generating():
@@ -516,6 +518,8 @@ class JourneyKeeper:
             elif state not in IN_FLIGHT and self._running_since is not None:
                 ended = time.monotonic()
                 self._rest_until = ended + min(ended - self._running_since, REST_MAX_S)
+                if state == "current" and self._running_since > self._marked_at:
+                    self._marks = False     # (Generate pressed after the ✓: the list has it, nothing is owed)
                 self._running_since = None
             if state not in IN_FLIGHT:
                 self._marks_run = False
@@ -580,6 +584,7 @@ class JourneyKeeper:
             settings = self._read_settings()
             battery = self._battery()
             settle = settle_seconds(settings, battery)
+            off = self._enabled is not None and not self._enabled()     # (said now, not once the quiet time is over)
         except Exception as e:              # settings.json unreadable this moment: no run on guessed settings
             print(f"Journey: the settings can't be read now ({e}); the next move asks again")
             with self._lock:
@@ -590,22 +595,20 @@ class JourneyKeeper:
             if self._closed or armed != self._armed:
                 return                      # closed, or a newer move armed another timer
             self._timer = None
-            self._settle, self._slow = settle, bool(battery) and settle > SETTLE_S
+            self._settle, self._slow, self._off = settle, bool(battery) and settle > SETTLE_S, off
             wanted = self._wanted
             left = 0.0 if wanted else max(self._last_change + settle, self._rest_until) - time.monotonic()
             if left > 0.005:
                 self._arm(left)             # on the battery, a longer quiet time set, or the rest after a run
                 return
             self._looking = armed
-        if self._enabled is not None and not self._enabled():
+        if off:
             with self._lock:
                 if armed == self._armed:
                     self._wanted = False   # nothing will bring it: no reader waits on it
-                    self._off = True
             self._released("the background Generate is off", armed)
             return                          # the background Generate is switched off (D29)
         with self._lock:
-            self._off = False
             self._again = self._again or "settled"   # a run that starts meanwhile: the look after it, not now
         if self.generating():
             return                          # one runs or waits (any asker's): its end looks again (`_state_changed`)

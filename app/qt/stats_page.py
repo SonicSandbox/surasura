@@ -321,6 +321,7 @@ class StatsPage(QWidget):
         self.landed = 0                                   # the last read landed in full (`reads`' number)
         self.reads = 0                                    # reads asked: only the newest answer is drawn
         self.read_at = 0.0
+        self.marked = float("-inf")                       # when a word was last marked, or its mark taken back
         self.draws = 0                                    # figures drawn (a read that changed nothing draws nothing)
         self.drawn = {}                                   # section -> times it was drawn (a read redraws the changed)
         self.painted_at = None                            # seconds from the page's making to its first figures
@@ -408,7 +409,7 @@ class StatsPage(QWidget):
         self._follow.timeout.connect(self._follow_now)
         heard = getattr(shell, "bridge", None)
         if heard is not None and hasattr(heard, "stats_banked"):       # (a test's stand-in window may have none)
-            heard.words_marked.connect(lambda language: self.follow() if language == self.language else None)
+            heard.words_marked.connect(self._heard_marked)
             heard.stats_banked.connect(self._banked)
         self._row()
         self._apply_sizes()
@@ -542,35 +543,52 @@ class StatsPage(QWidget):
         if self.reads == 0 or time.monotonic() - self.read_at >= REREAD_S:
             self.read()
 
+    def _heard_marked(self, language):
+        if language == self.language:
+            self.follow()
+
     def follow(self):
         """A word was marked, or its mark taken back (here, on a word card, in the journey): one read once the burst is
         over — out of sight, at the next open."""
-        self.read_at = float("-inf")
+        self.read_at, self.marked = float("-inf"), time.monotonic()
         self._follow.start()
 
     def _follow_now(self):
-        if self.isVisible():
+        if not self.isVisible():
+            return
+        if self.landed < self.reads:                      # one under way can't know this ✓: one more once it is in,
+            self._follow.start()                          # never a second beside it (at 20,000 files a read is long)
+        else:
             self.read()
 
     def levels_marked(self, levels):
         """A ✓ in the JLPT section, or its Undo: the tile's and the rail's figure move with the section's own count."""
+        self.marked = time.monotonic()
         if self.figures is None:
             return
         self.figures = dict(self.figures, jlpt=[list(level) for level in levels])
         self.board.show_figures(self.figures, self.answer_of, ["jlpt"])
         self.rail.set_figures(self.answer_of)
 
-    def _banked(self, language):
+    def _banked(self, told):
         """A Generate or a known-words sync landed and its figures are banked (`Services._rebank_stats`): drawn while
-        the page is in sight — the read is done, none is made here — and the JLPT section's own lists read again. A ✓
-        whose read is still to come keeps the levels as they stand."""
-        if language != self.language or not self.isVisible():
+        the page is in sight — the read is done, none is made here — and the JLPT section's own lists read again. Out
+        of sight: read at the next open. Figures read before the last ✓ never stand over what the page knows of it: one
+        read has both. `told`: (the language, when their read began)."""
+        language, began = told
+        if language != self.language:
+            return
+        if not self.isVisible():
+            self.read_at = float("-inf")
+            return
+        if began <= self.marked:
+            self.follow()
             return
         from app.services import stats
         figures = stats.banked(language)
         if not figures:
             return
-        if self._follow.isActive() or figures.get("jlpt") is None:
+        if figures.get("jlpt") is None:
             figures["jlpt"] = (self.figures or {}).get("jlpt")
         self.reads += 1                                   # (an older read still under way draws nothing)
         self._show(language, self.reads, figures)
@@ -645,6 +663,7 @@ class StatsPage(QWidget):
 
     def _failed(self, asked, info):
         if asked == self.reads:
+            self.landed = asked                           # (over: the next one waits for nothing)
             self.status.setText(strings.STATS_READ_FAILED.format(why=info[0]))
             self.status.setVisible(True)
             if self.since.text() == strings.STATS_READING:

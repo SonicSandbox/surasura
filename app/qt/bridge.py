@@ -86,7 +86,7 @@ class Bridge(QObject):
     indexed = pyqtSignal(object)                 # the indexer ran (its language)
     repaired = pyqtSignal(object)                # REPAIR-3: (language, what a Repair did), told at the next open
     words_marked = pyqtSignal(object)            # a word list's write landed (its language: `Services.words_heard`)
-    stats_banked = pyqtSignal(object)            # a Generate's or a sync's Stats figures are banked (their language)
+    stats_banked = pyqtSignal(object)            # a Generate's or a sync's Stats figures are banked: (language, when read)
     quit_asked = pyqtSignal(object)              # the update hands over: the window closes
     ukai_asked = pyqtSignal(object)              # 鵜 Ukai asks to pair (`ukai_pairing.Request`): the Allow card
     ukai_paired = pyqtSignal(object)             # 鵜 Ukai paired or forgotten: Settings' Ukai row (UKAI-S2)
@@ -125,9 +125,10 @@ class Bridge(QObject):
         """(Any thread.) `Services.words_heard`'s: a Known, Ignore or Still learning write landed (BRIDGE-2)."""
         self._emit("words_marked", language)
 
-    def tell_stats(self, language):
-        """(Any thread.) `Services.stats_heard`'s: the Stats figures read after a Generate or a sync are banked."""
-        self._emit("stats_banked", language)
+    def tell_stats(self, language, began):
+        """(Any thread.) `Services.stats_heard`'s: the Stats figures read after a Generate or a sync are banked; that
+        read `began` then (`time.monotonic`)."""
+        self._emit("stats_banked", (language, began))
 
     def ask_quit(self):
         """(Any thread.) The update service's `on_quit`: the window closes on its own thread."""

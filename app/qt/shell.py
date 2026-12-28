@@ -169,7 +169,8 @@ class Services:
         #                                         with some
         self.whole_words_heard = []             # told (language, words) by `_whole_words_known` (services.new_words)
         self.coverage_heard = []                # COVERAGE-SENT: told (language, words %, sentences %) by `_coverage_moved`
-        self.stats_heard = []                   # told (language) once a Generate's or a sync's Stats figures are banked
+        self.stats_heard = []                   # told (language, when their read began) once a Generate's or a sync's
+        #                                         Stats figures are banked
         self.words_heard = []                   # BRIDGE-2: told (language) each time a word list's write lands (any
         #                                         thread: `_words_marked`) — Settings' level numbers read again
         self.language = self.settings.get().get("target_language") or "ja"
@@ -245,10 +246,11 @@ class Services:
                     language, self._bank_again = self._bank_language, False     # (asked while it waited: this read)
                 try:
                     if not self.closing.is_set():
+                        began = time.monotonic()
                         if stats.rebank(language, self.settings.get(), stats.live_numbers(writer, language)
                                         or stats.live_numbers(getattr(self, "writer", None), language)):
                             for heard in list(getattr(self, "stats_heard", ())):
-                                heard(language)
+                                heard(language, began)
                 except Exception as e:
                     applog.log("shell", f"the Stats bank after a Generate or a sync: {e!r}")
                 with self._bank_lock:

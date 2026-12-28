@@ -169,6 +169,7 @@ class Services:
         #                                         with some
         self.whole_words_heard = []             # told (language, words) by `_whole_words_known` (services.new_words)
         self.coverage_heard = []                # COVERAGE-SENT: told (language, words %, sentences %) by `_coverage_moved`
+        self.stats_heard = []                   # told (language) once a Generate's or a sync's Stats figures are banked
         self.words_heard = []                   # BRIDGE-2: told (language) each time a word list's write lands (any
         #                                         thread: `_words_marked`) — Settings' level numbers read again
         self.language = self.settings.get().get("target_language") or "ja"
@@ -244,8 +245,10 @@ class Services:
                     language, self._bank_again = self._bank_language, False     # (asked while it waited: this read)
                 try:
                     if not self.closing.is_set():
-                        stats.rebank(language, self.settings.get(), stats.live_numbers(writer, language)
-                                     or stats.live_numbers(getattr(self, "writer", None), language))
+                        if stats.rebank(language, self.settings.get(), stats.live_numbers(writer, language)
+                                        or stats.live_numbers(getattr(self, "writer", None), language)):
+                            for heard in list(getattr(self, "stats_heard", ())):
+                                heard(language)
                 except Exception as e:
                     applog.log("shell", f"the Stats bank after a Generate or a sync: {e!r}")
                 with self._bank_lock:
@@ -1873,6 +1876,10 @@ class ShellWindow(QMainWindow):
         words_heard = getattr(services, "words_heard", None)           # BRIDGE-2: a word list's write, as a signal
         if words_heard is not None:                                    # (a test's stand-in services may have none)
             words_heard.append(self.bridge.tell_words)
+        stats_heard = getattr(services, "stats_heard", None)
+        if stats_heard is not None:
+            stats_heard.append(self.bridge.tell_stats)
+        self._owed = ""                                   # what the bar says of the list a ✓ is owed (`_owed_line`)
         self._jobs = ()                                   # the registry's newest snapshot (E20: what the close waits for)
         self._lost = {}                                   # REPAIR-3: language -> what its Repair couldn't bring back
         self._quit = None                                 # None · "waiting" (E20: an Anki write ends first) · "ready"
@@ -2989,13 +2996,25 @@ class ShellWindow(QMainWindow):
             self.services.status.poll()                    # a stat; a refresh, when due, runs on a worker
         except Exception as e:
             applog.log("shell", f"status poll: {e}")
+        owed = self._owed_line()
+        if owed != self._owed:                             # (the poll's beat: in memory, painted on a change only)
+            self._owed = owed
+            self.show_status(self.services.status.snapshot())
+
+    def _owed_line(self):
+        """A word marked by hand owes a new list: in a few words when it comes, that it is being made, or that nothing
+        will make it by itself (`JourneyKeeper.owed`); "" when none is owed."""
+        owed = getattr(getattr(self.services, "replan", None), "list_owed", None)
+        why, minutes = (owed() or (None, 0)) if owed is not None else (None, 0)
+        return strings.LIST_OWED[why].format(n=minutes) if why else ""
 
     def show_status(self, snap):
         lines = (self._quit_line,) if self._quit == "waiting" else snap.lines     # E20: one line says so
         self._busy = bool(lines)
         self._paint_progress()
         bar = getattr(snap, "bar_lines", None)
-        self._status_line = " · ".join(lines if self._quit == "waiting" or bar is None else bar)
+        self._status_line = " · ".join(lines if self._quit == "waiting" else
+                                       (*(lines if bar is None else bar), *([self._owed] if self._owed else ())))
         if not (self._saying() or self._holds) or self._quit == "waiting":     # (a line said keeps the slot: `say`)
             self.bar_line.set_full(self._status_line)
         failure = snap.failure or ""

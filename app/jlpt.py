@@ -118,7 +118,6 @@ def cells(level, counts, known, aside=lambda key: False, first=None, marked=froz
     then not in the library; each by its uses, then its spelling. A key two words share is one cell (the first
     word's). A word counted apart that is `marked` is a known cell (its key `apart_key`'s). Pure."""
     first = first or {}
-    rank = {name: n for n, name in enumerate(STATES)}
     out, apart, seen = [], [], set()
     for word in words():
         if word.level != level:
@@ -134,9 +133,14 @@ def cells(level, counts, known, aside=lambda key: False, first=None, marked=froz
         seen.add(word.key)
         got = state(word.key, counts, known, aside)
         out.append(Cell(word.word, _said(word), word.key, got, counts.get(word.key, 0), first.get(word.key)))
-    out.sort(key=lambda c: (rank[c.state], c.first if c.state == "waiting" and c.first is not None else 1 << 30,
-                            -c.uses, c.word))
-    return out, apart
+    return in_order(out), apart
+
+
+def in_order(cells):
+    """`cells` in the grid's order (`cells`' docstring)."""
+    rank = {name: n for n, name in enumerate(STATES)}
+    return sorted(cells, key=lambda c: (rank[c.state], c.first if c.state == "waiting" and c.first is not None
+                                        else 1 << 30, -c.uses, c.word))
 
 
 def _said(word):

@@ -1078,4 +1078,8 @@ def rebank(language, settings=None, numbers=None):
     import os
     if not os.path.isfile(bank_path(language)):
         return False
-    return bank(language, plain(read(language, settings=settings, numbers=numbers)))
+    kept = {}
+    figures = read(language, settings=settings, numbers=numbers, needed_too=False, kept=kept)
+    figures["jlpt"] = jlpt_levels(language, settings, kept=kept)       # (as the page's second read: one count for both)
+    figures["needed"] = read_needed(language, None, settings, entries=kept.get("entries"), counts=kept.get("counts"))
+    return bank(language, plain(figures))

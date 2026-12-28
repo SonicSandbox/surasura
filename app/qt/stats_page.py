@@ -18,7 +18,7 @@ import math
 import time
 
 from PyQt6 import sip
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QHBoxLayout, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
@@ -28,6 +28,7 @@ from app.qt import stats_parts as parts
 from app.qt.stats_board import ROW
 from app.services import window_idle
 
+FOLLOW_MS = 1000                # after the last ✓ of a burst: one read (what a ✓ moves in sight has moved at the press)
 REREAD_S = 2.0                  # shown again: read again, once this long after the last read
 # The figures each section (its slab and its tile) reads: a read redraws a section only when one of them changed
 KEYS = {"overview": ("known", "made", "hours", "current", "month", "milestones", "library", "passed"),
@@ -401,6 +402,14 @@ class StatsPage(QWidget):
         self.scroll.setWidget(self.body)
         right.addWidget(self.scroll, 1)
         self.section = "overview"
+        self._follow = QTimer(self)
+        self._follow.setSingleShot(True)
+        self._follow.setInterval(FOLLOW_MS)
+        self._follow.timeout.connect(self._follow_now)
+        heard = getattr(shell, "bridge", None)
+        if heard is not None and hasattr(heard, "stats_banked"):       # (a test's stand-in window may have none)
+            heard.words_marked.connect(lambda language: self.follow() if language == self.language else None)
+            heard.stats_banked.connect(self._banked)
         self._row()
         self._apply_sizes()
         self._blank()
@@ -533,6 +542,42 @@ class StatsPage(QWidget):
         if self.reads == 0 or time.monotonic() - self.read_at >= REREAD_S:
             self.read()
 
+    def follow(self):
+        """A word was marked, or its mark taken back (here, on a word card, in the journey): one read once the burst is
+        over — out of sight, at the next open."""
+        self.read_at = float("-inf")
+        self._follow.start()
+
+    def _follow_now(self):
+        if self.isVisible():
+            self.read()
+
+    def levels_marked(self, levels):
+        """A ✓ in the JLPT section, or its Undo: the tile's and the rail's figure move with the section's own count."""
+        if self.figures is None:
+            return
+        self.figures = dict(self.figures, jlpt=[list(level) for level in levels])
+        self.board.show_figures(self.figures, self.answer_of, ["jlpt"])
+        self.rail.set_figures(self.answer_of)
+
+    def _banked(self, language):
+        """A Generate or a known-words sync landed and its figures are banked (`Services._rebank_stats`): drawn while
+        the page is in sight — the read is done, none is made here — and the JLPT section's own lists read again. A ✓
+        whose read is still to come keeps the levels as they stand."""
+        if language != self.language or not self.isVisible():
+            return
+        from app.services import stats
+        figures = stats.banked(language)
+        if not figures:
+            return
+        if self._follow.isActive() or figures.get("jlpt") is None:
+            figures["jlpt"] = (self.figures or {}).get("jlpt")
+        self.reads += 1                                   # (an older read still under way draws nothing)
+        self._show(language, self.reads, figures)
+        self.landed, self.banked_figures = self.reads, self.figures
+        if self.sections["jlpt"].isVisible():
+            self.sections["jlpt"].load()
+
     def read(self):
         """Everything but W4 on a worker, drawn where it changed and banked; then W4 alone (`_read_needed`)."""
         from app.services import stats
@@ -562,6 +607,7 @@ class StatsPage(QWidget):
     def _read_needed(self, language, asked, kept):
         from app.services import stats
         settings = _settings(self.shell)
+        writes = self.sections["jlpt"].writes
 
         def work():                                       # (the levels first: the library's counts they read are W4's)
             levels = stats.jlpt_levels(language, settings, kept=kept)
@@ -570,12 +616,14 @@ class StatsPage(QWidget):
             return stats.plain(needed), stats.plain(levels)
 
         bridge.run_in_worker(work,
-                             then=lambda got: self._alive() and self._needed_back(language, asked, *got),
+                             then=lambda got: self._alive() and self._needed_back(language, asked, *got, writes=writes),
                              failed=lambda _info: self._alive() and self._bank(language, asked), tier=window_idle.T1)
 
-    def _needed_back(self, language, asked, needed, jlpt=None):
+    def _needed_back(self, language, asked, needed, jlpt=None, writes=None):
         if language != self.language or asked != self.reads or self.figures is None:
             return
+        if writes is not None and writes != self.sections["jlpt"].writes:
+            jlpt = self.figures.get("jlpt")               # a ✓ since this read began: as it stands (its read follows)
         if needed != self.figures.get("needed") or jlpt != self.figures.get("jlpt"):
             self._show(language, asked, dict(self.figures, needed=needed, jlpt=jlpt))
         self._bank(language, asked)
@@ -608,6 +656,7 @@ class StatsPage(QWidget):
             return
         self.language = language
         self.figures = self.banked_figures = None
+        self._follow.stop()
         self._row()
         self._blank()
         self._from_bank()

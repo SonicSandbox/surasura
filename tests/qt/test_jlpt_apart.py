@@ -74,7 +74,10 @@ def test_the_fold_opens_onto_the_same_grid_and_a_check_marks_that_word_alone(mai
     with open(library, "rb") as f:
         assert f.read() == raw, "KnownWord.json untouched: まいとし stays as it was"
     section.load()                                          # the next read (a Generate, a restart): still known
-    assert wait_until(lambda: cell.key not in section.grid.known_now, 10)
+    stale = section.detail
+    assert wait_until(lambda: section.detail is not stale, 10)
+    assert "毎年" in [c.word for c in section.apart.grid.cells], "in its place while you go on"
+    section._filtered("known")
     assert _level(section) == now and "毎年" not in [c.word for c in section.apart.grid.cells]
     section._filtered("known")
     assert ("毎年", "まいねん") in [(c.word, c.reading) for c in section.grid.cells]

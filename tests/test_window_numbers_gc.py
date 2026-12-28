@@ -392,3 +392,53 @@ def test_a_paused_read_pays_one_full_collection_at_its_end_and_freezes_nothing(m
         assert seen and seen[0] == (2, True), f"the first collection is the full one, after the read: {seen[:3]}"
     assert beside == [], "another build's objects are its own to walk"
     assert gc.get_freeze_count() == frozen
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_words_search_sets_off_no_full_collection_and_leaves_none_owing(monkeypatch, language):
+    """The panel's lines for a word (`jlpt_words.lines`): its files' words, thousands of lists let go of at once, set off
+    a full collection every few words, and the window's thread waited on it (20 ms at 2,000 files, 114,000 objects).
+    None runs while it searches, and none at its end (`run_paused`'s would be that same wait, at every word); on
+    again after, a failed search too."""
+    from app.connect import sentences
+    from app.services import jlpt_words
+    monkeypatch.setattr(library_reader, "_PAUSES", [0])
+    runs, threshold, words = [], gc.get_threshold(), _real_words(language)
+
+    def cb(phase, info):
+        if phase == "start":
+            runs.append(info["generation"])
+
+    def choose(_language, keys, **_kw):
+        if fail:
+            raise OSError("the store is held open")
+        for _file in range(20):
+            assert [list(word) for word in words]           # (a file's words, let go of at its end)
+        return {keys[0]: [sentences.Choice("a.srt", None, words[0][0], 0, 0.0, False, False, False)]}
+    monkeypatch.setattr(sentences, "choose", choose)
+    fail, key = False, (words[0][0], "")
+    jlpt_words.lines(language, key)                         # (its imports)
+    assert gc.isenabled()
+    gc.collect()
+    gc.set_threshold(50, 1, 1)
+    gc.callbacks.append(cb)
+    try:
+        found = jlpt_words.lines(language, key)
+        ran = list(runs)
+        assert gc.isenabled() and library_reader._PAUSES == [0]
+        fail = True
+        with pytest.raises(OSError):
+            jlpt_words.lines(language, key)
+        assert gc.isenabled() and library_reader._PAUSES == [0]
+        fail = False
+        assert library_reader.pause_gc()                    # another build under way
+        jlpt_words.lines(language, key)
+        assert not gc.isenabled(), "still that build's pause"
+        library_reader.resume_gc()
+    finally:
+        gc.callbacks.remove(cb)
+        gc.set_threshold(*threshold)
+        if not gc.isenabled():
+            gc.enable()
+    assert [line.text for line in found] == [words[0][0]]
+    assert len(ran) <= 3, f"{len(ran)} collections: only what runs once it is on again"

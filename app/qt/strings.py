@@ -2318,6 +2318,7 @@ NEEDS_PAGES_ROW_READ = "Reading its pages"
 NEEDS_PAGES_ROW_COPY = "Copying it to this computer first"
 NEEDS_PAGES_ROW_INSTALL = NEEDS_PAGES_JOB_INSTALL
 NEEDS_PAGES_ROW_STOPS = "Stopping…"
+NEEDS_PAGES_ROW_IN = "Read. It comes in in a moment"       # PROVISIONAL
 NEEDS_PAGES_DONE = "Read {title}'s pages: it comes in in a moment"
 NEEDS_PAGES_DONE_LOST = "Read {title}'s pages, but {lost}: it comes in in a moment"
 NEEDS_PAGES_BUSY = "Another volume's pages are being read: press again once it's done"

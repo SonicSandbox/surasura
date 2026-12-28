@@ -359,6 +359,7 @@ class NeedsCards(QWidget):
         self.has_more = lambda entry: False     # alpha 4 D2: whether a card shows a ⋯ (`NeedsYou.more_entries`)
         self.addon = lambda card, box, entry: None  # Mado-N: the Anki line's *Copy code* + steps (`NeedsYou._addon`)
         self.running = lambda line_key: None    # 06: what a line's row says while its work runs (`NeedsYou.reading`)
+        self.stoppable = lambda line_key: True  # ... and whether it still runs: its *Stop* is there
         self._owed = None                       # C1: the entries given while the page is hidden, built when it shows
         self._want = ()                         # alpha 4 B: every entry, in order (built or not)
         self._found, self._looking = {}, ()
@@ -504,7 +505,7 @@ class NeedsCards(QWidget):
         label, text, stop = card.lines[line_key]
         now = self.running(line_key)
         label.setText(text if now is None else now)
-        stop.setVisible(now is not None)
+        stop.setVisible(now is not None and self.stoppable(line_key))
 
     def buttons(self, key=None):
         """The buttons (of one card, or of every card built) -> [QPushButton]."""
@@ -1223,8 +1224,11 @@ class NeedsYou(QObject):
         self.cards.shown = self.available
         self.cards.has_more = service.later_offered
         self.cards.addon = self._addon
-        self.reading = {}                       # 06: a line's key -> {"says", "cancel", "stop"}: its volume is read now
+        # 06: a line's key -> {"says", "cancel", "stop", "read"}: its volume is read now; "read", once it was: the
+        # gather that leaves its line out (`_asked`) — the row says so until then, never *No text yet* again
+        self.reading = {}
         self.cards.running = lambda key: (self.reading.get(key) or {}).get("says")
+        self.cards.stoppable = lambda key: (self.reading.get(key) or {}).get("read") is None
         self.cards.more.connect(self.more_menu)
         self.cards.adopt = lambda b, name, entry: qpress.adopt(b, self._press_key(name, entry, b.property("line")),
                                                                win=self.win)
@@ -1567,6 +1571,9 @@ class NeedsYou(QObject):
             self.refresh()
         if asked != self._asked:
             return
+        for key in [k for k, held in self.reading.items() if held["read"] is not None and asked >= held["read"]]:
+            del self.reading[key]                   # 06: read, and this gather looked for its text: its line is gone,
+            self.cards.say_line(key)                # or says as it stands
         running = _voice_run()
         if running is not None:                     # a step heard since this gather read the run: the run as it is
             entries = _with_voice(entries, running)  # now (the trial says no more steps: an older one would stay)
@@ -2887,7 +2894,7 @@ class NeedsYou(QObject):
 
         def says(now):
             """The volume's row says what runs — nothing more once it stops, or is over."""
-            if self.reading.get(line.key) is held and not cancel.is_set() and self._alive():
+            if self.reading.get(line.key) is held and held["read"] is None and not cancel.is_set() and self._alive():
                 what, pct = now
                 held["says"] = (strings.NEEDS_PAGES_ROW if pct is None else strings.NEEDS_PAGES_ROW_PCT).format(
                     title=title, what=what, pct=pct)
@@ -2898,8 +2905,12 @@ class NeedsYou(QObject):
                 last[0] = (what, pct)
                 relay.call(last[0])
 
-        def over():
-            self.reading.pop(line.key, None)
+        def over(read=False):
+            if read:                                 # its text is there: said so until the next gather finds it
+                held["says"] = strings.NEEDS_PAGES_ROW.format(title=title, what=strings.NEEDS_PAGES_ROW_IN)
+                held["read"] = self._asked + 1
+            else:
+                self.reading.pop(line.key, None)
             relay.deleteLater()
             if held["stop"] is not None:
                 qpress.end(held["stop"], self.win)
@@ -2912,8 +2923,8 @@ class NeedsYou(QObject):
 
         def done(got):
             from app.services import view_rows
-            over()
             got = got or {}
+            over(read=bool(got.get("done") or got.get("has_text")))
             lost = view_rows.pages_said(got.get("pages_failed"))
             if got.get("done"):
                 self._say(strings.NEEDS_PAGES_DONE_LOST.format(title=title, lost=lost) if lost else
@@ -2931,7 +2942,7 @@ class NeedsYou(QObject):
                 self._look_soon(root, lang)
             self.refresh()
         from app import manga_pages
-        held = {"says": None, "cancel": cancel, "stop": None}
+        held = {"says": None, "cancel": cancel, "stop": None, "read": None}
         relay.said.connect(says)
         if self._press("read_pages", entry, lambda: run(registry, lang, volume, read_settings() or {}, title, yes, cancel,
                                                         on_row), line=line, then=done, goes=False, failed=broke) is None:
@@ -2945,7 +2956,7 @@ class NeedsYou(QObject):
         bar's own *Stop*."""
         from app import manga_pages
         held = self.reading.get(line.key)
-        if held is None or held["cancel"].is_set():
+        if held is None or held["read"] is not None or held["cancel"].is_set():
             return
         held["cancel"].set()
         held["says"] = strings.NEEDS_PAGES_ROW.format(title=line.label or "", what=strings.NEEDS_PAGES_ROW_STOPS)

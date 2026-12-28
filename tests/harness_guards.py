@@ -507,9 +507,14 @@ _no_window_children()
 # guarded ports: app/anki_connect answers a call to one "Anki closed" before a socket opens, whatever its switch or
 # its settings. This process keeps it out (a with-lock ticket sets it): here the guard above refuses the port and
 # names the try, which a quiet "closed" would hide. Not covered: a child started past _winapi (QProcess, os.spawn*).
+# TORII_PORT is never opened, to a marked test neither: the local AnkiConnect-compatible service that listens there
+# answers from the user's own collection with Anki shut, so no profile check of a drill's stands between. A marked
+# test's child meets it closed too, and one that names its own closed ports keeps them and gets this one. The service's
+# program is never started as a child (open_guard.py) but a stand-in inside the run's own temp folder.
 ANKI_PORT_MARK = "anki_port"
-ANKI_PORTS = frozenset({8765,                        # AnkiConnect's (app/anki_connect.DEFAULT_URL)
-                        8766, 8770, 18765, 28765})   # the suites' stand-in anki_connect_url / junban_url addresses
+TORII_PORT = 8770
+ANKI_PORTS = frozenset({8765, TORII_PORT,      # AnkiConnect's (app/anki_connect.DEFAULT_URL), and the service's own
+                        8766, 18765, 28765})   # the suites' stand-in anki_connect_url / junban_url addresses
 _CONNREFUSED = 10061 if sys.platform == "win32" else 111            # what connect_ex answers for a closed port
 _ANKI_TRIES = []          # [address, the test running then, thread, the test that started it, where, claimed]
 _ANKI_OPEN = [None]       # the node id of the test carrying ANKI_PORT_MARK while it runs, else None
@@ -536,10 +541,11 @@ def _opted_in_now():
 
 
 def _anki_port_refuses(family, address):
-    """Whether a connection to `address` goes to the AnkiConnect port, from anything but an opted-in test's own code."""
+    """Whether a connection to `address` goes to the AnkiConnect port, from anything but an opted-in test's own code;
+    to TORII_PORT, from anything at all."""
     if family not in (socket.AF_INET, socket.AF_INET6) or not isinstance(address, tuple) or len(address) < 2:
         return False
-    return address[1] in ANKI_PORTS and not _opted_in_now()
+    return address[1] == TORII_PORT or (address[1] in ANKI_PORTS and not _opted_in_now())
 
 
 
@@ -630,8 +636,8 @@ def _guard_the_anki_port():
 
 
 def _close_the_port_for_children():
-    """Every child started while no marked test's own code runs gets ANKI_CLOSED (unless its environment names one).
-    Windows only, like the child watch: the suites run there (on GitHub too)."""
+    """Every child started while no marked test's own code runs gets ANKI_CLOSED (unless its environment names one);
+    every child at all, TORII_PORT in it. Windows only, like the child watch: the suites run there (on GitHub too)."""
     if sys.platform != "win32":
         return
     import _winapi
@@ -640,9 +646,12 @@ def _close_the_port_for_children():
     create, ports = _winapi.CreateProcess, ",".join(str(p) for p in sorted(ANKI_PORTS))
 
     def CreateProcess(name, command, process_attrs, thread_attrs, inherit, flags, env, *rest):
+        env = dict(os.environ if env is None else env)
         if not _opted_in_now():
-            env = dict(os.environ if env is None else env)
             env.setdefault(ANKI_CLOSED, ports)
+        named = [p for p in (env.get(ANKI_CLOSED) or "").split(",") if p.strip()]
+        if str(TORII_PORT) not in (p.strip() for p in named):
+            env[ANKI_CLOSED] = ",".join(named + [str(TORII_PORT)])
         return create(name, command, process_attrs, thread_attrs, inherit, flags, env, *rest)
     CreateProcess._anki_closed = True
     _winapi.CreateProcess = CreateProcess

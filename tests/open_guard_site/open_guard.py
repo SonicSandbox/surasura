@@ -11,7 +11,9 @@ file at each test's end and fails that test naming each line:
 * `os.startfile` (a page, a file or a folder in its program);
 * PyQt6's `QDesktopServices.openUrl` (answer: True), when PyQt6 is installed;
 * a child that is a browser or a viewer — chrome / msedge / firefox / brave / iexplore / explorer, `cmd /c start`,
-  `xdg-open`, `open` — started in its place as a Python that does nothing.
+  `xdg-open`, `open` — started in its place as a Python that does nothing;
+* a child that is a real local AnkiConnect-compatible service (`real_service`: it writes to the user's own collection),
+  the same way. A stand-in inside this run's temp folder is let through.
 Nothing here imports the app."""
 import json
 import os
@@ -88,6 +90,16 @@ def viewer(command):
     return name in VIEWERS or (name == "cmd" and "start" in rest)
 
 
+def real_service(command):
+    """Whether a child's command starts torii's program, or its source by `-m torii`, from anywhere but this run's temp
+    folder (a test's stand-in): a real one answers from the user's own Anki collection, and writes to it."""
+    program, rest = _words(command)
+    name = os.path.splitext(os.path.basename(program))[0].lower()
+    if name.startswith("torii"):
+        return not _throwaway(program)
+    return any(a == "-m" and b.split(".")[0] == "torii" for a, b in zip(rest, rest[1:]))
+
+
 # Surasura's own code in a child's command (the harness's Anki check reads the same rule).
 SURASURA_CODE = re.compile(r"app_entry|\b(?:app|modules)[./\\]|\b(?:from|import) (?:app|modules)\b")
 
@@ -123,8 +135,9 @@ def guard_popen(args, kwargs):
     command = kwargs.get("args", args[0] if args else None)
     if command is None:
         return args, kwargs
-    if viewer(command):
-        record("a browser or viewer started as a child", command)
+    if viewer(command) or real_service(command):
+        record("a browser or viewer started as a child" if viewer(command) else "a real Anki service started as a child",
+               command)
         harmless = [sys.executable, "-c", "pass"]
         if "args" in kwargs:
             kwargs = dict(kwargs, args=harmless)

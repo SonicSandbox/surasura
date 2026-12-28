@@ -7,6 +7,7 @@ hold running), a dub instead of the video's own words, a ▶ that turns for ever
 Generate or of the learner's own download. yt-dlp is faked everywhere: no test calls YouTube."""
 import json
 import os
+import sqlite3
 import threading
 import time
 import types
@@ -569,6 +570,79 @@ def test_a_full_store_stops_the_background_and_never_lets_nows_go(tmp_path, monk
     assert _attempt() == own.FETCHED
     monkeypatch.setattr(line_sounds, "CAP_BYTES", own.ROOM_S + 1000)
     assert _attempt() == own.FULL and line_sounds.path_of("ja", ONE) and len(calls) == 2
+
+
+def _written(language, sql, *values):
+    """The library as another moment left it (the store's own writes aside: `K32`)."""
+    conn = sqlite3.connect(library_store.library_db_path(language, path_utils.get_data_path(language)))
+    with conn:
+        assert conn.execute(sql, values).rowcount == 1
+    conn.close()
+
+
+def _big(monkeypatch, sizes):
+    """`_ytdlp`, each video's sound as long as `sizes` says."""
+    calls = _ytdlp(monkeypatch)
+    whole = core.fetch_play_sound
+
+    def sound(url, here, lang, video, **kw):
+        path = whole(url, here, lang, video, **kw)
+        with open(path, "wb") as f:
+            f.write(b"\0" * sizes[video])
+        return path
+    monkeypatch.setattr(core, "fetch_play_sound", sound)
+    return calls
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_sound_too_large_for_the_room_is_fetched_once_and_again_only_once_it_fits(monkeypatch, language):
+    """A long video in a nearly full store passed the first look, was downloaded, found no room and was thrown away,
+    every hour anew. The next title, which fits, comes all the same."""
+    _library(language, [(ONE, "now"), (TWO, "now")])
+    calls = _big(monkeypatch, {ONE: 9000, TWO: 3000})
+    now = dict(ON, target_language=language)
+    monkeypatch.setattr(own, "ROOM_S", 2000)
+    monkeypatch.setattr(line_sounds, "CAP_BYTES", 8000)
+    assert _attempt(now) == own.FULL and line_sounds.size() == (0, 0)
+    assert [_attempt(now), _attempt(now)] == [own.FETCHED, own.FULL], "the next title; then only the large one is left"
+    assert [c[1] for c in calls if c[0] == "sound"] == [ONE, TWO]
+    monkeypatch.setattr(line_sounds, "CAP_BYTES", 12000)
+    assert _attempt(now) == own.FETCHED and line_sounds.size() == (12000, 2), "room for it now"
+    assert line_sounds.record(language, ONE).get("bytes") is None, "kept: no note left"
+
+
+def test_a_press_still_asks_for_a_sound_the_background_had_no_room_for(monkeypatch):
+    ids = _library("ja", [(ONE, "now")])
+    _settings(monkeypatch)
+    calls = _big(monkeypatch, {ONE: 9000})
+    monkeypatch.setattr(own, "ROOM_S", 2000)
+    monkeypatch.setattr(line_sounds, "CAP_BYTES", 8000)
+    assert _attempt() == own.FULL
+    assert _refused(ids[ONE]) == own.WHY[own.NO_ROOM]
+    monkeypatch.setattr(line_sounds, "CAP_BYTES", 9000)
+    assert _press(ids[ONE])["found"] and len([c for c in calls if c[0] == "sound"]) == 3
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_title_of_nows_whose_file_is_away_keeps_its_sound_and_is_not_asked_for(monkeypatch, language):
+    """Its drive asleep, or its file moved: it still stands in NOW and comes back, so its sound isn't let go for another
+    title's and downloaded again."""
+    ids = _library(language, [(ONE, "now"), (TWO, "now")])
+    calls = _ytdlp(monkeypatch)
+    now = dict(ON, target_language=language)
+    assert _attempt(now) == own.FETCHED
+    _written(language, "UPDATE items SET availability = 'missing' WHERE id = ?", ids[ONE])
+    monkeypatch.setattr(line_sounds, "CAP_BYTES", own.ROOM_S + 1000)
+    assert _attempt(now) == own.FULL and line_sounds.path_of(language, ONE)
+    os.remove(line_sounds.path_of(language, ONE))
+    assert [v for _p, v in own.wanted(language)[0]] == [TWO] and len([c for c in calls if c[0] == "sound"]) == 1
+
+
+def test_a_video_twice_in_now_is_still_fetched_when_its_first_file_is_away():
+    ids = _library("ja", [(ONE, "now"), (TWO, "now")])
+    _written("ja", "UPDATE items SET availability = 'missing' WHERE id = ?", ids[ONE])
+    _written("ja", "UPDATE items SET rel_path = replace(rel_path, ?, ?) WHERE id = ?", TWO, ONE, ids[TWO])
+    assert [v for _p, v in own.wanted("ja")[0]] == [ONE]
 
 
 def test_an_empty_library_or_none_is_nothing_to_do():

@@ -353,7 +353,7 @@ class Packer:
                              ("starts", np.minimum(starts, STARTS_PAST))):
             lines[name] = values
         first = len(self._gat)
-        at = len(self._cow) + np.cumsum(group_sizes) - group_sizes
+        at = len(self._cow) + np.cumsum(group_sizes, dtype=np.int64) - group_sizes
         self._gat.frombytes(at.astype(np.int32).tobytes())
         self._cow.frombytes(np.asarray(cowords, np.int32).tobytes())
         self._grp.frombytes((np.asarray(groups) + first).astype(np.int32).tobytes())

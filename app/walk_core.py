@@ -165,7 +165,7 @@ class Core:
                             keep[gone] = False
                             out[1] = out[1][np.repeat(keep, lengths)]
                             lengths[gone] = 0
-                            out[0] = np.concatenate([[0], np.cumsum(lengths)]).astype(np.int32)
+                            out[0] = np.concatenate([[0], np.cumsum(lengths, dtype=np.int64)]).astype(np.int32)
                     return out
         except Exception:
             pass                        # read as tokens: the store's own error, if any, raised there
@@ -413,8 +413,8 @@ class Core:
         np = self.np
         lists = [of(k) for k in kids.tolist()]
         sizes = np.fromiter(map(len, lists), np.int64, len(lists))
-        return np.repeat(np.arange(len(lists)), sizes), np.fromiter(chain.from_iterable(lists), np.int64,
-                                                                    int(sizes.sum()))
+        return (np.repeat(np.arange(len(lists), dtype=np.int64), sizes),
+                np.fromiter(chain.from_iterable(lists), np.int64, int(sizes.sum())))
 
     def walk_batch(self, b, src_of, rows=None):
         """One batch walked: its candidate lines put in the table, every use kept in `uses` / `phrase_uses`, and what
@@ -463,7 +463,7 @@ class Core:
         new = np.ones(n_hot, bool)
         new[1:] = ordered[1:] != ordered[:-1]
         heads = np.flatnonzero(new)
-        pair, group = ordered[heads], np.cumsum(new) - 1
+        pair, group = ordered[heads], np.cumsum(new, dtype=np.int64) - 1
         u = unknown[order]
         n_unknown = np.add.reduceat(u, heads, dtype=np.int64) if n_hot else np.zeros(0, np.int64)
         left, survives = n_unknown, unknown
@@ -480,7 +480,7 @@ class Core:
                     gone[at[hit]] = n_taken[hit]
                     left = np.maximum(n_unknown - gone, 0)
                     # the first uses of the word in the sentence are its phrase's
-                    nth = np.cumsum(u)
+                    nth = np.cumsum(u, dtype=np.int64)
                     nth = nth - (nth[heads] - u[heads])[group]
                     survives = np.empty(n_hot, bool)
                     survives[order] = u & (nth > gone[group])
@@ -497,7 +497,7 @@ class Core:
             to_learn = np.unique(np.concatenate([to_learn, (pair_s[any_rare][which] << 32) | units]))
         learn_s, learn_k = to_learn >> 32, to_learn & _LOW
         n_learn = np.bincount(learn_s, minlength=S)
-        learn_at = np.concatenate([[0], np.cumsum(n_learn)])
+        learn_at = np.concatenate([[0], np.cumsum(n_learn, dtype=np.int64)])
 
         # 5. The words each sentence can be an example for
         if counting:
@@ -586,8 +586,8 @@ class Core:
             first = [(words[x:y], uses[x:y]) for x, y in zip(ends, ends[1:])]
         else:
             ends = starts[b.base]
-            counted = np.concatenate([[0], np.cumsum(cls >= W_KNOWN)])
-            as_known = np.concatenate([[0], np.cumsum((cls >= W_KNOWN) & (cls <= W_NAMED))])
+            counted = np.concatenate([[0], np.cumsum(cls >= W_KNOWN, dtype=np.int64)])
+            as_known = np.concatenate([[0], np.cumsum((cls >= W_KNOWN) & (cls <= W_NAMED), dtype=np.int64)])
             holds = np.flatnonzero(counted[starts[1:]] > counted[starts[:-1]])
             totals, knowns = np.diff(counted[ends]).tolist(), np.diff(as_known[ends]).tolist()
             first = [self._first(kid[x:y]) for x, y in zip(ends.tolist(), ends[1:].tolist())]
@@ -641,7 +641,7 @@ class Core:
                     spelled = r.unlisted[key] = Counter()
                 spelled[walk.token(int(b.ids[t]))[3]] += 1
         if self.cover is not None:
-            self._cover(learn_s, learn_k, np.cumsum(np.bincount(file_of[unclear], minlength=F)))
+            self._cover(learn_s, learn_k, np.cumsum(np.bincount(file_of[unclear], minlength=F), dtype=np.int64))
         return out
 
     def can_be_rows(self):
@@ -793,7 +793,7 @@ class Core:
         here = int((by_token if b.recounted is None else by_token | b.recounted)[groups].sum())
         self.counted[0] += len(groups) - here
         self.counted[1] += here
-        group_of = np.cumsum(used) - 1
+        group_of = np.cumsum(used, dtype=np.int64) - 1
         line_group = group_of[line_s]
         sizes = n_learn[groups]
         cow = learn_k[np.repeat(learn_at[groups], sizes) + _within(np, sizes)]
@@ -815,7 +815,7 @@ class Core:
         phrases = np.zeros(0, np.int64)
         if len(mi):
             per = np.bincount(ms, minlength=len(n_learn))
-            first = np.concatenate([[0], np.cumsum(per)])
+            first = np.concatenate([[0], np.cumsum(per, dtype=np.int64)])
             n_phrases = per[line_s]
             phrases = mi[np.repeat(first[line_s], n_phrases) + _within(np, n_phrases)]
             if len(shown):
@@ -847,7 +847,7 @@ class Core:
 def _within(np, sizes):
     """0, 1, … for each of `sizes`, one after another."""
     total = int(sizes.sum())
-    return np.arange(total) - np.repeat(np.cumsum(sizes) - sizes, sizes)
+    return np.arange(total, dtype=np.int64) - np.repeat(np.cumsum(sizes, dtype=np.int64) - sizes, sizes)
 
 
 class MarkedTokens:
@@ -880,7 +880,7 @@ class Uses:
         del parts
         self.order = np.argsort(words, kind="stable").astype(np.int32 if len(words) < 1 << 31 else np.int64)
         self.counts = np.bincount(words, minlength=n_words)
-        self.at = np.concatenate([[0], np.cumsum(self.counts)])
+        self.at = np.concatenate([[0], np.cumsum(self.counts, dtype=np.int64)])
         self.files, self.types, self.word = files[self.order], types[self.order], words[self.order]
         met = np.flatnonzero(self.counts)
         self.met = met[np.argsort(self.order[self.at[met]])]
@@ -953,7 +953,7 @@ class Uses:
         by_place = np.argsort(self.order[heads])
         heads, counts = heads[by_place], counts[by_place]
         words, uses = self.word[heads].tolist(), counts.tolist()
-        ends = np.searchsorted(self.files[heads], np.arange(n_files + 1), side="right").tolist()
+        ends = np.searchsorted(self.files[heads], np.arange(n_files + 1, dtype=np.int64), side="right").tolist()
         return [(words[a:b], uses[a:b]) for a, b in zip([0] + ends[:-1], ends)]
 
     def met_as(self, word, file, spelled):
@@ -1018,7 +1018,9 @@ class FilesRead:
         none = np.zeros(0, np.int64)
         kids = np.concatenate([held[0] for held, *_rest in files] or [none])
         uses = np.concatenate([held[1] for held, *_rest in files] or [none]).astype(np.int64)
-        of_file = np.repeat(np.arange(n), np.fromiter((len(held[0]) for held, *_rest in files), np.int64, n))
+        # (64 bits said out loud here and below: numpy 1 makes an arange of 32 on Windows, and `<< 32` empties it)
+        of_file = np.repeat(np.arange(n, dtype=np.int64),
+                            np.fromiter((len(held[0]) for held, *_rest in files), np.int64, n))
 
         def by_file(values, of):
             return np.rint(np.bincount(of, weights=values, minlength=n)).astype(np.int64)
@@ -1044,7 +1046,7 @@ class FilesRead:
             lemma, held = keys[k][0], siblings[f]
             held[lemma] = held.get(lemma, 0) + count
         listed = np.flatnonzero(rows >= 0)
-        ends = np.arange(n + 1)
+        ends = np.arange(n + 1, dtype=np.int64)
         token_ends = (2 * np.searchsorted(of_file[listed], ends)).tolist()
         self.ends = np.searchsorted(of_file, ends).tolist()
         self.kids, self.uses, self.of_file, self.free = kids, uses, of_file, free

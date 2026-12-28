@@ -144,7 +144,8 @@ class Reader:
         np = self.np
         lo, hi = b.starts[asked], b.starts[asked + 1]
         sizes = hi - lo
-        ids = b.ids[np.repeat(lo - (np.cumsum(sizes) - sizes), sizes) + np.arange(int(sizes.sum()))]
+        ids = b.ids[np.repeat(lo - (np.cumsum(sizes, dtype=np.int64) - sizes), sizes)
+                    + np.arange(int(sizes.sum()), dtype=np.int64)]
         store, own = self.said
         walk, more = b.walk, []
         if len(store) < len(walk.types) or len(own) < len(walk.own):

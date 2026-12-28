@@ -386,10 +386,17 @@ import atexit, importlib.machinery, json, os, sys
 _seen = {"read": 0, "with_words": 0}
 class _Spy:
     def find_spec(self, name, path=None, target=None):
-        if name != "app.token_index":
+        a_word = name == "app.walk_core" and os.environ.get("WALK_A_WORD")
+        if name != "app.token_index" and not a_word:
             return None
         spec = importlib.machinery.PathFinder.find_spec(name, path)
         run = spec.loader.exec_module
+        if a_word:
+            def off(module):
+                run(module)
+                module.ON = False
+            spec.loader.exec_module = off
+            return spec
         def exec_module(module):
             run(module)
             real = module.Store.file_ids
@@ -425,8 +432,15 @@ def test_with_workers_the_walk_never_decodes_the_line_words_and_alone_it_uses_th
     spy = tmp_path / "spy"
     spy.mkdir()
     (spy / "sitecustomize.py").write_text(_WORDS_SPY % str(spy), encoding="utf-8")
-    proc = _analyzer("ja", env={"PYTHONHASHSEED": "0", "SURASURA_FORCE_RUN": "1",
-                                "PYTHONPATH": str(spy) + os.pathsep + h.PROJECT_ROOT})
+    env = {"PYTHONHASHSEED": "0", "SURASURA_FORCE_RUN": "1", "PYTHONPATH": str(spy) + os.pathsep + h.PROJECT_ROOT}
+    # as it ships, the walk on arrays counts the lines itself: it starts no worker, asked for or not
+    shipped = _analyzer("ja", env=env)
+    log = shipped.stdout.decode("utf-8", "replace")
+    assert shipped.returncode == 0 and "Saved the sentence table" in log, log[-3000:]
+    assert "Sentence table: the lines' words in" not in log
+    for left in spy.glob("*.json"):
+        left.unlink()
+    proc = _analyzer("ja", env={**env, "WALK_A_WORD": "1"})     # the walk a word at a time, the workers' own
     log = proc.stdout.decode("utf-8", "replace")
     assert proc.returncode == 0, log[-3000:]
     assert ("Sentence table: the lines' words in 2 processes." in log) == bool(workers)

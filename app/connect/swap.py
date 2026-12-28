@@ -383,6 +383,18 @@ def pressed(row):
     return bool(row.get("line_id")) and (row.get("by") in (BY_JOURNEY, BY_ADD_NOW, BY_CHOSEN) or bool(row.get("page_line")))
 
 
+def after_failed(ledger, job):
+    """What the swap whose `job` just failed does next (`look`'s own rule, not run yet) -> "other": another line;
+    "same": the learner's own line again at a later look; "none": TRIES of them tried."""
+    got = ledger.conn.execute("SELECT * FROM swaps WHERE job_id = ? ORDER BY id DESC LIMIT 1", (job["id"],))
+    row = got.fetchone()
+    row = dict(zip([d[0] for d in got.description], row)) if row is not None else {}
+    tried = (json.loads(row["tried"]) if row.get("tried") else []) + [job["item_id"]]
+    if pressed(row):
+        return "same" if tried.count(job["item_id"]) < TRIES else "none"
+    return "other" if len(tried) < TRIES else "none"
+
+
 def _same_word(a, b):
     """Two swaps of one word: the same lemma, and the same reading where both say one (生 なま is not 生 せい), in
     either kana (a reading Swap read from the old line is the tokenizer's katakana: SWAP-FIX)."""

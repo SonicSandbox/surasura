@@ -234,9 +234,23 @@ def test_a_swap_failed_twice_names_its_word_and_the_next_episode_in_needs_you(le
     [need] = [n for n in ledger.needs(lang) if n["job_id"] == row["job_id"]]
     title = steps.title(lang, job) or "An episode"
     assert need["kind"] == "mine-failed", "Try again stays the row's way on"
-    assert need["say"] == runner.SWAP_FAILED_SAY.format(title=title, whose=f"{word}'s" if named else "Its")
-    assert ("⇄ " + word + "'s new sentence" in need["say"]) is named and "another episode is tried next" in need["say"]
-    assert "Anki Miner stopped twice" not in need["say"]
+    assert need["say"] == runner.SWAP_FAILED_SAY.format(
+        title=title, whose=f"「{word}」's" if named else "its", next=runner.SWAP_NEXT["other"])
+    assert (word in need["say"]) is named and "episode" not in need["say"]
+
+
+@pytest.mark.parametrize("by, line_id, tried, after", [
+    ("flag", None, [], "other"), ("flag", None, [1, 2], "none"), ("journey", "7:1000", [], "same"),
+    ("journey", "7:1000", ["it", "it"], "none")])
+def test_what_a_failed_swap_says_comes_next_is_what_the_swap_does(ledger, tmp_path, monkeypatch, by, line_id, tried,
+                                                                  after):
+    """Why: *another episode is tried next* was said of a line the learner had pressed, which never gives way to
+    another, and of a swap that had tried all it may."""
+    row = _simple_swap(ledger, "ja", _card(Anki(), "ja"), monkeypatch)
+    item = ledger.job_by_id(row["job_id"])["item_id"]
+    swap._set(ledger, row["id"], by=getattr(swap, "BY_JOURNEY") if by == "journey" else row["by"], line_id=line_id,
+              tried=json.dumps([item if t == "it" else t for t in tried]))
+    assert swap.after_failed(ledger, ledger.job_by_id(row["job_id"])) == after
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])

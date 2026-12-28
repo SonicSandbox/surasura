@@ -146,9 +146,11 @@ PARTIAL_NEED = "audiobook-partial"
 MINE_FAILED = "Anki Miner stopped twice while making its cards"
 MINE_FAILED_SAY = ("{title}: Anki Miner stopped twice while making its cards. Try again makes the rest; the cards "
                    "it made are kept.")
-# … and a swap's (UKAI-FOLLOW item 4, PROVISIONAL words): one word's new sentence, never made — the swap asks another
-# episode's line by itself (`swap.look`); "Its" when the pick kept no word
-SWAP_FAILED_SAY = "{title}: ⇄ {whose} new sentence couldn't be made twice: another episode is tried next."
+# … and a swap's (UKAI-FOLLOW item 4, PROVISIONAL words): one word's new sentence, never made, and what the swap does
+# next by itself (`swap.after_failed`): another line, the learner's own again (never another in its place), or nothing
+SWAP_FAILED_SAY = "{title}: ⇄ Anki Miner stopped twice on {whose} new sentence. {next}"
+SWAP_NEXT = {"other": "Another line is tried next.", "same": "It is tried again later.",
+             "none": "No other line is tried for now."}
 # … and when its runs failed for some words alone (`ALONE`, below): which words, and Anki Miner's own words for why
 # (Anki's *cannot create note …* in the field; a clip ffmpeg couldn't cut reads the same way: review r3 N1). Michi-RM3:
 # its own *Needs you* kind (MINE_REFUSED: *Skip this word* beside *Try again*, `actions.skip_refused`); and when Anki's
@@ -3786,7 +3788,7 @@ def _fail_mining(steps, ledger, lang, job, record=True):
     Needs you; nothing is tried a third time."""
     _record_end(steps, ledger, lang, job, record)
     ledger.set_state(job["id"], "failed", reason=MINE_FAILED)
-    title = steps.title(lang, job) or "An episode"
+    title = _place_name(steps, lang, job)
     alone = _alone(ledger, job["id"]) or {}
     said, refused = alone.get("said"), set(alone.get("words") or ())
     words = [w["word"] for w in (ledger.picked(job["id"]) or {}).get("words") or ()
@@ -3797,13 +3799,21 @@ def _fail_mining(steps, ledger, lang, job, record=True):
                                       hint=CLOZE_HINT if UNKNOWN_REASON in str(said) else "")
         kind = MINE_REFUSED
     elif job.get("kind") == SWAP:     # one word's new sentence: its swap tries another episode next
+        from app.connect import swap
         first = next(iter((ledger.picked(job["id"]) or {}).get("words") or ()), None)
-        whose = f"{first['word']}'s" if first else "Its"
-        say, kind = SWAP_FAILED_SAY.format(title=title, whose=whose), "mine-failed"
+        whose = f"「{first['word']}」's" if first else "its"
+        say, kind = SWAP_FAILED_SAY.format(title=title, whose=whose,
+                                           next=SWAP_NEXT[swap.after_failed(ledger, job)]), "mine-failed"
     else:
         say, kind = MINE_FAILED_SAY.format(title=title), "mine-failed"
     _failed_need(ledger, lang, job, kind, say)
     raise _Finished("failed")
+
+
+def _place_name(steps, lang, job):
+    """What a failed job's line calls its item: a book's title and part (`Steps.book_part`), else its title."""
+    book_part = getattr(steps, "book_part", None)
+    return (book_part(lang, job) if book_part is not None else None) or steps.title(lang, job) or "An episode"
 
 
 def _record_end(steps, ledger, lang, job, record):
@@ -3886,7 +3896,7 @@ def _crashed(steps, ledger, lang, job, e, store_now):
         if _started(ledger, jid) and not _crash_end_recorded(steps, ledger, lang, job, store_now):
             return False
         try:
-            title = steps.title(lang, job) or "An episode"
+            title = _place_name(steps, lang, job)
         except Exception:
             title = "An episode"
         ledger.set_state(jid, "failed", reason=CRASH_FAILED)
@@ -4523,6 +4533,15 @@ class Steps:
             return None                     # a title only names the episode in a message
         entry = item.get("entry") or {}
         return entry.get("title") or (os.path.basename(item.get("rel_path") or "") or None)
+
+    def book_part(self, lang, job):
+        """`library.book_part` of the job's item; None for another kind, or while the library can't be read."""
+        from app.connect import library
+        try:
+            with self._open(lang) as store:
+                return library.book_part(store, job["item_id"])
+        except (Wait, Needs):
+            return None
 
     def pairing(self, lang, job):
         """The item's pairing; a busy store is a Wait, never "no pairing" (adversary P2.4-A #10)."""

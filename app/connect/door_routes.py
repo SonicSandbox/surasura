@@ -649,9 +649,11 @@ def clip_route(body, app):
     {lang, line_ids, ahead: true} -> {ahead: n}: the page idle on a word asks its shown lines of the open episode cut
     before they are pressed (`clips.ahead`; answered at once — the one ask that doesn't stop a cut ahead,
     `journey_door._route`). Refused in the clip's own words (Connect off, Anki Miner absent or too old, no time in its
-    file, gone, the video not on this PC, Anki Miner couldn't); the store busy is `busy`, as above."""
+    file, gone, the video not on this PC, Anki Miner couldn't); the store busy is `busy`, as above, and a damaged
+    library names *Repair*, in ▷'s own words (`play.unread`)."""
     from app import door, settings_manager
     from app.connect import clips, runner
+    from app.services import play
     lang = body.get("lang")
     if lang not in LANGS:
         raise door.RouteError(NOT_READ, "refused")
@@ -668,9 +670,10 @@ def clip_route(body, app):
     try:
         path = clips.cut(lang, line_id, settings=settings, steps=steps)
     except clips.Refused as e:
-        if any(busy):
-            raise door.RouteError(BUSY, "busy") from None
-        raise door.RouteError(e.message, e.kind) from None
+        said, kind = (BUSY, "busy") if any(busy) else (e.message, e.kind)
+        if kind in ("busy", "gone"):        # (a damaged library's line reads as gone too: `swap.line_cue`)
+            raise play.unread(lang, said, kind) from None
+        raise door.RouteError(said, kind) from None
     url = door.serve_file(path, clips.kind(path))
     if url is None:
         raise door.RouteError("Surasura is closing.", "closed")

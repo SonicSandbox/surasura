@@ -247,7 +247,7 @@ class BrowserSteps(FakeSteps):
         return super().mine(lang, job, picked, words, attempt)
 
     def drop_browser(self, job):
-        browser.drop(job["id"])
+        runner.Steps.drop_browser(self, dict(job, language=self.language))
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
@@ -283,6 +283,9 @@ def test_a_netflix_episodes_cards_are_made_from_the_clips_ukai_posts(ukai_door, 
         assert on_disk, "the clip is there while Anki Miner cuts it"
         assert any(t == cues[at][2] for _s, _e, t in clip_cues), "its own subtitle holds the word's line"
     assert not os.path.exists(browser.place(job["id"])), "its folder gone once the cards are made"
+    from app import line_sounds                             # LINE-SOUND 2: each card's line plays from what was recorded
+    kept = line_sounds.recorded(steps.transcript, language, [cues[at][2] for _w, _r, at in WORDS[language]])
+    assert all(k is not None and os.path.isfile(k[0]) and 0 <= k[1] < k[2] for k in kept), kept
     assert ("download", 1) in steps.log and not [e for e in steps.log if e[0] == "fetch"]
 
 

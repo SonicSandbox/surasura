@@ -517,14 +517,16 @@ def test_a_page_no_one_can_read_is_tried_once_on_a_computer_with_no_graphics_car
     assert _read(_page_folder(os.path.join(src, VOLUME)))["pages_failed"] == 2 and len(fake.calls("ocr")) == 1
 
 
-@pytest.mark.parametrize("crash, got", [("once", {"done": True, "pages": 45, "pages_failed": 0}),
-                                        ("always", {"failed": manga_pages.CRASHED})])
-def test_a_page_reader_that_crashes_is_started_once_more_and_said_in_plain_words(lib, fake, tmp_path, crash, got):
-    """Why (seen once in five real reads): mokuro crashed at a page it reads the next time; the line named an exit code."""
+@pytest.mark.parametrize("crash, got, starts", [(3, {"done": True, "pages": 45, "pages_failed": 0}, 4),
+                                                ("always", {"failed": manga_pages.CRASHED}, 2)])
+def test_a_page_reader_that_crashes_goes_on_while_it_gains_pages_and_is_said_in_plain_words(
+        lib, fake, tmp_path, crash, got, starts):
+    """Why (seen twice in 32 pages): mokuro crashed at a page it reads the next time, so a long volume meets several; the
+    line named an exit code."""
     _store, _d, src = lib()
     fake.set(ocr={"installed": True, "crash": crash,
                   "volumes": {"x": {"text": _text("ja", tmp_path), "pages": 45, "pages_failed": 0}}})
-    assert _read(_page_folder(os.path.join(src, VOLUME))) == got and len(fake.calls("ocr")) == 2
+    assert _read(_page_folder(os.path.join(src, VOLUME))) == got and len(fake.calls("ocr")) == starts
 
 
 def test_a_reading_with_no_page_in_it_is_never_brought_in(lib, fake):

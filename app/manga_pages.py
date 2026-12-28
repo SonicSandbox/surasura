@@ -572,14 +572,17 @@ def _read(language, volume, settings, stop, on_progress, path, yes, on_install, 
         with open(job_path, "w", encoding="utf-8") as f:
             json.dump(job, f, ensure_ascii=False)
 
-        def ask(again=True):
+        def ask(idle=0):
+            had = _held(copy)
             said = _run(miner[0], ["ocr", job_path], os.path.join(run_dir, "verdict.json"), over,
                         lambda: anki_miner.cancel(run_dir, run_id), poll, READ_TIMEOUT, bind=True,
                         env=None if card else NO_CARD)
             run = next((r for r in said.get("runs") or () if isinstance(r, dict) and r.get("run_id") == run_id), None)
-            if again and _crashed((run or said).get("message")) and not over():
-                log.warning("mokuro crashed at %s: once more, from the pages it read", volume)
-                return ask(again=False)
+            if _crashed((run or said).get("message")) and not over():       # again while each start reads some, else once
+                idle = idle + 1 if _held(copy) == had else 0
+                log.warning("mokuro crashed at %s, %s pages read", volume, _held(copy))
+                if idle < 2:
+                    return ask(idle)
             return said, run
         held = _held(copy)
         verdict, run = ask()

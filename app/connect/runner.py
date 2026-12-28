@@ -5039,7 +5039,7 @@ class Steps:
         holds = verbs._results_language()
         if WAIT_FOR_OTHER_LIST and holds and holds != lang:
             raise Wait(OTHER_LIST.format(LANGUAGE_NAMES.get(holds, holds)))
-        ns = SimpleNamespace(lang=lang, wait=WAIT_S, full=False, force=False)
+        ns = SimpleNamespace(lang=lang, wait=WAIT_S, full=False, force=False, through=False)
         if _circle_paused(self, "anki"):
             # Kantan-G: Anki's circle paused — no session sync, no known-words sync (mining's own writes still sync
             # first, S1: a write never goes over a review made on the phone); the words known so far are the run's

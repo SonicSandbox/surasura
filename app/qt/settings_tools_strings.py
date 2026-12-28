@@ -27,6 +27,7 @@ TOOLS = {
     "ai_voice": ("AI voice", "", "Voices silent cards"),
     "youtube": ("YouTube", "", "A video’s subtitles"),
     "tsubasa": ("tsubasa", "", "Times your subtitles"),
+    "torii": ("Torii", "", "Your cards, Anki closed"),
 }
 GLYPHS = {"card_order": "順", "backfill": "補", "ai_voice": "彩"}     # a small tile's glyph (YouTube: its play mark)
 BETA = "Beta"                                                       # AI voice's tag on its tile
@@ -36,13 +37,15 @@ BETA_TAGGED = ("ai_voice",)
 STATES = {
     "on": "On", "off": "Off", "by_itself": "By itself", "on_press": "On a press", "installed": "Installed",
     "get": "Get", "version": "{value}", "pair": "Pair it", "paired": "Paired", "ready": "Ready",
-    "not_found": "Not found",
+    "not_found": "Not found", "reads": "Reads only",
 }
 # A tile's tooltip: what a press does (an open tile: shuts it); tsubasa's opens nothing (r2: its hover says so)
 TILE_TIP = "{name}: {state}\n• Opens its settings"
 TILE_TIP_OPEN = "{name}: {state}\n• Shuts it"
 TILE_TIP_PLAIN = "{name}: {state}"
 TSUBASA_TIP = "tsubasa: {state}\nShips inside Surasura. Nothing to set."
+TORII_TIP = "Torii: {state}\nSurasura reads your known words and new cards through it while Anki is closed.\nIt never writes there."
+NOTHING_TO_SET_TORII = "Used by itself while Anki is closed. Nothing to set."
 NOTHING_TO_SET = "Ships inside Surasura. Nothing to set."   # tsubasa's line when a search finds it
 STATE_UNKNOWN = "…"
 

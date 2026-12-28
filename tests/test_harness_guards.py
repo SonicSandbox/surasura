@@ -757,16 +757,144 @@ def test_every_child_a_test_starts_meets_the_anki_port_closed_and_this_process_k
     assert set(shell.stdout.strip().split(",")) == {str(p) for p in harness_guards.ANKI_PORTS}, shell.stdout
     own = subprocess.run(["cmd", "/c", f"echo %{closed}%"], capture_output=True, text=True,
                          env=dict(os.environ, **{closed: "9"}))         # a test that names its own: kept
-    assert own.stdout.strip() == "9", own.stdout
+    assert own.stdout.strip() == "9,8770", own.stdout                   # (and the service's port, always)
 
 
 @pytest.mark.anki_port
 @pytest.mark.skipif(sys.platform != "win32", reason="the children's environment is set where Windows starts them")
 def test_a_marked_tests_child_meets_the_anki_port_as_it_is():
     # Why: the live drills (DevTest only, under the anki lock) start children that must reach Anki. A wrong answer:
-    # every drill's child meeting "Anki closed".
+    # every drill's child meeting "Anki closed" — or one reaching the service beside it, which no profile check guards.
     shell = subprocess.run(["cmd", "/c", "echo [%SURASURA_ANKI_CLOSED%]"], capture_output=True, text=True)
-    assert shell.stdout.strip() == "[%SURASURA_ANKI_CLOSED%]", shell.stdout     # cmd leaves an unset name as typed
+    assert shell.stdout.strip() == "[8770]", shell.stdout
+
+
+# --- No test reaches a local AnkiConnect-compatible service (port 8770) -------------------------------------------- #
+# It answers from the user's own collection with Anki shut, and takes writes. A stand-in listens on the very port here,
+# so every line below shows what would have reached a real one. (Another run's stand-in on the port is waited for; the
+# port still taken after that, by a real one say: the test is skipped before anything is tried.)
+_ASK = ("import os, sys, urllib.request\n"
+        "from app import anki_connect\n"
+        "try:\n    print(anki_connect.invoke('version', 'http://127.0.0.1:8770', timeout=5))\n"
+        "except anki_connect.AnkiError as e:\n    print(e.kind, '|', e)\n")
+
+
+@pytest.fixture
+def service():
+    """A stand-in on port 8770 that answers as AnkiConnect does -> what reached it."""
+    import http.server
+    got = []
+
+    class Answer(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            got.append(self.rfile.read(int(self.headers["Content-Length"])))
+            body = b'{"result": 6, "error": null}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    class Server(http.server.ThreadingHTTPServer):
+        allow_reuse_address = False
+
+        def process_request(self, request, address):
+            got.append(address)                         # a connection alone, too
+            super().process_request(request, address)
+    made = []
+
+    def ours():
+        try:
+            made.append(Server(("127.0.0.1", 8770), Answer))
+        except OSError:
+            return False
+        return True
+    if not _wait_for(ours, 60):
+        pytest.skip("port 8770 is taken on this machine")
+    server = made[0]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield got
+    server.shutdown()
+    server.server_close()
+
+
+def _knock_everywhere():
+    import socket
+    from app import anki_connect
+    with pytest.raises(anki_connect.AnkiError) as closed:
+        anki_connect.invoke("version", "http://127.0.0.1:8770")
+    assert closed.value.kind == "offline"
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        assert s.connect_ex(("127.0.0.1", 8770)) != 0
+
+
+def test_nothing_of_a_tests_own_process_reaches_the_service(service):
+    _knock_everywhere()
+    assert service == []
+    tries = harness_guards._claim_anki_tries()
+    assert len(_on(8770, tries)) == 2, tries                    # named, so the test that forgot its stand-in is red
+
+
+@pytest.mark.anki_port
+def test_a_marked_test_may_reach_anki_but_never_the_service(service):
+    _knock_everywhere()
+    assert service == []
+    assert len(harness_guards._claim_anki_tries()) == 2
+
+
+def _ask_from_a_child(**env):
+    child = subprocess.run([sys.executable, "-c", _ASK], cwd=PROJECT, capture_output=True, timeout=120,
+                           env=dict(os.environ, PYTHONPATH=PROJECT, PYTHONIOENCODING="utf-8", **env))
+    return child.stdout.decode("utf-8", "replace") + child.stderr.decode("utf-8", "replace")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the children's environment is set where Windows starts them")
+@pytest.mark.parametrize("env", [{}, {"SURASURA_ANKI_CLOSED": "9"}, {"SURASURA_ANKI_CLOSED": ""}])
+def test_no_child_of_a_test_reaches_the_service(service, env):
+    said = _ask_from_a_child(**env)
+    assert said.startswith("offline |") and "SURASURA_ANKI_CLOSED" in said, said
+    assert service == []
+
+
+@pytest.mark.anki_port
+@pytest.mark.skipif(sys.platform != "win32", reason="the children's environment is set where Windows starts them")
+def test_no_child_of_a_marked_test_reaches_the_service(service):
+    said = _ask_from_a_child()
+    assert said.startswith("offline |") and "SURASURA_ANKI_CLOSED" in said, said
+    assert service == []
+
+
+@pytest.mark.parametrize("command", [
+    [r"C:\無い\Houseki\Torii\torii.exe", "serve"],
+    r'"C:\無い\Houseki\Torii\torii-engine.exe"',
+    [sys.executable, "-m", "torii", "serve"],
+    [sys.executable, "-I", "-m", "torii.host"],
+    [sys.executable, "-mtorii", "serve"],
+    ["cmd", "/c", r"C:\無い\Houseki\Torii\torii.exe", "serve"],
+    ["cmd", "/c", r'"C:\無い\Houseki\Torii\torii.exe" serve'],
+])
+def test_the_real_service_is_never_started_as_a_child(command, tmp_path):
+    # (fenced into this test's folder by its own switch besides: with the guard broken, one that is there opens nothing)
+    fenced = dict(os.environ, TORII_ONLY_UNDER=str(tmp_path), TORII_HOME=str(tmp_path))
+    done = subprocess.run(command, capture_output=True, env=fenced, timeout=60)
+    assert done.returncode == 0 and done.stderr == b"", "started as a Python that does nothing in its place"
+    missing, lines = _claimed(["a real Anki service started as a child "])
+    assert missing == [], lines
+
+
+def test_a_file_that_only_carries_the_name_is_started():
+    done = subprocess.run([sys.executable, "-c", "print('ok')", "torii.json"], capture_output=True, text=True)
+    assert done.stdout.strip() == "ok" and harness_guards._claim_opens() == [], done
+
+
+def test_a_stand_in_for_the_service_in_the_runs_temp_folder_is_started(tmp_path):
+    stand_in = tmp_path / "torii.cmd"
+    stand_in.write_text("@echo stand-in %1\n", encoding="ascii")
+    done = subprocess.run([str(stand_in), "serve"], capture_output=True, text=True)
+    assert done.stdout.strip() == "stand-in serve", done
+    assert harness_guards._claim_opens() == []
 
 
 def test_other_loopback_ports_stay_open():

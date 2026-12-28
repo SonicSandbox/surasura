@@ -1552,8 +1552,10 @@ def mine_batch(path, language, job, video, subtitle, words, mapping, profile_nam
     words `not_attempted` with the code in `run_error` while the others are made (the episode's own refused that way
     with cards made elsewhere: `refused`, the error, instead of raising it). A `reading` run (BOOK-CARD) makes the
     sentence card under the audio card (`runfile.config`'s `quiet`); Card sound makes it the audio card again once it
-    has sound (AUDIO-FILL)."""
-    from app import anki_connect, locks
+    has sound (AUDIO-FILL). Refused where `url` is Torii's: Anki Miner writes its cards itself, past Surasura's check."""
+    from app import anki_connect, locks, torii
+    if torii.at(url):
+        raise AnkiMinerError("refused", torii.ONLY_READS)
     try:
         # #BS0A1K: a Stop pressed while another writer holds Anki (Junban's reorder) ends the wait for it at once
         held = anki_connect.writer("Connect's mine step", wait=wait,

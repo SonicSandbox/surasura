@@ -4616,7 +4616,11 @@ class ShellWindow(QMainWindow):
             self._show_withdrawn(withdrawn)
         known = getattr(state, "known", None)
         self._known_road()
-        if d.known.set_known(known, strings.BAR_KNOWN_TIP):     # W3.1a: the known corner (repainted on a change only)
+        tip, read_at = strings.BAR_KNOWN_TIP, getattr(state, "read_at", None)
+        if read_at is not None and read_at[0] == state.language:     # Anki closed, your cards read all the same: when
+            tip = strings.BAR_KNOWN_AS_OF_TIP.format(
+                tip=tip, when=time.strftime(strings.ANKI_WHEN, time.localtime(read_at[1])))
+        if d.known.set_known(known, tip):                       # W3.1a: the known corner (repainted on a change only)
             d.paints[d.known] = d.paints.get(d.known, 0) + 1
         if not self.services.settings.get().get("anki_sync_auto"):
             key = "off"
@@ -4625,7 +4629,9 @@ class ShellWindow(QMainWindow):
         words = tip = ""
         if key is not None:
             words, tip = strings.BAR_ANKI[key], strings.BAR_ANKI_TIP[key]
-            if key == "synced" and getattr(state, "moved", None):
+            if key == "anki-closed" and read_at is not None and read_at[0] == state.language:
+                tip = strings.BAR_ANKI_TIP["anki-closed-read"]      # the sync didn't wait: only the re-order does
+            elif key == "synced" and getattr(state, "moved", None):
                 tip = strings.BAR_ANKI_TIP["synced-moved"].format(moved=strings.moved_words(state.moved))
             elif key == "failed":
                 tip = tip.format(message=state.message or "")

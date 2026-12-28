@@ -38,7 +38,7 @@ from app.qt import settings_frame as frame
 from app.qt import settings_tools_strings as T
 from app.qt.settings_page import HelpMark, Slab, _alive
 from app.services import press as press_service
-from app.services import tools_shelf, tools_space
+from app.services import tools_shelf, tools_space, window_idle
 from app.services.tools_shelf import APPS, AWAY, HERE, NEEDS, SMALL
 
 # Each tool's catalog rows (the `tools` chapter), in its panel in the catalog's order. A row of the chapter not named
@@ -65,7 +65,7 @@ UNSHOWN = ("anilist", "more_from_houseki")       # the chapter's rows no tool ho
 # A panel's door to the tool's own window, when it has one and no row of its own here (Backfill: its window)
 DOORS = {"backfill": "backfill"}
 ENDED = (press_service.DONE, press_service.FAILED)   # S15: a press that ended (an owner's remove: Space measures again)
-NO_PANEL = ("tsubasa",)                           # ships inside Surasura, nothing to set: its tile opens nothing
+NO_PANEL = ("tsubasa", "torii")                   # nothing to set: its tile opens nothing (tsubasa ships inside)
 LOGOS = {"anki_miner": "anki_miner", "hato": "hato", "ukai": "ukai", "piyo": "piyo", "tsubasa": "tsubasa"}
 
 
@@ -134,7 +134,7 @@ class Tile(QAbstractButton):
     def _describe(self):
         state = state_words(self.state) or T.STATE_UNKNOWN
         if self.tool in NO_PANEL:
-            tip = T.TSUBASA_TIP.format(state=state)
+            tip = (T.TORII_TIP if self.tool == "torii" else T.TSUBASA_TIP).format(state=state)
         else:
             tip = (T.TILE_TIP_OPEN if self.opened else T.TILE_TIP).format(name=self.name, state=state)
         if self.toolTip() != tip:
@@ -347,6 +347,10 @@ class Tile(QAbstractButton):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(ink)
             p.drawPath(tri)
+        elif self.tool == "torii":                       # its gate's outline, as the veiled tile draws it
+            p.setPen(QPen(ink, 1.0))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(gate_path(box.adjusted(_px(3), _px(3), -_px(3), -_px(3))))
         else:
             font = sc._font("settings-tile-name")
             p.setFont(font)
@@ -640,7 +644,7 @@ class Panel(QWidget):
         self.said = None
         self.extra = []                           # the panel's own lines (Ukai's sign and rows to come)
         if tool in NO_PANEL:                      # nothing to set: a search finds it by name, and this says why
-            self.said = QLabel(T.NOTHING_TO_SET, self)
+            self.said = QLabel(T.NOTHING_TO_SET_TORII if tool == "torii" else T.NOTHING_TO_SET, self)
             self.said.setObjectName("settingshint")
             self.said.setWordWrap(True)
             self.rows.addWidget(self.said)
@@ -1077,6 +1081,9 @@ class ToolsSlab(Slab):
         self.first_done = True
         bridge.run_in_worker(tsubasa_version, then=self._tsubasa,
                              failed=lambda info: applog.log("settings", f"tsubasa's version: {info[1]}"))
+        bridge.run_in_worker(torii_version, then=lambda version: self.set_fact("torii", version),
+                             failed=lambda info: applog.log("settings", f"Torii: {info[1]}"),
+                             tier=window_idle.T1)
         self._want_voices()
         self._hear_owners()
         self._want_space()
@@ -1359,6 +1366,13 @@ def tsubasa_version():
         return "" if fit_check.find_tsubasa() else False
     except Exception:                                     # noqa: BLE001 — a look that fails: not known
         return None
+
+
+def torii_version():
+    """(A worker.) Torii's version ("" when it names none), or None: not on this computer (`app/torii.find`)."""
+    from app import torii
+    entry = torii.find()
+    return entry["version"] if entry is not None else None
 
 
 def listening_voices():

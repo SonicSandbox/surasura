@@ -37,7 +37,7 @@ def _all_shown(page):
     wc.rest(300)
     _ukai(page, (None, 0))
     wc.rest()
-    assert all(slab.shelf[tool].shows for tool in slab.panels), {t: slab.shelf[t].shows for t in slab.panels}
+    assert [t for t in slab.panels if not slab.shelf[t].shows] == ["torii"]      # (no torii.json here: never shown)
     return slab
 
 
@@ -77,7 +77,7 @@ def test_each_tools_panel_opens_and_shuts_in_one_pass_making_nothing_and_paintin
     slab = _all_shown(page)
     wrong = []
     for tool, panel in slab.panels.items():
-        if tool == "tsubasa":                                     # (nothing to set: its tile opens nothing, below)
+        if tool in ("tsubasa", "torii"):                          # (nothing to set: its tile opens nothing, below)
             continue
         slab.open(tool)                                           # (shown once: what it reads is in, unmeasured)
         wc.rest(200)
@@ -131,7 +131,7 @@ def test_a_panels_rows_have_their_height_in_the_turn_it_opens(page):
         slab.open(None)
         wc.rest(60)
         slab.open(tool)
-        if tool == "tsubasa":                                     # (nothing to open)
+        if tool in ("tsubasa", "torii"):                          # (nothing to open)
             continue
         assert slab.opened == tool
         for row in panel.shown_rows():
@@ -142,11 +142,32 @@ def test_a_panels_rows_have_their_height_in_the_turn_it_opens(page):
     assert seen > 5 and not late, (seen, late)
 
 
-def test_tsubasas_tile_opens_nothing_and_lays_nothing_out(page):
+@pytest.mark.parametrize("tool", ["tsubasa", "torii"])
+def test_a_tile_with_nothing_to_set_opens_nothing_and_lays_nothing_out(page, tool):
     slab = _all_shown(page)
-    page.scroll.ensureWidgetVisible(slab.tiles["tsubasa"], 0, 150)
+    slab.set_fact("torii", "0.1.0" if tool == "torii" else None)
+    wc.rest(200)
+    page.scroll.ensureWidgetVisible(slab.tiles[tool], 0, 150)
     wc.pointer_away(page.scroll)
     with wc.measure(page) as w:
-        _click(slab.tiles["tsubasa"])
-    assert slab.panels["tsubasa"].isHidden() and w.hints == 0 and w.created == 0, w.report()
-    assert w.paints_outside(slab.tiles["tsubasa"]) == [], w.report()
+        _click(slab.tiles[tool])
+    assert slab.panels[tool].isHidden() and w.hints == 0 and w.created == 0, w.report()
+    assert w.paints_outside(slab.tiles[tool]) == [], w.report()
+    slab.set_fact("torii", None)
+
+
+@wc.counts("tools › torii", "open", "press")
+def test_a_search_shows_toriis_one_line_and_takes_it_away_making_nothing(page):
+    """Its tile opens nothing: its panel (one line, why there is nothing to set) stands only while a search names it."""
+    slab = _all_shown(page)
+    slab.set_fact("torii", "0.1.0")
+    page.search.edit.setText("Torii")                             # (once unmeasured: what a search builds is in)
+    wc.rest(200)
+    page.search.edit.setText("")
+    wc.rest(200)
+    for text, hidden in (("Torii", False), ("", True)):
+        with wc.measure(page) as w:
+            page.search.edit.setText(text)
+            wc.rest(200)
+        assert slab.panels["torii"].isHidden() is hidden and w.created == 0, w.report()
+    slab.set_fact("torii", None)

@@ -376,6 +376,7 @@ HELP_TIP = "Help for this screen.\n• Click: its help card."
 # The bottom bar's marks: statuses with tooltips (W3.3 makes them open Settings' sections).
 BAR_KNOWN = "{n:,} known"
 BAR_KNOWN_TIP = "The words you know: from Anki and your own known-words list"
+BAR_KNOWN_AS_OF_TIP = "{tip}\nAnki’s as of {when}, read while it’s closed"
 BAR_ANKI = {
     "syncing": "Anki: syncing…",
     "synced": "Anki ✓",
@@ -388,6 +389,7 @@ BAR_ANKI_TIP = {
     "synced": "Your known words are up to date with Anki",
     "synced-moved": "Known words are up to date with Anki: {moved}.",
     "anki-closed": "Anki isn't open: the sync and Anki's re-order wait until it is",
+    "anki-closed-read": "Anki isn't open: Anki's re-order waits until it is",      # its cards read all the same (read_at)
     "failed": "The last sync from Anki didn't finish: {message}",
     "off": "Known words aren't read from Anki by itself: automatic sync is off.",
 }

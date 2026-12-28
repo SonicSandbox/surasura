@@ -69,14 +69,16 @@ WHY_JUNBAN_GENERATE = "Generate ended, and Re-order after Generate is on"
 WHY_BACKLOG = "Generate reads Anki's new cards"
 LANGUAGES = {"ja": "Japanese", "zh": "Chinese"}
 
-State = namedtuple("State", "sync language added known message junban seq shows payoff withdrawn moved",
-                   defaults=(None, None, None, None))
+State = namedtuple("State", "sync language added known message junban seq shows payoff withdrawn moved read_at",
+                   defaults=(None, None, None, None, None))
 #   shows (Michi-C): the shows behind the backlog's last offer, as a short digest — a new one asks *Needs you* again
 #   payoff (Kyou-LR): the review loop's last sync that moved something — (language, sync id, known, swap, ignored) —
 #   the window's *From your phone* toast, once, with its Undo (`Automation.undo_payoff`)
 #   withdrawn (KNOWN-COUNT): the one-time pass that withdrew the rows of cards you suspended, swapped or edited —
 #   (language, its stamp, rows) — the window's toast, once, with its Undo (`Automation.undo_withdrawn`)
 #   moved (SYNC-PLUS-N): how far the last sync moved `known` (`anki_sync.moved_since_sync`), None: no number to say
+#   read_at (TORII-9A): (language, when) while the last sync read your cards with Anki closed (`app/torii.py`), else
+#   None: the known-words count's hover says *as of*; `sync` stays "anki-closed", since what waits for Anki still does
 # What `level` reads (IK-28): only a write of one of these reads the token store again for the bar's level chip — and
 # what the band previews behind Automatic's band read besides (BRIDGE-2): Ignore names' names, the phrase rows.
 LEVEL_KEYS = ("logic.selection", "logic.names_recurring", "logic.names_kanji", "logic.names_work_terms", "zh_script",
@@ -335,66 +337,77 @@ class AutoSync:
         """(The job's own thread.) The Tk `work()`'s order: the sync, then the same decks' new cards."""
         o = self._owner
         o.publish(sync=SYNCING, language=language, message=None)
-        result, closed, problem = None, False, None
+        result, closed, problem, port = None, False, None, None
         try:
-            from app import anki_connect, anki_sync
+            from app import anki_connect, anki_sync, torii
             url = anki_connect.address(settings)
-            if anki_connect.probe(url).get("ok"):
+            report = anki_connect.probe(url)
+            port = None if report.get("ok") else torii.ready(report, language)     # (Anki closed: read through Torii)
+            if report.get("ok") or port is not None:
                 # the one sync order: the studied words, the new cards (the report's backlog marks), then Known from
                 # Anki — your suspended / marked cards (laptop round 7 #43: the window's sync never read it)
-                result, _signal = anki_sync.sync_all(language, url, decks, fields, settings,
-                                                     include_suspended=suspended)
+                with anki_connect.through(port):
+                    result, _signal = anki_sync.sync_all(language, url, decks, fields, settings,
+                                                         include_suspended=suspended)
             else:
                 closed = True
         except Exception as e:
             problem = str(e)
             print(f"Anki sync skipped: {e}")
+        if port is not None and (result is None or result.error) and torii.stopped(port):    # Anki is closed, as
+            if result is not None:                                      # without it, and never a failure to show
+                print(f"Anki sync through Torii: {result.error}")
+            result, closed, problem = None, True, None
         failed = (result is None and not closed) or (result is not None and bool(result.error))
         try:                                        # its end told first, the job live meanwhile (Flake-F4: a forced
-            self.ended(result, language, closed, problem)     # sync in between started a second beside it)
+            self.ended(result, language, closed, problem, port)     # sync in between started a second beside it)
         finally:
             job.finish(ok=not failed, message=problem or (result.error if result is not None else None))
 
-    def ended(self, result, language, closed=False, problem=None):
+    def ended(self, result, language, closed=False, problem=None, port=None):
         """(The sync's own thread.) Every sync's end, automatic or by hand (`Automation.anki_synced`: the Anki window's
         *Sync now*, the setup wizard's first sync): the bar told, the 5-minute wait counted from now, and the result's
-        work (`result`) queued for the worker."""
+        work (`result`) queued for the worker. `port`: it read through Torii (`app/torii.py`) — Anki is closed all the
+        same, and the bar says so."""
         o = self._owner
         if result is not None or closed:
             self._last = o.clock()
+        synced, note = (SYNCED, None) if port is None else (CLOSED, "Anki is closed")
+        read_at = None if port is None else (language, time.time())
         if closed:
-            o.publish(sync=CLOSED, message="Anki is closed")
+            o.publish(sync=CLOSED, message="Anki is closed", read_at=None)
         elif result is None:
-            o.publish(sync=FAILED, message=problem)
+            o.publish(sync=FAILED, message=problem, read_at=None)
         elif result.error:
-            o.publish(sync=FAILED, message=result.error)
+            o.publish(sync=FAILED, message=result.error, read_at=None)
         elif language == o.language:
             loop = getattr(result, "loop", None)
             if loop:                                # your phone's moves: the toast's line, once (its sync id)
                 o.publish(payoff=(language, loop.get("sync"), loop.get("known", 0), loop.get("swap", 0),
                                   loop.get("ignored", 0)))
-            o.publish(sync=SYNCED, added=result.added, known=result.total_known, message=None,
-                      moved=getattr(result, "moved", None))
+            o.publish(sync=synced, added=result.added, known=result.total_known, message=note,
+                      moved=getattr(result, "moved", None), read_at=read_at)
             if language != o.language:          # switched as it was said: the open language's count, read after it
                 o.worker.put(o._read_known)
         else:
-            o.publish(sync=SYNCED, added=result.added, message=None, moved=None)     # its count is another language's (D31)
+            o.publish(sync=synced, added=result.added, message=note, moved=None, read_at=read_at)     # its count is another language's (D31)
         if not closed and result is not None and not result.error and getattr(result, "withdraw_undo", None):
             # the one-time pass, whichever language it read (it is made once): its toast, with its Undo
             o.publish(withdrawn=(language, result.withdraw_undo, result.withdrawn))
         if result is not None:
             o.worker.put(self.result, result, language)
             if not result.error:
-                o.worker.put(self.shows, language)      # after the bar heard it: never holds the sync or its Generate
+                o.worker.put(self.shows, language, port)      # after the bar heard it: never holds the sync or its Generate
 
-    def shows(self, language):
+    def shows(self, language, port=None):
         """(The worker.) The shows behind the backlog after a sync (`backlog_shows`): a new offer is published
-        (`State.shows`, a digest), so the window asks *Needs you* again."""
+        (`State.shows`, a digest), so the window asks *Needs you* again. `port`: the sync's, through Torii."""
         o = self._owner
         settings = o.settings_now()
         try:
             from app import anki_connect
-            record = backlog_shows(language, settings, anki_connect.address(settings))
+            with anki_connect.through(port):
+                record = backlog_shows(language, settings, anki_connect.address(settings))
         except Exception as e:
             print(f"Backlog shows: skipped ({e})")
             return
@@ -435,12 +448,15 @@ class AutoSync:
 
         def work(job):
             try:
-                from app import anki_connect, anki_sync
+                from app import anki_connect, anki_sync, torii
                 url = anki_connect.address(settings)
-                if anki_connect.probe(url).get("ok"):
+                report = anki_connect.probe(url)
+                port = None if report.get("ok") else torii.ready(report, language)      # (as `_work`)
+                if report.get("ok") or port is not None:
                     asked = (decks, fields)
                     while True:
-                        anki_sync.sync_backlog(language, url, *asked)
+                        with anki_connect.through(port):
+                            anki_sync.sync_backlog(language, url, *asked)
                         now = scope(o.settings_now())       # the decks changed while it read (a second click in
                         if now == asked:                    # the Anki window: `decks_changed` found this one
                             break                           # running): read again for them, so none is left unread

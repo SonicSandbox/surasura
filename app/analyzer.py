@@ -8687,44 +8687,8 @@ def main():
         print("Warning: No frequency lists found in User Files/")
         print("Expected format: frequency_list_{lang}_*.csv")
 
-    word_stats = defaultdict(lambda: {
-        "score": 0, "total_count": 0, "sources": set(),
-        "high_count": 0, "low_count": 0, "goal_count": 0,
-        # The shortlist (F7), in two parts: the best with at most plan_rules.PER_FILE from one file, and the best from
-        # any (plan_rules.shortlist joins them). Each candidate: (is_too_short, is_too_long, cost, unique_lrs, s_text,
-        # its source, its set phrases, the order-free key, its sentence number, the audio key).
-        "candidate_contexts": [],
-        "best_contexts": [],
-        "first_context": None,
-        "surface": "",
-        # How this word is actually SPELLED in the library, counted so the commonest wins. UniDic's
-        # lemma is a canonical headword that often nobody writes (有る for ある, スドウ for 須藤), and
-        # it is the wrong string to put on a card or in the report. Counting rather than last-wins
-        # because one stray spelling shouldn't rename the word.
-        "orths": Counter(),
-        # Every surface (inflected) form met, counted — becomes the report's `Forms` column so the
-        # Search tab can find 食べた under 食べる. `surface` above keeps only the last one seen.
-        "surfaces": Counter(),
-        "min_seq": float('inf'), # Track first appearance sequence index
-        # Reading-vs-listening inputs (see app/modality.py). spoken_count is how often the word
-        # was met in the user's OWN subtitle/YouTube files — evidence that beats the bundled
-        # estimate. series is the set of distinct works it appears in, which separates general
-        # vocabulary from one story's names and jargon.
-        "spoken_count": 0,
-        "series": set(),
-        # Best few candidates that come with audio, for the "guarantee an audio example" option.
-        # Only populated when that option is on, so it costs nothing otherwise.
-        "audio_contexts": [],
-    })
-    
     words_skipped_i_plus_one = 0 # Track skips explicitly for visibility
 
-    # Library-wide modality inputs, accumulated during aggregation (see app/modality.py).
-    library_series = set()      # every distinct work — the denominator for the dispersion check
-    spoken_file_count = 0       # subtitle/YouTube files, i.e. how much listening material there is
-
-    file_stats = []
-    file_ks = []                # *Known sentences*: each file's (sentences, clear, one word away), in found_files' order
     # Coverage % (COVERAGE-SENT): the sentences with a word left to learn, kept beside that count on its runs alone
     _cover_sets = sentence_cover.Sets() if args.target_coverage > 0 else None
     
@@ -8811,7 +8775,7 @@ def main():
     # numpy is only needed from here on (the sentence table and its reader), never on the "nothing changed" skip
     # path above; pandas never (E-WRITE: the two lists are `write_rows`', the csv module's).
     if plan_rules.SENTENCE_TABLE >= 1:
-        from app import sentence_score
+        from app import sentence_score, sentence_table
         sentence_score.numpy_one_thread()   # (its BLAS held to one thread, as the table)
     if plan_rules.SENTENCE_TABLE >= 2:
         # The library's dates the list's sentences weigh (Connect's moment, `ListSentences`), read on a thread of their
@@ -8938,16 +8902,6 @@ def main():
             _phrase_set = _phrases.load()
         except Exception as e:
             print(f"Warning: the set phrases could not be read ({e}); the list holds words only.")
-
-    def _known(lr):
-        """Does the learner know or ignore `lr`, as this run started?"""
-        return lr in known_words_initial or lr[0] in known_lemmas_initial or lr[0] in ignore_list
-
-    def _readable(lr, known_tuples, known_lemmas):
-        """Is `lr` read already with these known words — through its known word, or as a compound of them?"""
-        if lr[0] not in _joins and lr not in _parts:
-            return False                # neither kind of word: most of them, decided here
-        return _view.readable(lr, lambda key: key in known_tuples or key[0] in known_lemmas or key[0] in ignore_list)
 
     # Load all yomitan frequency lists (discovered above; contents read here on a real run only).
     freq_data = {}
@@ -9085,553 +9039,494 @@ def main():
         floor_count = _floor_count(total_tokens, lambda: _token_index.unknown_distribution(
             _counts, total_tokens, known_words_initial, known_lemmas_initial, ignore_list, skip_singles, language,
             _phrase_table, _bound_counts))
-    _view = LearningView(_counts, floor_count or 0, _known, parts=_parts, joins=_joins,
-                         tagger=tokenizer.tagger if language == 'ja' else None)
-    # Every compound too rare for the list, as one set: a sentence holding none — nearly all — is passed over in C.
-    _rare = frozenset(key for key in _parts if _view.rare(key)) if _counts is not None else frozenset()
-    # The words each file met inside a rare compound, for the progressive pass (a word's row sits in the file
-    # it is first met in — inside a compound too).
-    file_credit_cache = {}
-    # Each file's uses of one-kanji list words that are pieces of something else there (三年's 年), likewise: they are
-    # nothing to learn in that file.
-    file_piece_cache = {}
-    # The unknowns read already with the known words the run started with (利用者 with 利用 known, 上層部 with its parts
-    # known): those don't change during the aggregation, so each word is judged once — `_judged` — and a sentence's
-    # difficulty below takes a lookup per word: its whole library's uses, or None when it is read already.
-    _judged, _unknown_use = set(), {}
-    # (lemma, reading) -> (what the aggregation's per-token tests say of the word, its key as first met), asked once per
-    # word (below).
-    _word_state = {}
-    # An example sentence's lengths, the same for every sentence of the run.
-    min_chars = LOGIC.get("context", {}).get("min_chars", 10)
-    preferred_max_chars = LOGIC.get("context", {}).get("preferred_max_chars", 50)
-    max_chars = LOGIC.get("context", {}).get("max_chars", 150)
-
-    # --- Idioms and set phrases on the list (logic.phrase_rows, Japanese; app/phrases.py) ------------------------- #
-    # The tokenizer never joins a phrase, so the dictionary's set phrases are found in each sentence's words, and one the
-    # library meets as often as the cut-off asks of a word is a row of its own (気がする, 腑に落ちる, もしかしたら) — its
-    # Word the lemmas joined (気が付く), its Orth the commonest spelling. Additive: every word keeps its uses, coverage
-    # and the cut-off stay the tokens', and a phrase adds no unknown to another word's sentence — it only puts that
-    # sentence after cleaner ones among the word's examples — except that a word living only inside its phrase (腑 in
-    # 腑に落ちる) gives the phrase its uses there. A phrase is ready once every other real word in it is known
-    # (phrases.waiting): one made of known words sits lower, as 利用者 does; one waiting for a new word counts that word
-    # as an unknown in its own sentences, and sorts after it. Off (and for Chinese) nothing here runs (`_phrase_set`,
-    # read before the cut-off).
-    phrase_stats = {}           # phrase index -> its entry, shaped as a word's in word_stats
-    _phrase_known = {}          # phrase index -> known or ignored as a whole (phrases.known_whole)
-    _phrase_waits = {}          # phrase index -> (the words it waits for, every real word in it known)
-    _phrase_bound = {}          # phrase index -> the positions of the words that live only inside it
-    file_phrase_cache = {}      # file path -> {phrase index: uses}, for the progressive pass
-    file_bound_cache = {}       # file path -> {(lemma, reading): uses given to a phrase}, likewise
-
-    def _readable_now(lr):
-        """Known, ignored or read already with the known words the run started with — a phrase's word, for readiness."""
-        return _known(lr) or _readable(lr, known_words_initial, known_lemmas_initial)
-
-    def _phrase_facts(index):
-        """(the phrase, what it waits for, the positions of its bound words) — worked out once per phrase."""
-        phrase = _phrase_set.entry(index)
-        waits = _phrase_waits.get(index)
-        if waits is None:
-            # A one-kanji word the list offers is waited for like any word (手に入れる waits for 手); one it never offers
-            # never is.
-            waits = _phrase_waits[index] = _phrases.waiting(phrase, _readable_now, lambda lr: not _never(lr))
-            _phrase_bound[index] = _phrases.bound_at(phrase)
-        return phrase, waits, _phrase_bound[index]
-
     # Each file's set phrases as the token store's last index found them (or this run's first pass, above), so its
     # sentences are not searched for them again — each file's let go once read.
     if _phrase_set is not None and _store is not None and not _phrases_found:
         _phrases_found = _store.phrase_matches([file_path for file_path, _l, _w, _t in found_files])
 
-    def _phrases_at(file_path, sentences):
-        """{sentence number: [(start, end, index)]} — a file's set phrases as they were found before in these very
-        tokens; None when they weren't or don't fit the tokens (the file changed since): they are searched for here
-        (PhraseSet.find)."""
-        held = _phrases_found.pop(file_path, None)
-        if held is None or held[0] != len(sentences):
-            return None
-        at, entries, numbers = {}, _phrase_set.entries, iter(held[1])
-        try:
-            for number, start, end, index in zip(numbers, numbers, numbers, numbers):
-                tokens, key = sentences[number][1], entries[index].key
-                if not tokens:
-                    continue                    # a song line left out (`_sentences_of`): no phrase there
-                if end - start != len(key) or tokens[start][0] != key[0] or tokens[end - 1][0] != key[-1]:
-                    return None
-                found = at.get(number)
-                if found is None:
-                    at[number] = [(start, end, index)]
-                else:
-                    found.append((start, end, index))
-        except (IndexError, TypeError):
-            return None
-        return at
-
-    # How often each phrase is met, when every file's phrases were found before (above): one met less often than the
-    # cut-off is never a row, so its sentences are never weighed as its examples.
-    _phrase_uses = None
-    if _phrase_set is not None and floor_count is not None and all(
-            file_path in _phrases_found for file_path, _l, _w, _t in found_files):
-        _phrase_uses = Counter()
-        for _sentences, flat in _phrases_found.values():
-            _phrase_uses.update(flat[3::4])
-    # A word list in place of the cut-off (WL-2): the phrases it may reach, by their word or their dictionary spelling
-    # (`word_list.may_match`: a superset — the rows are matched exactly after the aggregation, within it). None: the cut-off.
-    _phrase_on = None
-    if _phrase_uses is not None and _list_entries is not None:
-        _phrase_on = frozenset(index for index, entry in ((i, _phrase_set.entry(i)) for i in _phrase_uses)
-                               if any(name and _word_list.may_match(name, _list_reached, language)
-                                      for name in (entry.word, entry.display)))
-
-    def _unknown_counts(lrs):
-        """The whole library's uses, ascending, of the words in `lrs` not read already — what a candidate example's
-        cost is weighed on (rolling_context_cost; F7: never the counts so far), as a word's are below."""
-        fresh = lrs.difference(_judged)
-        if fresh:
-            _judged.update(fresh)
-            for lr in fresh:
-                _unknown_use[lr] = None if _readable(lr, known_words_initial, known_lemmas_initial) else _uses(lr)
-        return sorted([n for n in map(_unknown_use.__getitem__, lrs) if n is not None])
-
-    def _could_take(entry, short, long, src_idx, file_is_spoken, is_over_hard_max):
-        """Could a sentence of these lengths join a phrase's examples (`_offer_context`) at any cost? Not when both
-        shortlists are full of sentences better than its best case (no rarer co-word, no unknown) — then its cost isn't
-        worked out. A tie with its best case may still win on the hash (`order_free_key`): taken."""
-        for candidates in (entry["candidate_contexts"], entry["best_contexts"]):
-            if len(candidates) < plan_rules.POOL or (short, long, 0, 0) <= candidates[-1][7][:4]:
-                return True
-        if not (ENSURE_AUDIO_EXAMPLE and file_is_spoken and not is_over_hard_max):
-            return False
-        audio_pool = entry["audio_contexts"]
-        if len(audio_pool) < plan_rules.AUDIO_POOL:
-            return True
-        return (src_audio_rank[src_idx], short, long, 0, 0) <= audio_pool[-1][9][:5]
-
-    def _offer_context(entry, new_ctx, file_is_spoken, is_over_hard_max):
-        """A candidate example sentence for a phrase row, kept as a word's are (below): the audio shortlist, then the
-        shortlist, the phrase's first sentence as its fallback."""
-        if not entry["first_context"]:
-            entry["first_context"] = new_ctx
-        if ENSURE_AUDIO_EXAMPLE and file_is_spoken and not is_over_hard_max:
-            plan_rules.keep_best(entry["audio_contexts"], new_ctx, plan_rules.AUDIO_POOL, 9, 5,
-                                 plan_rules.AUDIO_POOL, 4)
-        if not is_over_hard_max:
-            plan_rules.offer_spread_later(entry["candidate_contexts"], entry["best_contexts"], _offers_of(entry), new_ctx,
-                                          plan_rules.POOL, 7, 5, 4)
-
-    def _offers_of(entry):
-        """A row's offers its shortlist takes in later (`plan_rules.offer_spread_later`; folded in after the walk)."""
-        offers = entry.get("_offers")
-        if offers is None:
-            offers = entry["_offers"] = []
-        return offers
-
-    def _near_wanted(entry):
-        """Is a row's first sentence in this file one of the files nearest its first meeting in this order (the walk
-        has met it in at most NEAR_FILES others), so the pick needs it whole (`_near`)?"""
-        near = entry.get("_near")
-        return near is None or len(near) <= plan_rules.NEAR_FILES
-
-    def _near_add(entry, ctx):
-        near = entry.get("_near")
-        if near is None:
-            entry["_near"] = [ctx]
-        else:
-            near.append(ctx)
-
-    def _candidate(short, long, cost, lrs, s_text, src_idx, marks, n_unknown, text_hash, s_no, finished=None):
-        """A candidate example as the shortlists keep it: (too short, too long, cost, its unknowns, the text, its
-        source, its set phrases, the order-free key, its sentence number in its file, the audio key or None). A
-        Finished sentence (`finished`: its file's finish rank) is kept by ease, then the newest finished first."""
-        key = plan_rules.order_free_key(short, long, cost, n_unknown, s_text, source_list[src_idx]["path"], text_hash)
-        if finished is not None:
-            key = key[:4] + (finished,) + key[4:]
-        return (short, long, cost, lrs, s_text, src_idx, marks, key, s_no,
-                (src_audio_rank[src_idx],) + key if ENSURE_AUDIO_EXAMPLE else None)
-
-    # The plan file's (written at the end): per file, in order, its uses of each word as counted below — credits too —
-    # in the order first counted, and the spellings each word and phrase was met in there, in the order met, where they
-    # aren't simply the ones it was first met in anywhere (`_unusual_spellings`). Kept for the words that can reach the
-    # list only (`_plan_keys`): those whose uses can reach the cut-off — the store's count less its one-kanji pieces,
-    # plus the uses of every rare compound that counts toward it, bound a word's counted uses. Nearly every word met is
-    # in the long tail below the cut-off; the writer checks every list word's uses add up. None: the cut-off is fixed
-    # only after the aggregation — every word.
-    plan_files = []
-    _plan_keys = None if _plan_on else frozenset()      # off: no word is kept, so nothing is recorded per use
-    _pieces, _room = {}, Counter()
-    if _counts is not None:
-        _pieces = (_bound_counts or {}) if skip_singles else {}     # pieces count when the one-kanji rule is off
-        for compound in _rare:
-            n = _counts.get(compound)
-            if n:                       # (most of the table's compounds aren't in the library at all)
-                for part in _view.credits(compound):
-                    _room[part] += n
-    # The words whose uses can reach the cut-off (above): the only ones that can be rows — so the only ones whose
-    # example sentences are kept (F7: the shortlists of every other word were work and memory for nothing).
-    _reachable = None
-    if _counts is not None and floor_count is not None and _list_entries is None:
-        _reachable = frozenset(key for key in set(_counts).union(_room)
-                               if _counts.get(key, 0) - _pieces.get(key, 0) + _room.get(key, 0) >= floor_count)
-    elif _counts is not None and floor_count is not None:
-        # A word list (WL-2): the words it may reach — by their lemma, or (Japanese) a spelling the token store holds
-        # them in, one statement — a superset of the rows it matches after the aggregation (`_list_rows`, within it).
-        _reachable = _list_superset(set(_counts).union(_room), _list_reached, language, _store)
-    if _plan_on and _reachable is not None:
-        _plan_keys = _reachable
-
-    # --- The shortlist's counts (F7) --------------------------------------------------------------------------- #
-    # A word's candidate sentences are ranked by the whole library's counts, never the counts so far (which made the
-    # shortlist depend on the order): the store's — less a one-kanji word's uses as a piece, plus the uses of the rare
-    # compounds that count toward it — and a phrase's, as its first pass found them (`_phrase_uses`). Without the
-    # store, one quick count of the same sentences first. Only the ranking reads them: every count the list shows is
-    # still the walk's own.
-    _whole = _counts
-    if _whole is None:
-        _whole = Counter()
-        for file_path, _label, _weight, _type in found_files:
-            for _s_text, s_tokens in _sentences_of(file_path):     # as the store counts: the songs left out
-                for lemma, reading, surface, _orth in s_tokens:
-                    if has_target_language(lemma, language) or has_target_language(surface, language):
-                        _whole[(lemma, reading)] += 1
-    _whole_get, _pieces_get, _room_get = _whole.get, _pieces.get, _room.get
-
-    def _uses(key):
-        """A word's uses in the whole library, as the shortlist ranks its sentences by (above)."""
-        return _whole_get(key, 0) - _pieces_get(key, 0) + _room_get(key, 0)
-
-    def _phrase_uses_of(index):
-        return _phrase_uses[index] if _phrase_uses is not None else 0
-
-
-    # The sentence table (plan_rules.SENTENCE_TABLE >= 1; app/sentence_table.py): every candidate line of every word
-    # and phrase, as numbers, appended where the shortlists below are offered one — off (0), None: nothing changes.
-    # Release 2 (2) keeps the table alone (SPEC § 3.6): no shortlist and no first sentence a file are kept — the list's
-    # sentences are the one reader's over it (`ListSentences`, after the list below).
-    _table = _cores = None
-    _shortlists = plan_rules.SENTENCE_TABLE < 2
-    if plan_rules.SENTENCE_TABLE >= 1 and _plan_on:
-        from app import sentence_table
-        _table = sentence_table.Packer()
-        _people = frozenset()       # the library's people's names, as Ignore names reads them (arrivals: the same meta)
-        if language == "ja" and _store is not None:
-            try:
-                _people = frozenset(json.loads(_store.get_meta("names_words") or "[]"))
-            except Exception:
-                pass
-        _held_words = [None, None]
-        _file_words = [None]        # the file's lines as the indexer counted them (Store.file_words), or None
-        _counted = [0, 0]           # lines read from those counts · lines counted here
-        # The lines' two numbers on other cores (E-CORES: sentence_table.Cores; one process on one core, a small
-        # library or no store): the walk offers the same lines in the same order, the numbers written in at the end.
-        _cores = sentence_table.Cores.start(len(found_files), _store, language, _people, settings=_settings)
-        if _cores is not None:
-            _file_words = None      # the workers read the kept counts themselves
-
-            def _read_again(path):  # a file no worker answered: read as the walk reads it
-                words = [None]
-                return _sentences_of(path, words), words[0]
-            _cores.reads(_read_again, language, _people)
-
-        def _line_words(s_text, s_tokens, s_no):
-            """The line's words for the table's two numbers: as the indexer counted them (sentence_table.KeptWords,
-            E-INDEX), else counted here (sentence_table.LineWords) — the same numbers. Made once a line. A line it
-            can't count reads as none (0, 0): the table never fails the run. With workers: `_cores` keeps the
-            question."""
-            if _cores is not None:
-                return _cores.line(s_text, s_tokens, s_no)
-            if _held_words[0] is not s_tokens:
-                _held_words[0], _held_words[1] = s_tokens, sentence_table.line_words(
-                    _file_words[0], s_no, s_tokens, s_text, language, _people, _counted)
-            return _held_words[1]
-
-    # --- The walk on ids (G1, DSA-WALK; token_index.Walk) ---------------------------------------------------------- #
-    # Each token store type's class — what the walk's per-token tests say of it, below — is decided once (`_class_of`),
-    # with the word's key as first met (`_word_state`, which every file's counts and sentences then share), and a file's
-    # totals, known count and multiset are array lookups over its type ids. Only a sentence holding something to do —
-    # an unknown, a one-kanji word that may be a piece of something else, a one-character word the report names, a set
-    # phrase — is walked in Python, its text and tokens built for it alone: most sentences are examples for no word.
-    def _class_of(token):
-        """A type's class for the walk (token_index.W_*). The word's bits (`word_flags`, asked once a word): 1 known
-        (KnownWord.json) or ignored; 2 a lemma with no Target characters (SSA/ASS tags like {\\an8}, timestamps,
-        markup, other ASCII-only tokens) — such a token counts toward the totals, or as an unknown, only when its
-        surface has some. With the one-character rule on (§ One-character words): 4 a one-character word the list never
-        offers (16: one the report names for its file); 8 a one-kanji word it offers where it stands free."""
-        lemma, reading, surface, _orth = token
-        known = _word_state.get((lemma, reading))
-        if known is None:
-            key = (lemma, reading)
-            known = _word_state[key] = (word_flags(key, language, known_words_initial, known_lemmas_initial,
-                                                   ignore_list, skip_singles), key)
-        state, key = known
-        if state & 2 and not has_target_language(surface, language):
-            return _token_index.W_SKIP, key
-        if state & 1:
-            return _token_index.W_KNOWN, key
-        if state & 4:
-            return (_token_index.W_NAMED if state & 16 else _token_index.W_ONE), key
-        return (_token_index.W_BOUND if state & 8 else _token_index.W_UNKNOWN), key
-    _walk = _token_index.Walk(_store, _class_of, words=_table is not None and _file_words is not None)
-    _W_NAMED, _W_BOUND = _token_index.W_NAMED, _token_index.W_BOUND
-    file_id_cache = {}          # file path -> its (lemma, reading) multiset as the walk's arrays (key numbers, uses): the
-                                # progressive pass reads it (G5), so the whole library is read once instead of twice
-
-    def _walked(file_path):
-        """A file on ids as the walk reads it (`token_index.WalkFile`): the store's (its song lines with no words), else
-        read as tokens (`_sentences_of`). The sentence table's kept counts go to `_file_words`, as `_sentences_of`
-        gives them."""
-        try:
-            walked = _walk.file(file_path, _songs.get(file_path))
-        except Exception:
-            walked = None               # read as tokens: the store's own error, if any, raised there
-        if walked is None:
-            return _walk.read(_sentences_of(file_path, _file_words if _table is not None else None))
-        if _table is not None and _file_words is not None:
-            _file_words[0] = walked.words
-        return walked
-
-    # The grammar table's part (YARDSTICK; option D): each counted file's clear lines, one bit a sentence
-    # (`jlpt.ClearLines`, written beside the list); the table is folded from them off the Generate (`jlpt.refresh`:
-    # the window's background step) — a Generate reads no kept grammar and finds none. Japanese, on the token store.
-    _grammar = None
-    if language == 'ja' and _store is not None:
+    if language == 'ja':
         from app import jlpt as _jlpt
-        _grammar = _jlpt.ClearLines()
 
-    # --- AGGREGATION PASS ---
-    for seq_idx, (file_path, label, weight, source_type) in enumerate(found_files, 1):
-        _progress("Reading your files", seq_idx - 1, len(found_files))
-        try:
-            print(f"Processing {os.path.basename(file_path)}...")
-        except UnicodeEncodeError:
-            print(f"Processing file {seq_idx}...")
-        src_idx = _source_idx(file_path, source_type)
+    def _walk_files(known_words_initial, known_lemmas_initial, ignore_list):
+        """The walk: every file read once, sentence by sentence, for a learner who knows these words -> what it made
+        (the names main() goes on with, below). What it does with a word hangs on these three sets alone."""
+        word_stats = defaultdict(lambda: {
+            "score": 0, "total_count": 0, "sources": set(),
+            "high_count": 0, "low_count": 0, "goal_count": 0,
+            # The shortlist (F7), in two parts: the best with at most plan_rules.PER_FILE from one file, and the best from
+            # any (plan_rules.shortlist joins them). Each candidate: (is_too_short, is_too_long, cost, unique_lrs, s_text,
+            # its source, its set phrases, the order-free key, its sentence number, the audio key).
+            "candidate_contexts": [],
+            "best_contexts": [],
+            "first_context": None,
+            "surface": "",
+            # How this word is actually SPELLED in the library, counted so the commonest wins. UniDic's
+            # lemma is a canonical headword that often nobody writes (有る for ある, スドウ for 須藤), and
+            # it is the wrong string to put on a card or in the report. Counting rather than last-wins
+            # because one stray spelling shouldn't rename the word.
+            "orths": Counter(),
+            # Every surface (inflected) form met, counted — becomes the report's `Forms` column so the
+            # Search tab can find 食べた under 食べる. `surface` above keeps only the last one seen.
+            "surfaces": Counter(),
+            "min_seq": float('inf'), # Track first appearance sequence index
+            # Reading-vs-listening inputs (see app/modality.py). spoken_count is how often the word
+            # was met in the user's OWN subtitle/YouTube files — evidence that beats the bundled
+            # estimate. series is the set of distinct works it appears in, which separates general
+            # vocabulary from one story's names and jargon.
+            "spoken_count": 0,
+            "series": set(),
+            # Best few candidates that come with audio, for the "guarantee an audio example" option.
+            # Only populated when that option is on, so it costs nothing otherwise.
+            "audio_contexts": [],
+        })
 
-        # Its sentences on ids (`_walked`, above): the totals, the known count and the multiset of every (lemma,
-        # reading) it yields — mirrors tokenizer.tokenize() exactly, in first-appearance order, for the progressive pass
-        # to reuse — by array lookups.
-        walked = _walked(file_path)
-        if _table is not None and _cores is not None:
-            _cores.file(file_path, _table)
+        def _known(lr):
+            """Does the learner know or ignore `lr`, as this run started?"""
+            return lr in known_words_initial or lr[0] in known_lemmas_initial or lr[0] in ignore_list
 
-        file_total_words, file_known_words = walked.counted()
-        # *Known sentences*: its sentences holding a counted word (COMPREHENSION-1) — their numbers too for the grammar
-        file_counted_at = walked.counted_lines() if _grammar is not None else None
-        file_lines = walked.lines() if file_counted_at is None else len(file_counted_at)
-        file_unclear = file_one = 0   # ... and of those, the ones with a word left to learn, and with exactly one
-        file_unclear_at = [] if _grammar is not None else None  # (those numbers, for the grammar table)
-        file_credits = Counter()                      # the words this file meets inside a rare compound
-        file_phrases, file_bound = Counter(), Counter()   # its set phrases, and the uses its bound words give them
-        file_pieces = Counter()     # one-kanji list words' uses here that are pieces of something else (三年's 年)
-        file_unlisted = {}          # (lemma, reading) -> {spelling: uses}: one-kanji words the list can't offer
-        file_uses = {}              # (lemma, reading) -> [this file, its counted uses here, spellings]: the plan file's
-        file_phrase_spelled = {}    # phrase index -> (spelling, surface) met here, or the dicts of them (the plan file)
-        file_firsts = {}            # (lemma, reading) -> its first sentence here (the plan file's: F7, Context 1)
-        file_phrase_firsts = {}     # phrase index -> its first sentence here, likewise
-        file_basename = os.path.basename(file_path)   # constant per file — hoisted out of the token loop
-        # Modality inputs, also constant per file (see app/modality.py).
-        file_is_spoken = source_type in _SPOKEN
-        file_series = _series_name(file_path, data_dir)
-        library_series.add(file_series)
-        if file_is_spoken:
-            spoken_file_count += 1
-        # The set phrases of each sentence, as they were found before (above) — else searched for in every sentence.
-        found_at = None
-        if _phrase_set is not None:
-            found_at = _phrases_at(file_path, walked)
-        # The tokens with something to do (from W_NAMED up), by sentence: every other sentence holds no unknown and no
-        # word to name — with no set phrase either, nothing to do at all.
-        hot = walked.where(walked.cls >= _W_NAMED)
-        if found_at is None and _phrase_set is not None:
-            numbers = range(len(walked))
-        elif found_at:
-            numbers = sorted(hot.keys() | found_at.keys())
-        else:
-            numbers = hot
+        def _readable(lr, known_tuples, known_lemmas):
+            """Is `lr` read already with these known words — through its known word, or as a compound of them?"""
+            if lr[0] not in _joins and lr not in _parts:
+                return False                # neither kind of word: most of them, decided here
+            return _view.readable(lr, lambda key: key in known_tuples or key[0] in known_lemmas or key[0] in ignore_list)
 
-        for s_no in numbers:
-            s_text, s_tokens = walked[s_no]
-            # 1. Identify unknowns and calculate cost (relative to constant initial knowns)
-            sentence_unknowns = []
-            unknown_keys = []
-            named = None        # [(token number, key, spelling)]: this sentence's words for the file's line (below)
-            for t_no, cls, key in hot.get(s_no, ()):
-                lemma, reading, surface, orth = s_tokens[t_no]
-                if cls == _W_NAMED:
-                    # A one-character word the list never offers, known to the file's coverage (`counted`), named for
-                    # the file where it stands on its own (never 卍 in a term's run, 条 after 第一) — once this
-                    # sentence's set phrases are known (below).
-                    if not bound_uses(s_text, s_tokens, only=(t_no,)):
-                        if named is None:
-                            named = []
-                        named.append((t_no, key, orth))
-                    continue
-                if cls == _W_BOUND and bound_uses(s_text, s_tokens, only=(t_no,)):     # asked of this word alone
-                    # A one-kanji word standing as a piece of something else: never a use, an example or an unknown
-                    # here — nothing to learn, so known to the file's coverage, as in the progressive pass.
-                    file_known_words += 1
-                    file_pieces[key] += 1
-                    continue
+        _view = LearningView(_counts, floor_count or 0, _known, parts=_parts, joins=_joins,
+                             tagger=tokenizer.tagger if language == 'ja' else None)
+        # Every compound too rare for the list, as one set: a sentence holding none — nearly all — is passed over in C.
+        _rare = frozenset(key for key in _parts if _view.rare(key)) if _counts is not None else frozenset()
+        # The words each file met inside a rare compound, for the progressive pass (a word's row sits in the file
+        # it is first met in — inside a compound too).
+        file_credit_cache = {}
+        # Each file's uses of one-kanji list words that are pieces of something else there (三年's 年), likewise: they are
+        # nothing to learn in that file.
+        file_piece_cache = {}
+        # The unknowns read already with the known words the run started with (利用者 with 利用 known, 上層部 with its parts
+        # known): those don't change during the aggregation, so each word is judged once — `_judged` — and a sentence's
+        # difficulty below takes a lookup per word: its whole library's uses, or None when it is read already.
+        _judged, _unknown_use = set(), {}
+        # (lemma, reading) -> (what the aggregation's per-token tests say of the word, its key as first met), asked once per
+        # word (below).
+        _word_state = {}
+        # An example sentence's lengths, the same for every sentence of the run.
+        min_chars = LOGIC.get("context", {}).get("min_chars", 10)
+        preferred_max_chars = LOGIC.get("context", {}).get("preferred_max_chars", 50)
+        max_chars = LOGIC.get("context", {}).get("max_chars", 150)
 
-                # It's an unknown word!
-                sentence_unknowns.append((lemma, reading, surface, orth))
-                unknown_keys.append(key)
+        # --- Idioms and set phrases on the list (logic.phrase_rows, Japanese; app/phrases.py) ------------------------- #
+        # The tokenizer never joins a phrase, so the dictionary's set phrases are found in each sentence's words, and one the
+        # library meets as often as the cut-off asks of a word is a row of its own (気がする, 腑に落ちる, もしかしたら) — its
+        # Word the lemmas joined (気が付く), its Orth the commonest spelling. Additive: every word keeps its uses, coverage
+        # and the cut-off stay the tokens', and a phrase adds no unknown to another word's sentence — it only puts that
+        # sentence after cleaner ones among the word's examples — except that a word living only inside its phrase (腑 in
+        # 腑に落ちる) gives the phrase its uses there. A phrase is ready once every other real word in it is known
+        # (phrases.waiting): one made of known words sits lower, as 利用者 does; one waiting for a new word counts that word
+        # as an unknown in its own sentences, and sorts after it. Off (and for Chinese) nothing here runs (`_phrase_set`,
+        # read before the cut-off).
+        phrase_stats = {}           # phrase index -> its entry, shaped as a word's in word_stats
+        _phrase_known = {}          # phrase index -> known or ignored as a whole (phrases.known_whole)
+        _phrase_waits = {}          # phrase index -> (the words it waits for, every real word in it known)
+        _phrase_bound = {}          # phrase index -> the positions of the words that live only inside it
+        file_phrase_cache = {}      # file path -> {phrase index: uses}, for the progressive pass
+        file_bound_cache = {}       # file path -> {(lemma, reading): uses given to a phrase}, likewise
 
-            # Unique unknowns in this sentence.
-            unique_lrs = set(unknown_keys)
-            # The words the sentence can be an example FOR: those that stand in it on their own. A compound too
-            # rare for the list gets none (it is never listed), and nor do the parts it counts toward. How hard the
-            # sentence is: such a compound is its parts when all of them are free (LearningView.units).
-            targets = unique_lrs
-            rare = None if _rare.isdisjoint(unique_lrs) else [lr for lr in unique_lrs if lr in _rare]
-            if rare:
-                targets = unique_lrs.difference(rare)
-                unique_lrs = {unit for lr in unique_lrs for unit in _view.units(lr)
-                              if not (_known(unit) or _never(unit))}
-            # *Known sentences* (COMPREHENSION-1): a sentence never walked here holds no word left to learn; one walked
-            # with an empty set (a name the switch left out, a piece, a phrase alone) is clear too.
-            if unique_lrs:
-                file_unclear += 1
-                if file_unclear_at is not None:
-                    file_unclear_at.append(s_no)
-                if len(unique_lrs) == 1:
-                    file_one += 1
-                if _cover_sets is not None:
-                    _cover_sets.add(unique_lrs)     # Coverage % counts these (COVERAGE-SENT): kept on its runs only
+        def _readable_now(lr):
+            """Known, ignored or read already with the known words the run started with — a phrase's word, for readiness."""
+            return _known(lr) or _readable(lr, known_words_initial, known_lemmas_initial)
 
-            # The set phrases here (above): each one counted for its row as a word is; a word living only inside its
-            # phrase gives the phrase that use (no count, score or example of its own from it — it still makes the
-            # sentence harder), so a sentence holding it only there is no example for it either.
-            if found_at is not None:
-                found = found_at.get(s_no, ())
-            else:
-                found = _phrase_set.find(s_tokens, s_text) if _phrase_set is not None else ()
-            taken = None
-            if found:
-                for start, end, index in found:
-                    phrase, _waits, bound = _phrase_facts(index)
-                    if bound:
-                        if taken is None:
-                            taken, given = Counter(), set()
-                        for k in bound:
-                            if start + k not in given:      # once, however many phrases stand over it (an inner one)
-                                given.add(start + k)
-                                taken[(s_tokens[start + k][0], s_tokens[start + k][1])] += 1
-                    orth, written = _phrases.spellings(s_tokens, start, end, phrase)
-                    entry = phrase_stats.get(index)
-                    if entry is None:
-                        entry = phrase_stats[index] = word_stats.default_factory()
-                    entry["score"] += weight
-                    entry["total_count"] += 1
-                    entry["sources"].add(file_basename)
-                    entry["surface"] = written
-                    orths, surfaces = entry["orths"], entry["surfaces"]
-                    spelled_anew = orth not in orths or written not in surfaces
-                    orths[orth] += 1
-                    surfaces[written] += 1
-                    if label == "HighPriority": entry["high_count"] += 1
-                    elif label == "LowPriority": entry["low_count"] += 1
-                    elif label == "GoalContent": entry["goal_count"] += 1
-                    if file_is_spoken: entry["spoken_count"] += 1
-                    entry["series"].add(file_series)
-                    if seq_idx < entry["min_seq"]:
-                        entry["min_seq"] = seq_idx
-                    file_phrases[index] += 1
-                    # The plan file's spellings, for a phrase met as often as a row needs (`_phrase_uses`, as words'
-                    # `_plan_keys` below).
-                    if _plan_on and (_phrase_uses is None or (_phrase_uses[index] >= floor_count if _phrase_on is None
-                                                                  else index in _phrase_on)):
-                        met = file_phrase_spelled.get(index)
-                        if met is None:
-                            file_phrase_spelled[index] = (orth, written)
-                        elif met.__class__ is tuple:
-                            if met[0] != orth or met[1] != written:
-                                file_phrase_spelled[index] = [{met[0]: None, orth: None}, {met[1]: None, written: None}]
-                        else:
-                            met[0][orth] = None
-                            met[1][written] = None
-                    # Known as a whole? Asked again only for a spelling not met before.
-                    if spelled_anew and not _phrase_known.get(index):
-                        _phrase_known[index] = _phrases.known_whole(phrase, (orth, written), known_words_initial,
-                                                                    known_lemmas_initial, ignore_list)
-                if taken:
-                    file_bound.update(taken)
-                    uses = Counter((t[0], t[1]) for t in sentence_unknowns if (t[0], t[1]) in taken)
-                    gone = {key for key, n in uses.items() if n <= taken[key]}
-                    if gone:
-                        targets = targets - gone
-            if named:
-                # The file's line names a word the list can't offer — never where it lives only inside a set phrase
-                # that takes the use (腑 in 腑に落ちる): it is learned with the phrase, as on the list.
-                inside = {start + k for start, _end, index in found for k in _phrase_facts(index)[2]} if found else ()
-                for t_no, key, orth in named:
-                    if t_no in inside:
-                        continue
-                    spelled = file_unlisted.get(key)
-                    if spelled is None:
-                        spelled = file_unlisted[key] = Counter()
-                    spelled[orth] += 1
+        def _phrase_facts(index):
+            """(the phrase, what it waits for, the positions of its bound words) — worked out once per phrase."""
+            phrase = _phrase_set.entry(index)
+            waits = _phrase_waits.get(index)
+            if waits is None:
+                # A one-kanji word the list offers is waited for like any word (手に入れる waits for 手); one it never offers
+                # never is.
+                waits = _phrase_waits[index] = _phrases.waiting(phrase, _readable_now, lambda lr: not _never(lr))
+                _phrase_bound[index] = _phrases.bound_at(phrase)
+            return phrase, waits, _phrase_bound[index]
 
-            # 2. Update Stats for all unknown tokens in this sentence (a one-character word only where the list can
-            # offer it — above)
-            for key, (lemma, reading, surface, orth) in zip(unknown_keys, sentence_unknowns):
-                if taken and taken.get(key):
-                    taken[key] -= 1      # a use its phrase has taken (above)
-                    continue
-
-                entry = word_stats[key]
-                entry["score"] += weight
-                entry["total_count"] += 1
-                entry["sources"].add(file_basename)
-                entry["surface"] = surface
-                entry["orths"][orth] += 1
-                entry["surfaces"][surface] += 1
-                if label == "HighPriority": entry["high_count"] += 1
-                elif label == "LowPriority": entry["low_count"] += 1
-                elif label == "GoalContent": entry["goal_count"] += 1
-                if file_is_spoken: entry["spoken_count"] += 1
-                entry["series"].add(file_series)
-                
-                # Track first appearance sequence
-                if seq_idx < entry["min_seq"]:
-                    entry["min_seq"] = seq_idx
-                # The plan file's (below): the word's uses here and the spellings met here, on a record its entry
-                # holds for the file it was last met in (no lookup by key per use; taken off after the pass). False:
-                # a word that can't reach the list (`_plan_keys`), decided once.
-                plan = entry.get("_plan")
-                if plan is not False:
-                    if plan is None or plan[0] != seq_idx:
-                        if plan is None and _plan_keys is not None and key not in _plan_keys:
-                            entry["_plan"] = False
-                        else:
-                            file_uses[key] = entry["_plan"] = [seq_idx, 1, (orth, surface)]
+        def _phrases_at(file_path, sentences):
+            """{sentence number: [(start, end, index)]} — a file's set phrases as they were found before in these very
+            tokens; None when they weren't or don't fit the tokens (the file changed since): they are searched for here
+            (PhraseSet.find)."""
+            held = _phrases_found.pop(file_path, None)
+            if held is None or held[0] != len(sentences):
+                return None
+            at, entries, numbers = {}, _phrase_set.entries, iter(held[1])
+            try:
+                for number, start, end, index in zip(numbers, numbers, numbers, numbers):
+                    tokens, key = sentences[number][1], entries[index].key
+                    if not tokens:
+                        continue                    # a song line left out (`_sentences_of`): no phrase there
+                    if end - start != len(key) or tokens[start][0] != key[0] or tokens[end - 1][0] != key[-1]:
+                        return None
+                    found = at.get(number)
+                    if found is None:
+                        at[number] = [(start, end, index)]
                     else:
-                        plan[1] += 1
-                        met = plan[2]
-                        if met is None:                     # met here as a credit first (below)
-                            plan[2] = (orth, surface)
-                        elif met.__class__ is tuple:
-                            if met[0] != orth or met[1] != surface:
-                                plan[2] = [{met[0]: None, orth: None}, {met[1]: None, surface: None}]
-                        else:                               # spellings met here, in order (a dict keeps the first)
-                            met[0][orth] = None
-                            met[1][surface] = None
+                        found.append((start, end, index))
+            except (IndexError, TypeError):
+                return None
+            return at
 
-            if rare:
-                # Each use of a rare compound is also a use of its free parts on the list — their count, score,
-                # tiers, sources and the file they are first met in; never an example sentence (above).
-                rare = set(rare)
-                for lemma, reading, _surface, _orth in sentence_unknowns:
-                    if (lemma, reading) not in rare:
+        # How often each phrase is met, when every file's phrases were found before (above): one met less often than the
+        # cut-off is never a row, so its sentences are never weighed as its examples.
+        _phrase_uses = None
+        if _phrase_set is not None and floor_count is not None and all(
+                file_path in _phrases_found for file_path, _l, _w, _t in found_files):
+            _phrase_uses = Counter()
+            for _sentences, flat in _phrases_found.values():
+                _phrase_uses.update(flat[3::4])
+        # A word list in place of the cut-off (WL-2): the phrases it may reach, by their word or their dictionary spelling
+        # (`word_list.may_match`: a superset — the rows are matched exactly after the aggregation, within it). None: the cut-off.
+        _phrase_on = None
+        if _phrase_uses is not None and _list_entries is not None:
+            _phrase_on = frozenset(index for index, entry in ((i, _phrase_set.entry(i)) for i in _phrase_uses)
+                                   if any(name and _word_list.may_match(name, _list_reached, language)
+                                          for name in (entry.word, entry.display)))
+
+        def _unknown_counts(lrs):
+            """The whole library's uses, ascending, of the words in `lrs` not read already — what a candidate example's
+            cost is weighed on (rolling_context_cost; F7: never the counts so far), as a word's are below."""
+            fresh = lrs.difference(_judged)
+            if fresh:
+                _judged.update(fresh)
+                for lr in fresh:
+                    _unknown_use[lr] = None if _readable(lr, known_words_initial, known_lemmas_initial) else _uses(lr)
+            return sorted([n for n in map(_unknown_use.__getitem__, lrs) if n is not None])
+
+        def _could_take(entry, short, long, src_idx, file_is_spoken, is_over_hard_max):
+            """Could a sentence of these lengths join a phrase's examples (`_offer_context`) at any cost? Not when both
+            shortlists are full of sentences better than its best case (no rarer co-word, no unknown) — then its cost isn't
+            worked out. A tie with its best case may still win on the hash (`order_free_key`): taken."""
+            for candidates in (entry["candidate_contexts"], entry["best_contexts"]):
+                if len(candidates) < plan_rules.POOL or (short, long, 0, 0) <= candidates[-1][7][:4]:
+                    return True
+            if not (ENSURE_AUDIO_EXAMPLE and file_is_spoken and not is_over_hard_max):
+                return False
+            audio_pool = entry["audio_contexts"]
+            if len(audio_pool) < plan_rules.AUDIO_POOL:
+                return True
+            return (src_audio_rank[src_idx], short, long, 0, 0) <= audio_pool[-1][9][:5]
+
+        def _offer_context(entry, new_ctx, file_is_spoken, is_over_hard_max):
+            """A candidate example sentence for a phrase row, kept as a word's are (below): the audio shortlist, then the
+            shortlist, the phrase's first sentence as its fallback."""
+            if not entry["first_context"]:
+                entry["first_context"] = new_ctx
+            if ENSURE_AUDIO_EXAMPLE and file_is_spoken and not is_over_hard_max:
+                plan_rules.keep_best(entry["audio_contexts"], new_ctx, plan_rules.AUDIO_POOL, 9, 5,
+                                     plan_rules.AUDIO_POOL, 4)
+            if not is_over_hard_max:
+                plan_rules.offer_spread_later(entry["candidate_contexts"], entry["best_contexts"], _offers_of(entry), new_ctx,
+                                              plan_rules.POOL, 7, 5, 4)
+
+        def _offers_of(entry):
+            """A row's offers its shortlist takes in later (`plan_rules.offer_spread_later`; folded in after the walk)."""
+            offers = entry.get("_offers")
+            if offers is None:
+                offers = entry["_offers"] = []
+            return offers
+
+        def _near_wanted(entry):
+            """Is a row's first sentence in this file one of the files nearest its first meeting in this order (the walk
+            has met it in at most NEAR_FILES others), so the pick needs it whole (`_near`)?"""
+            near = entry.get("_near")
+            return near is None or len(near) <= plan_rules.NEAR_FILES
+
+        def _near_add(entry, ctx):
+            near = entry.get("_near")
+            if near is None:
+                entry["_near"] = [ctx]
+            else:
+                near.append(ctx)
+
+        def _candidate(short, long, cost, lrs, s_text, src_idx, marks, n_unknown, text_hash, s_no, finished=None):
+            """A candidate example as the shortlists keep it: (too short, too long, cost, its unknowns, the text, its
+            source, its set phrases, the order-free key, its sentence number in its file, the audio key or None). A
+            Finished sentence (`finished`: its file's finish rank) is kept by ease, then the newest finished first."""
+            key = plan_rules.order_free_key(short, long, cost, n_unknown, s_text, source_list[src_idx]["path"], text_hash)
+            if finished is not None:
+                key = key[:4] + (finished,) + key[4:]
+            return (short, long, cost, lrs, s_text, src_idx, marks, key, s_no,
+                    (src_audio_rank[src_idx],) + key if ENSURE_AUDIO_EXAMPLE else None)
+
+        # The plan file's (written at the end): per file, in order, its uses of each word as counted below — credits too —
+        # in the order first counted, and the spellings each word and phrase was met in there, in the order met, where they
+        # aren't simply the ones it was first met in anywhere (`_unusual_spellings`). Kept for the words that can reach the
+        # list only (`_plan_keys`): those whose uses can reach the cut-off — the store's count less its one-kanji pieces,
+        # plus the uses of every rare compound that counts toward it, bound a word's counted uses. Nearly every word met is
+        # in the long tail below the cut-off; the writer checks every list word's uses add up. None: the cut-off is fixed
+        # only after the aggregation — every word.
+        plan_files = []
+        _plan_keys = None if _plan_on else frozenset()      # off: no word is kept, so nothing is recorded per use
+        _pieces, _room = {}, Counter()
+        if _counts is not None:
+            _pieces = (_bound_counts or {}) if skip_singles else {}     # pieces count when the one-kanji rule is off
+            for compound in _rare:
+                n = _counts.get(compound)
+                if n:                       # (most of the table's compounds aren't in the library at all)
+                    for part in _view.credits(compound):
+                        _room[part] += n
+        # The words whose uses can reach the cut-off (above): the only ones that can be rows — so the only ones whose
+        # example sentences are kept (F7: the shortlists of every other word were work and memory for nothing).
+        _reachable = None
+        if _counts is not None and floor_count is not None and _list_entries is None:
+            _reachable = frozenset(key for key in set(_counts).union(_room)
+                                   if _counts.get(key, 0) - _pieces.get(key, 0) + _room.get(key, 0) >= floor_count)
+        elif _counts is not None and floor_count is not None:
+            # A word list (WL-2): the words it may reach — by their lemma, or (Japanese) a spelling the token store holds
+            # them in, one statement — a superset of the rows it matches after the aggregation (`_list_rows`, within it).
+            _reachable = _list_superset(set(_counts).union(_room), _list_reached, language, _store)
+        if _plan_on and _reachable is not None:
+            _plan_keys = _reachable
+
+        # --- The shortlist's counts (F7) --------------------------------------------------------------------------- #
+        # A word's candidate sentences are ranked by the whole library's counts, never the counts so far (which made the
+        # shortlist depend on the order): the store's — less a one-kanji word's uses as a piece, plus the uses of the rare
+        # compounds that count toward it — and a phrase's, as its first pass found them (`_phrase_uses`). Without the
+        # store, one quick count of the same sentences first. Only the ranking reads them: every count the list shows is
+        # still the walk's own.
+        _whole = _counts
+        if _whole is None:
+            _whole = Counter()
+            for file_path, _label, _weight, _type in found_files:
+                for _s_text, s_tokens in _sentences_of(file_path):     # as the store counts: the songs left out
+                    for lemma, reading, surface, _orth in s_tokens:
+                        if has_target_language(lemma, language) or has_target_language(surface, language):
+                            _whole[(lemma, reading)] += 1
+        _whole_get, _pieces_get, _room_get = _whole.get, _pieces.get, _room.get
+
+        def _uses(key):
+            """A word's uses in the whole library, as the shortlist ranks its sentences by (above)."""
+            return _whole_get(key, 0) - _pieces_get(key, 0) + _room_get(key, 0)
+
+        def _phrase_uses_of(index):
+            return _phrase_uses[index] if _phrase_uses is not None else 0
+
+
+        # The sentence table (plan_rules.SENTENCE_TABLE >= 1; app/sentence_table.py): every candidate line of every word
+        # and phrase, as numbers, appended where the shortlists below are offered one — off (0), None: nothing changes.
+        # Release 2 (2) keeps the table alone (SPEC § 3.6): no shortlist and no first sentence a file are kept — the list's
+        # sentences are the one reader's over it (`ListSentences`, after the list below).
+        _table = _cores = None
+        _shortlists = plan_rules.SENTENCE_TABLE < 2
+        if plan_rules.SENTENCE_TABLE >= 1 and _plan_on:
+            _table = sentence_table.Packer()
+            _people = frozenset()       # the library's people's names, as Ignore names reads them (arrivals: the same meta)
+            if language == "ja" and _store is not None:
+                try:
+                    _people = frozenset(json.loads(_store.get_meta("names_words") or "[]"))
+                except Exception:
+                    pass
+            _held_words = [None, None]
+            _file_words = [None]        # the file's lines as the indexer counted them (Store.file_words), or None
+            _counted = [0, 0]           # lines read from those counts · lines counted here
+            # The lines' two numbers on other cores (E-CORES: sentence_table.Cores; one process on one core, a small
+            # library or no store): the walk offers the same lines in the same order, the numbers written in at the end.
+            _cores = sentence_table.Cores.start(len(found_files), _store, language, _people, settings=_settings)
+            if _cores is not None:
+                _file_words = None      # the workers read the kept counts themselves
+
+                def _read_again(path):  # a file no worker answered: read as the walk reads it
+                    words = [None]
+                    return _sentences_of(path, words), words[0]
+                _cores.reads(_read_again, language, _people)
+
+            def _line_words(s_text, s_tokens, s_no):
+                """The line's words for the table's two numbers: as the indexer counted them (sentence_table.KeptWords,
+                E-INDEX), else counted here (sentence_table.LineWords) — the same numbers. Made once a line. A line it
+                can't count reads as none (0, 0): the table never fails the run. With workers: `_cores` keeps the
+                question."""
+                if _cores is not None:
+                    return _cores.line(s_text, s_tokens, s_no)
+                if _held_words[0] is not s_tokens:
+                    _held_words[0], _held_words[1] = s_tokens, sentence_table.line_words(
+                        _file_words[0], s_no, s_tokens, s_text, language, _people, _counted)
+                return _held_words[1]
+
+        # --- The walk on ids (G1, DSA-WALK; token_index.Walk) ---------------------------------------------------------- #
+        # Each token store type's class — what the walk's per-token tests say of it, below — is decided once (`_class_of`),
+        # with the word's key as first met (`_word_state`, which every file's counts and sentences then share), and a file's
+        # totals, known count and multiset are array lookups over its type ids. Only a sentence holding something to do —
+        # an unknown, a one-kanji word that may be a piece of something else, a one-character word the report names, a set
+        # phrase — is walked in Python, its text and tokens built for it alone: most sentences are examples for no word.
+        def _class_of(token):
+            """A type's class for the walk (token_index.W_*). The word's bits (`word_flags`, asked once a word): 1 known
+            (KnownWord.json) or ignored; 2 a lemma with no Target characters (SSA/ASS tags like {\\an8}, timestamps,
+            markup, other ASCII-only tokens) — such a token counts toward the totals, or as an unknown, only when its
+            surface has some. With the one-character rule on (§ One-character words): 4 a one-character word the list never
+            offers (16: one the report names for its file); 8 a one-kanji word it offers where it stands free."""
+            lemma, reading, surface, _orth = token
+            known = _word_state.get((lemma, reading))
+            if known is None:
+                key = (lemma, reading)
+                known = _word_state[key] = (word_flags(key, language, known_words_initial, known_lemmas_initial,
+                                                       ignore_list, skip_singles), key)
+            state, key = known
+            if state & 2 and not has_target_language(surface, language):
+                return _token_index.W_SKIP, key
+            if state & 1:
+                return _token_index.W_KNOWN, key
+            if state & 4:
+                return (_token_index.W_NAMED if state & 16 else _token_index.W_ONE), key
+            return (_token_index.W_BOUND if state & 8 else _token_index.W_UNKNOWN), key
+        _walk = _token_index.Walk(_store, _class_of, words=_table is not None and _file_words is not None)
+        _W_NAMED, _W_BOUND = _token_index.W_NAMED, _token_index.W_BOUND
+        file_id_cache = {}          # file path -> its (lemma, reading) multiset as the walk's arrays (key numbers, uses): the
+                                    # progressive pass reads it (G5), so the whole library is read once instead of twice
+
+        def _walked(file_path):
+            """A file on ids as the walk reads it (`token_index.WalkFile`): the store's (its song lines with no words), else
+            read as tokens (`_sentences_of`). The sentence table's kept counts go to `_file_words`, as `_sentences_of`
+            gives them."""
+            try:
+                walked = _walk.file(file_path, _songs.get(file_path))
+            except Exception:
+                walked = None               # read as tokens: the store's own error, if any, raised there
+            if walked is None:
+                return _walk.read(_sentences_of(file_path, _file_words if _table is not None else None))
+            if _table is not None and _file_words is not None:
+                _file_words[0] = walked.words
+            return walked
+
+        # The grammar table's part (YARDSTICK; option D): each counted file's clear lines, one bit a sentence
+        # (`jlpt.ClearLines`, written beside the list); the table is folded from them off the Generate (`jlpt.refresh`:
+        # the window's background step) — a Generate reads no kept grammar and finds none. Japanese, on the token store.
+        _grammar = None
+        if language == 'ja' and _store is not None:
+            _grammar = _jlpt.ClearLines()
+
+        file_facts = {}             # file path -> (its words, known words, sentences with a word, those with one left to
+                                    # learn, those with exactly one, its one-character words the list can't offer)
+
+        # --- AGGREGATION PASS ---
+        for seq_idx, (file_path, label, weight, source_type) in enumerate(found_files, 1):
+            _progress("Reading your files", seq_idx - 1, len(found_files))
+            try:
+                print(f"Processing {os.path.basename(file_path)}...")
+            except UnicodeEncodeError:
+                print(f"Processing file {seq_idx}...")
+            src_idx = _source_idx(file_path, source_type)
+
+            # Its sentences on ids (`_walked`, above): the totals, the known count and the multiset of every (lemma,
+            # reading) it yields — mirrors tokenizer.tokenize() exactly, in first-appearance order, for the progressive pass
+            # to reuse — by array lookups.
+            walked = _walked(file_path)
+            if _table is not None and _cores is not None:
+                _cores.file(file_path, _table)
+
+            file_total_words, file_known_words = walked.counted()
+            # *Known sentences*: its sentences holding a counted word (COMPREHENSION-1) — their numbers too for the grammar
+            file_counted_at = walked.counted_lines() if _grammar is not None else None
+            file_lines = walked.lines() if file_counted_at is None else len(file_counted_at)
+            file_unclear = file_one = 0   # ... and of those, the ones with a word left to learn, and with exactly one
+            file_unclear_at = [] if _grammar is not None else None  # (those numbers, for the grammar table)
+            file_credits = Counter()                      # the words this file meets inside a rare compound
+            file_phrases, file_bound = Counter(), Counter()   # its set phrases, and the uses its bound words give them
+            file_pieces = Counter()     # one-kanji list words' uses here that are pieces of something else (三年's 年)
+            file_unlisted = {}          # (lemma, reading) -> {spelling: uses}: one-kanji words the list can't offer
+            file_uses = {}              # (lemma, reading) -> [this file, its counted uses here, spellings]: the plan file's
+            file_phrase_spelled = {}    # phrase index -> (spelling, surface) met here, or the dicts of them (the plan file)
+            file_firsts = {}            # (lemma, reading) -> its first sentence here (the plan file's: F7, Context 1)
+            file_phrase_firsts = {}     # phrase index -> its first sentence here, likewise
+            file_basename = os.path.basename(file_path)   # constant per file — hoisted out of the token loop
+            # Modality inputs, also constant per file (see app/modality.py).
+            file_is_spoken = source_type in _SPOKEN
+            file_series = _series_name(file_path, data_dir)
+            # The set phrases of each sentence, as they were found before (above) — else searched for in every sentence.
+            found_at = None
+            if _phrase_set is not None:
+                found_at = _phrases_at(file_path, walked)
+            # The tokens with something to do (from W_NAMED up), by sentence: every other sentence holds no unknown and no
+            # word to name — with no set phrase either, nothing to do at all.
+            hot = walked.where(walked.cls >= _W_NAMED)
+            if found_at is None and _phrase_set is not None:
+                numbers = range(len(walked))
+            elif found_at:
+                numbers = sorted(hot.keys() | found_at.keys())
+            else:
+                numbers = hot
+
+            for s_no in numbers:
+                s_text, s_tokens = walked[s_no]
+                # 1. Identify unknowns and calculate cost (relative to constant initial knowns)
+                sentence_unknowns = []
+                unknown_keys = []
+                named = None        # [(token number, key, spelling)]: this sentence's words for the file's line (below)
+                for t_no, cls, key in hot.get(s_no, ()):
+                    lemma, reading, surface, orth = s_tokens[t_no]
+                    if cls == _W_NAMED:
+                        # A one-character word the list never offers, known to the file's coverage (`counted`), named for
+                        # the file where it stands on its own (never 卍 in a term's run, 条 after 第一) — once this
+                        # sentence's set phrases are known (below).
+                        if not bound_uses(s_text, s_tokens, only=(t_no,)):
+                            if named is None:
+                                named = []
+                            named.append((t_no, key, orth))
                         continue
-                    for part in _view.credits((lemma, reading)):
-                        file_credits[part] += 1
-                        if _known(part) or _never(part):
-                            continue
-                        entry = word_stats[part]
+                    if cls == _W_BOUND and bound_uses(s_text, s_tokens, only=(t_no,)):     # asked of this word alone
+                        # A one-kanji word standing as a piece of something else: never a use, an example or an unknown
+                        # here — nothing to learn, so known to the file's coverage, as in the progressive pass.
+                        file_known_words += 1
+                        file_pieces[key] += 1
+                        continue
+
+                    # It's an unknown word!
+                    sentence_unknowns.append((lemma, reading, surface, orth))
+                    unknown_keys.append(key)
+
+                # Unique unknowns in this sentence.
+                unique_lrs = set(unknown_keys)
+                # The words the sentence can be an example FOR: those that stand in it on their own. A compound too
+                # rare for the list gets none (it is never listed), and nor do the parts it counts toward. How hard the
+                # sentence is: such a compound is its parts when all of them are free (LearningView.units).
+                targets = unique_lrs
+                rare = None if _rare.isdisjoint(unique_lrs) else [lr for lr in unique_lrs if lr in _rare]
+                if rare:
+                    targets = unique_lrs.difference(rare)
+                    unique_lrs = {unit for lr in unique_lrs for unit in _view.units(lr)
+                                  if not (_known(unit) or _never(unit))}
+                # *Known sentences* (COMPREHENSION-1): a sentence never walked here holds no word left to learn; one walked
+                # with an empty set (a name the switch left out, a piece, a phrase alone) is clear too.
+                if unique_lrs:
+                    file_unclear += 1
+                    if file_unclear_at is not None:
+                        file_unclear_at.append(s_no)
+                    if len(unique_lrs) == 1:
+                        file_one += 1
+                    if _cover_sets is not None:
+                        _cover_sets.add(unique_lrs)     # Coverage % counts these (COVERAGE-SENT): kept on its runs only
+
+                # The set phrases here (above): each one counted for its row as a word is; a word living only inside its
+                # phrase gives the phrase that use (no count, score or example of its own from it — it still makes the
+                # sentence harder), so a sentence holding it only there is no example for it either.
+                if found_at is not None:
+                    found = found_at.get(s_no, ())
+                else:
+                    found = _phrase_set.find(s_tokens, s_text) if _phrase_set is not None else ()
+                taken = None
+                if found:
+                    for start, end, index in found:
+                        phrase, _waits, bound = _phrase_facts(index)
+                        if bound:
+                            if taken is None:
+                                taken, given = Counter(), set()
+                            for k in bound:
+                                if start + k not in given:      # once, however many phrases stand over it (an inner one)
+                                    given.add(start + k)
+                                    taken[(s_tokens[start + k][0], s_tokens[start + k][1])] += 1
+                        orth, written = _phrases.spellings(s_tokens, start, end, phrase)
+                        entry = phrase_stats.get(index)
+                        if entry is None:
+                            entry = phrase_stats[index] = word_stats.default_factory()
                         entry["score"] += weight
                         entry["total_count"] += 1
                         entry["sources"].add(file_basename)
+                        entry["surface"] = written
+                        orths, surfaces = entry["orths"], entry["surfaces"]
+                        spelled_anew = orth not in orths or written not in surfaces
+                        orths[orth] += 1
+                        surfaces[written] += 1
                         if label == "HighPriority": entry["high_count"] += 1
                         elif label == "LowPriority": entry["low_count"] += 1
                         elif label == "GoalContent": entry["goal_count"] += 1
@@ -9639,178 +9534,305 @@ def main():
                         entry["series"].add(file_series)
                         if seq_idx < entry["min_seq"]:
                             entry["min_seq"] = seq_idx
-                        plan = entry.get("_plan")
-                        if plan is not False:
-                            if plan is None or plan[0] != seq_idx:
-                                if plan is None and _plan_keys is not None and part not in _plan_keys:
-                                    entry["_plan"] = False
-                                else:
-                                    file_uses[part] = entry["_plan"] = [seq_idx, 1, None]
+                        file_phrases[index] += 1
+                        # The plan file's spellings, for a phrase met as often as a row needs (`_phrase_uses`, as words'
+                        # `_plan_keys` below).
+                        if _plan_on and (_phrase_uses is None or (_phrase_uses[index] >= floor_count if _phrase_on is None
+                                                                      else index in _phrase_on)):
+                            met = file_phrase_spelled.get(index)
+                            if met is None:
+                                file_phrase_spelled[index] = (orth, written)
+                            elif met.__class__ is tuple:
+                                if met[0] != orth or met[1] != written:
+                                    file_phrase_spelled[index] = [{met[0]: None, orth: None}, {met[1]: None, written: None}]
                             else:
-                                plan[1] += 1
+                                met[0][orth] = None
+                                met[1][written] = None
+                        # Known as a whole? Asked again only for a spelling not met before.
+                        if spelled_anew and not _phrase_known.get(index):
+                            _phrase_known[index] = _phrases.known_whole(phrase, (orth, written), known_words_initial,
+                                                                        known_lemmas_initial, ignore_list)
+                    if taken:
+                        file_bound.update(taken)
+                        uses = Counter((t[0], t[1]) for t in sentence_unknowns if (t[0], t[1]) in taken)
+                        gone = {key for key, n in uses.items() if n <= taken[key]}
+                        if gone:
+                            targets = targets - gone
+                if named:
+                    # The file's line names a word the list can't offer — never where it lives only inside a set phrase
+                    # that takes the use (腑 in 腑に落ちる): it is learned with the phrase, as on the list.
+                    inside = {start + k for start, _end, index in found for k in _phrase_facts(index)[2]} if found else ()
+                    for t_no, key, orth in named:
+                        if t_no in inside:
+                            continue
+                        spelled = file_unlisted.get(key)
+                        if spelled is None:
+                            spelled = file_unlisted[key] = Counter()
+                        spelled[orth] += 1
 
-            # Each phrase the learner doesn't know as a whole takes the sentence as a candidate example. Its unknowns
-            # are the sentence's unknown words outside it, and the words it waits for (never the i+1 of a phrase whose
-            # own word is still new: 本題に入る while 本題 is); a word's examples keep their own unknowns (above).
-            marks = unk_freqs = s_hash = lrs_t = None
-            if found:
-                marks = tuple(index for _start, _end, index in found)
-                unknown_uses = None         # the sentence's unknown words, each with its uses here
+                # 2. Update Stats for all unknown tokens in this sentence (a one-character word only where the list can
+                # offer it — above)
+                for key, (lemma, reading, surface, orth) in zip(unknown_keys, sentence_unknowns):
+                    if taken and taken.get(key):
+                        taken[key] -= 1      # a use its phrase has taken (above)
+                        continue
+
+                    entry = word_stats[key]
+                    entry["score"] += weight
+                    entry["total_count"] += 1
+                    entry["sources"].add(file_basename)
+                    entry["surface"] = surface
+                    entry["orths"][orth] += 1
+                    entry["surfaces"][surface] += 1
+                    if label == "HighPriority": entry["high_count"] += 1
+                    elif label == "LowPriority": entry["low_count"] += 1
+                    elif label == "GoalContent": entry["goal_count"] += 1
+                    if file_is_spoken: entry["spoken_count"] += 1
+                    entry["series"].add(file_series)
+                    
+                    # Track first appearance sequence
+                    if seq_idx < entry["min_seq"]:
+                        entry["min_seq"] = seq_idx
+                    # The plan file's (below): the word's uses here and the spellings met here, on a record its entry
+                    # holds for the file it was last met in (no lookup by key per use; taken off after the pass). False:
+                    # a word that can't reach the list (`_plan_keys`), decided once.
+                    plan = entry.get("_plan")
+                    if plan is not False:
+                        if plan is None or plan[0] != seq_idx:
+                            if plan is None and _plan_keys is not None and key not in _plan_keys:
+                                entry["_plan"] = False
+                            else:
+                                file_uses[key] = entry["_plan"] = [seq_idx, 1, (orth, surface)]
+                        else:
+                            plan[1] += 1
+                            met = plan[2]
+                            if met is None:                     # met here as a credit first (below)
+                                plan[2] = (orth, surface)
+                            elif met.__class__ is tuple:
+                                if met[0] != orth or met[1] != surface:
+                                    plan[2] = [{met[0]: None, orth: None}, {met[1]: None, surface: None}]
+                            else:                               # spellings met here, in order (a dict keeps the first)
+                                met[0][orth] = None
+                                met[1][surface] = None
+
+                if rare:
+                    # Each use of a rare compound is also a use of its free parts on the list — their count, score,
+                    # tiers, sources and the file they are first met in; never an example sentence (above).
+                    rare = set(rare)
+                    for lemma, reading, _surface, _orth in sentence_unknowns:
+                        if (lemma, reading) not in rare:
+                            continue
+                        for part in _view.credits((lemma, reading)):
+                            file_credits[part] += 1
+                            if _known(part) or _never(part):
+                                continue
+                            entry = word_stats[part]
+                            entry["score"] += weight
+                            entry["total_count"] += 1
+                            entry["sources"].add(file_basename)
+                            if label == "HighPriority": entry["high_count"] += 1
+                            elif label == "LowPriority": entry["low_count"] += 1
+                            elif label == "GoalContent": entry["goal_count"] += 1
+                            if file_is_spoken: entry["spoken_count"] += 1
+                            entry["series"].add(file_series)
+                            if seq_idx < entry["min_seq"]:
+                                entry["min_seq"] = seq_idx
+                            plan = entry.get("_plan")
+                            if plan is not False:
+                                if plan is None or plan[0] != seq_idx:
+                                    if plan is None and _plan_keys is not None and part not in _plan_keys:
+                                        entry["_plan"] = False
+                                    else:
+                                        file_uses[part] = entry["_plan"] = [seq_idx, 1, None]
+                                else:
+                                    plan[1] += 1
+
+                # Each phrase the learner doesn't know as a whole takes the sentence as a candidate example. Its unknowns
+                # are the sentence's unknown words outside it, and the words it waits for (never the i+1 of a phrase whose
+                # own word is still new: 本題に入る while 本題 is); a word's examples keep their own unknowns (above).
+                marks = unk_freqs = s_hash = lrs_t = None
+                if found:
+                    marks = tuple(index for _start, _end, index in found)
+                    unknown_uses = None         # the sentence's unknown words, each with its uses here
+                    is_too_short = 1 if len(s_text) < min_chars else 0
+                    is_too_long = 1 if len(s_text) > preferred_max_chars else 0
+                    is_over_hard_max = len(s_text) > max_chars
+                    for start, end, index in found:
+                        if _phrase_known.get(index) or (_phrase_uses is not None and (
+                                _phrase_uses[index] < floor_count if _phrase_on is None else index not in _phrase_on)):
+                            continue
+                        entry = phrase_stats[index]
+                        first_here = entry.get("_fsq") != seq_idx
+                        if first_here:
+                            entry["_fsq"] = seq_idx     # its first sentence in this file: below, whatever the shortlists
+                        elif _table is None and not _could_take(entry, is_too_short, is_too_long, src_idx, file_is_spoken,
+                                                                is_over_hard_max):
+                            continue
+                        if unknown_uses is None:
+                            unknown_uses = Counter(unknown_keys)
+                        waits = _phrase_waits[index][0]
+                        inside = [(t[0], t[1]) for t in s_tokens[start:end]]
+                        if not waits and unknown_uses.keys().isdisjoint(inside):
+                            # No new word inside it and none waited for: the sentence's unknowns are its words' own (3.).
+                            if unk_freqs is None and _shortlists:
+                                unk_freqs = _unknown_counts(unique_lrs)
+                            lrs, freqs = unique_lrs, unk_freqs
+                        else:
+                            # The unknowns outside the phrase: a word met only inside it is the phrase's own.
+                            lrs = set(unknown_uses)
+                            for lr in inside:
+                                if lr in lrs and unknown_uses[lr] <= inside.count(lr):
+                                    lrs.discard(lr)
+                            lrs.update(waits)
+                            if rare:
+                                lrs = ((lrs - rare)
+                                       | {unit for lr in lrs & rare for unit in _view.units(lr) if not _known(unit)})
+                            freqs = _unknown_counts(lrs) if _shortlists else None
+                        if s_hash is None:
+                            s_hash = plan_rules.text_hash_of(s_text)
+                        if _shortlists:
+                            new_ctx = _candidate(is_too_short, is_too_long,
+                                                 rolling_context_cost(_phrase_uses_of(index), freqs),
+                                                 lrs, s_text, src_idx, marks, len(freqs), s_hash, s_no)
+                        if _table is not None and (first_here or not is_over_hard_max):
+                            _table.add(index, src_idx, s_no, len(s_text), s_hash, lrs, marks,
+                                       *_line_words(s_text, s_tokens, s_no).of_span(start, end), over=is_over_hard_max)
+                        if not _shortlists:
+                            continue                    # (release 2: the table alone)
+                        if first_here:
+                            # its first sentence in this file: the plan's (Context 1 and a near candidate wherever the file
+                            # goes) kept compact, and whole while it is one of the files nearest its first meeting here
+                            if _plan_on:
+                                file_phrase_firsts[index] = (s_no, is_too_short, is_too_long, tuple(lrs), marks, s_hash,
+                                                             len(s_text))
+                            if _near_wanted(entry):
+                                _near_add(entry, new_ctx)
+                        _offer_context(entry, new_ctx, file_is_spoken, is_over_hard_max)
+
+                # 3. Update Best Contexts (once per unique unknown per sentence)
+                if not targets:
+                    continue        # an example for no word (most sentences, once most words are known)
                 is_too_short = 1 if len(s_text) < min_chars else 0
+                
                 is_too_long = 1 if len(s_text) > preferred_max_chars else 0
+                # Hard cap: sentences longer than this are excluded from the candidate pool (they
+                # make poor examples); a word's own/original sentence is still kept as a fallback.
                 is_over_hard_max = len(s_text) > max_chars
-                for start, end, index in found:
-                    if _phrase_known.get(index) or (_phrase_uses is not None and (
-                            _phrase_uses[index] < floor_count if _phrase_on is None else index not in _phrase_on)):
-                        continue
-                    entry = phrase_stats[index]
-                    first_here = entry.get("_fsq") != seq_idx
-                    if first_here:
-                        entry["_fsq"] = seq_idx     # its first sentence in this file: below, whatever the shortlists
-                    elif _table is None and not _could_take(entry, is_too_short, is_too_long, src_idx, file_is_spoken,
-                                                            is_over_hard_max):
-                        continue
-                    if unknown_uses is None:
-                        unknown_uses = Counter(unknown_keys)
-                    waits = _phrase_waits[index][0]
-                    inside = [(t[0], t[1]) for t in s_tokens[start:end]]
-                    if not waits and unknown_uses.keys().isdisjoint(inside):
-                        # No new word inside it and none waited for: the sentence's unknowns are its words' own (3.).
-                        if unk_freqs is None and _shortlists:
-                            unk_freqs = _unknown_counts(unique_lrs)
-                        lrs, freqs = unique_lrs, unk_freqs
-                    else:
-                        # The unknowns outside the phrase: a word met only inside it is the phrase's own.
-                        lrs = set(unknown_uses)
-                        for lr in inside:
-                            if lr in lrs and unknown_uses[lr] <= inside.count(lr):
-                                lrs.discard(lr)
-                        lrs.update(waits)
-                        if rare:
-                            lrs = ((lrs - rare)
-                                   | {unit for lr in lrs & rare for unit in _view.units(lr) if not _known(unit)})
-                        freqs = _unknown_counts(lrs) if _shortlists else None
-                    if s_hash is None:
-                        s_hash = plan_rules.text_hash_of(s_text)
-                    if _shortlists:
-                        new_ctx = _candidate(is_too_short, is_too_long,
-                                             rolling_context_cost(_phrase_uses_of(index), freqs),
-                                             lrs, s_text, src_idx, marks, len(freqs), s_hash, s_no)
-                    if _table is not None and (first_here or not is_over_hard_max):
-                        _table.add(index, src_idx, s_no, len(s_text), s_hash, lrs, marks,
-                                   *_line_words(s_text, s_tokens, s_no).of_span(start, end), over=is_over_hard_max)
+
+                # The whole library's uses of each of this sentence's unknowns (ascending) — used to score
+                # each candidate by its rarer-than-target co-words (see rolling_context_cost). A word the
+                # learner can read through its known word (利用者) is not one of them (U9, above).
+                if unk_freqs is None and _shortlists:   # (worked out already when a set phrase here needed it, above)
+                    unk_freqs = _unknown_counts(unique_lrs)
+                if s_hash is None:
+                    s_hash = plan_rules.text_hash_of(s_text)
+                n_unknown = len(unk_freqs) if _shortlists else 0
+                audio_too = ENSURE_AUDIO_EXAMPLE and file_is_spoken and not is_over_hard_max
+
+                for key in targets:
+                    if _reachable is not None and key not in _reachable:
+                        continue                # never a row: no example sentence of its is ever shown
+                    entry = word_stats[key]
+                    near_too = False
+                    if _table is not None and (not is_over_hard_max or entry.get("_fsq") != seq_idx):
+                        _table.add(key, src_idx, s_no, len(s_text), s_hash, unique_lrs, marks or (),
+                                   *_line_words(s_text, s_tokens, s_no).of_word(key), over=is_over_hard_max)
                     if not _shortlists:
-                        continue                    # (release 2: the table alone)
-                    if first_here:
-                        # its first sentence in this file: the plan's (Context 1 and a near candidate wherever the file
-                        # goes) kept compact, and whole while it is one of the files nearest its first meeting here
-                        if _plan_on:
-                            file_phrase_firsts[index] = (s_no, is_too_short, is_too_long, tuple(lrs), marks, s_hash,
-                                                         len(s_text))
-                        if _near_wanted(entry):
-                            _near_add(entry, new_ctx)
-                    _offer_context(entry, new_ctx, file_is_spoken, is_over_hard_max)
-
-            # 3. Update Best Contexts (once per unique unknown per sentence)
-            if not targets:
-                continue        # an example for no word (most sentences, once most words are known)
-            is_too_short = 1 if len(s_text) < min_chars else 0
-            
-            is_too_long = 1 if len(s_text) > preferred_max_chars else 0
-            # Hard cap: sentences longer than this are excluded from the candidate pool (they
-            # make poor examples); a word's own/original sentence is still kept as a fallback.
-            is_over_hard_max = len(s_text) > max_chars
-
-            # The whole library's uses of each of this sentence's unknowns (ascending) — used to score
-            # each candidate by its rarer-than-target co-words (see rolling_context_cost). A word the
-            # learner can read through its known word (利用者) is not one of them (U9, above).
-            if unk_freqs is None and _shortlists:   # (worked out already when a set phrase here needed it, above)
-                unk_freqs = _unknown_counts(unique_lrs)
-            if s_hash is None:
-                s_hash = plan_rules.text_hash_of(s_text)
-            n_unknown = len(unk_freqs) if _shortlists else 0
-            audio_too = ENSURE_AUDIO_EXAMPLE and file_is_spoken and not is_over_hard_max
-
-            for key in targets:
-                if _reachable is not None and key not in _reachable:
-                    continue                # never a row: no example sentence of its is ever shown
-                entry = word_stats[key]
-                near_too = False
-                if _table is not None and (not is_over_hard_max or entry.get("_fsq") != seq_idx):
-                    _table.add(key, src_idx, s_no, len(s_text), s_hash, unique_lrs, marks or (),
-                               *_line_words(s_text, s_tokens, s_no).of_word(key), over=is_over_hard_max)
-                if not _shortlists:
-                    entry["_fsq"] = seq_idx         # (release 2: the table alone — its first line here, kept above)
-                    continue
-                if entry.get("_fsq") != seq_idx:
-                    # Its first sentence in this file: the plan's (Context 1 and a near candidate wherever the file
-                    # goes) kept compact; whole while it is one of the files nearest its first meeting in this order
-                    entry["_fsq"] = seq_idx
-                    if _plan_on:
-                        if lrs_t is None:
-                            lrs_t = tuple(unique_lrs)
-                        file_firsts[key] = (s_no, is_too_short, is_too_long, lrs_t, marks, s_hash, len(s_text))
-                    near_too = _near_wanted(entry)
-
-                # Rank this candidate by how many of the sentence's OTHER unknown words are
-                # rarer than this word — a proxy for how many stay unknown when the learner
-                # reaches it (common co-words are learned first) — by the whole library's counts, then
-                # (F7) the unknowns, the text's hash: the same shortlist in any order (order_free_key).
-                cost = rolling_context_cost(_uses(key), unk_freqs)
-                candidates, best = entry["candidate_contexts"], entry["best_contexts"]
-                first = entry["first_context"]
-                if (not near_too and not audio_too and len(candidates) >= plan_rules.POOL
-                        and len(best) >= plan_rules.POOL):
-                    head = (is_too_short, is_too_long, cost, n_unknown, s_hash)
-                    if head > candidates[-1][7][:5] and head > best[-1][7][:5]:
-                        # no chance of the shortlist: worse than either part's worst (each part is full), on its key's
-                        # first five parts already — its key isn't made
+                        entry["_fsq"] = seq_idx         # (release 2: the table alone — its first line here, kept above)
                         continue
-                new_ctx = _candidate(is_too_short, is_too_long, cost, unique_lrs, s_text, src_idx, marks, n_unknown,
-                                     s_hash, s_no)
-                if near_too:
-                    _near_add(entry, new_ctx)
-                if not first:
-                    entry["first_context"] = new_ctx
+                    if entry.get("_fsq") != seq_idx:
+                        # Its first sentence in this file: the plan's (Context 1 and a near candidate wherever the file
+                        # goes) kept compact; whole while it is one of the files nearest its first meeting in this order
+                        entry["_fsq"] = seq_idx
+                        if _plan_on:
+                            if lrs_t is None:
+                                lrs_t = tuple(unique_lrs)
+                            file_firsts[key] = (s_no, is_too_short, is_too_long, lrs_t, marks, s_hash, len(s_text))
+                        near_too = _near_wanted(entry)
 
-                # The audio shortlist is filled FIRST, apart from the main one: gating it behind the
-                # main pool's decisions would make it silently useless for exactly the book-heavy
-                # words that need it. YouTube first (its badge opens the video at the line), then the
-                # same order-free key; roomier than it needs to be on purpose — the real i+1 cost isn't
-                # known until selection, which re-weighs every entry.
-                if audio_too:
-                    plan_rules.keep_best(entry["audio_contexts"], new_ctx, plan_rules.AUDIO_POOL, 9, 5,
-                                         plan_rules.AUDIO_POOL, 4)
+                    # Rank this candidate by how many of the sentence's OTHER unknown words are
+                    # rarer than this word — a proxy for how many stay unknown when the learner
+                    # reaches it (common co-words are learned first) — by the whole library's counts, then
+                    # (F7) the unknowns, the text's hash: the same shortlist in any order (order_free_key).
+                    cost = rolling_context_cost(_uses(key), unk_freqs)
+                    candidates, best = entry["candidate_contexts"], entry["best_contexts"]
+                    first = entry["first_context"]
+                    if (not near_too and not audio_too and len(candidates) >= plan_rules.POOL
+                            and len(best) >= plan_rules.POOL):
+                        head = (is_too_short, is_too_long, cost, n_unknown, s_hash)
+                        if head > candidates[-1][7][:5] and head > best[-1][7][:5]:
+                            # no chance of the shortlist: worse than either part's worst (each part is full), on its key's
+                            # first five parts already — its key isn't made
+                            continue
+                    new_ctx = _candidate(is_too_short, is_too_long, cost, unique_lrs, s_text, src_idx, marks, n_unknown,
+                                         s_hash, s_no)
+                    if near_too:
+                        _near_add(entry, new_ctx)
+                    if not first:
+                        entry["first_context"] = new_ctx
 
-                # Very long sentences make poor secondary examples — keep them only as the
-                # word's own/original fallback (first_context above), not in the candidate pool.
-                if is_over_hard_max:
-                    continue
-                plan_rules.offer_spread_later(candidates, best, _offers_of(entry), new_ctx, plan_rules.POOL, 7, 5, 4)
+                    # The audio shortlist is filled FIRST, apart from the main one: gating it behind the
+                    # main pool's decisions would make it silently useless for exactly the book-heavy
+                    # words that need it. YouTube first (its badge opens the video at the line), then the
+                    # same order-free key; roomier than it needs to be on purpose — the real i+1 cost isn't
+                    # known until selection, which re-weighs every entry.
+                    if audio_too:
+                        plan_rules.keep_best(entry["audio_contexts"], new_ctx, plan_rules.AUDIO_POOL, 9, 5,
+                                             plan_rules.AUDIO_POOL, 4)
 
-        
-        file_id_cache[file_path] = walked.uses()
-        if _plan_on:
-            plan_files.append(_plan_file(file_uses, word_stats, file_phrase_spelled, phrase_stats)
-                              + (file_firsts, file_phrase_firsts))
-        if file_credits:
-            file_credit_cache[file_path] = file_credits
-        if file_phrases:
-            file_phrase_cache[file_path] = file_phrases
-        if file_bound:
-            file_bound_cache[file_path] = file_bound
-        if file_pieces:
-            file_piece_cache[file_path] = file_pieces
+                    # Very long sentences make poor secondary examples — keep them only as the
+                    # word's own/original fallback (first_context above), not in the candidate pool.
+                    if is_over_hard_max:
+                        continue
+                    plan_rules.offer_spread_later(candidates, best, _offers_of(entry), new_ctx, plan_rules.POOL, 7, 5, 4)
+
+            
+            file_id_cache[file_path] = walked.uses()
+            if _plan_on:
+                plan_files.append(_plan_file(file_uses, word_stats, file_phrase_spelled, phrase_stats)
+                                  + (file_firsts, file_phrase_firsts))
+            if file_credits:
+                file_credit_cache[file_path] = file_credits
+            if file_phrases:
+                file_phrase_cache[file_path] = file_phrases
+            if file_bound:
+                file_bound_cache[file_path] = file_bound
+            if file_pieces:
+                file_piece_cache[file_path] = file_pieces
+            file_row = _row_path(file_path, data_dir)
+            if _grammar is not None:
+                _grammar.file(file_path, file_row, seq_idx, len(walked), file_counted_at, file_unclear_at)
+            if _cover_sets is not None:
+                _cover_sets.end_file()
+            file_facts[file_path] = (file_total_words, file_known_words, file_lines, file_unclear, file_one, file_unlisted)
+        if _table is None:
+            _counted = _line_words = None
+        return (word_stats, phrase_stats, plan_files, file_facts, file_id_cache, file_credit_cache, file_piece_cache,
+                file_phrase_cache, file_bound_cache, _known, _readable, _view, _rare, _reachable, _phrase_on,
+                _phrase_known, _phrase_waits, _phrase_facts, _phrases_at, _word_state, _walk, _walked, _W_BOUND,
+                _uses, _phrase_uses_of, _unknown_counts, _candidate, min_chars, preferred_max_chars, max_chars,
+                _table, _cores, _counted, _shortlists, _line_words, _grammar)
+
+    (word_stats, phrase_stats, plan_files, file_facts, file_id_cache, file_credit_cache, file_piece_cache,
+     file_phrase_cache, file_bound_cache, _known, _readable, _view, _rare, _reachable, _phrase_on, _phrase_known,
+     _phrase_waits, _phrase_facts, _phrases_at, _word_state, _walk, _walked, _W_BOUND, _uses, _phrase_uses_of,
+     _unknown_counts, _candidate, min_chars, preferred_max_chars, max_chars, _table, _cores, _counted, _shortlists,
+     _line_words, _grammar) = _walk_files(
+        known_words_initial, known_lemmas_initial, ignore_list)
+
+    # Library-wide modality inputs (see app/modality.py): every distinct work — the denominator for the dispersion
+    # check — and the subtitle/YouTube files, i.e. how much listening material there is
+    library_series = {_series_name(file_path, data_dir) for file_path, _l, _w, _type in found_files}
+    spoken_file_count = sum(1 for _p, _l, _w, source_type in found_files if source_type in _SPOKEN)
+    file_stats = []
+    file_ks = []                # *Known sentences*: each file's (sentences, clear, one word away), in found_files' order
+    for file_path, _label, _weight, _type in found_files:
+        file_total_words, file_known_words, file_lines, file_unclear, file_one, file_unlisted = file_facts[file_path]
         coverage = (file_known_words / file_total_words * 100) if file_total_words > 0 else 0
         file_ks.append((file_lines, file_lines - file_unclear, file_one))
-        file_row = _row_path(file_path, data_dir)
-        if _grammar is not None:
-            _grammar.file(file_path, file_row, seq_idx, len(walked), file_counted_at, file_unclear_at)
-        if _cover_sets is not None:
-            _cover_sets.end_file()
         file_stats.append({
             "File": os.path.basename(file_path),
-            "Path": file_row,
+            "Path": _row_path(file_path, data_dir),
             "Total Words": file_total_words,
             "Known Count": file_known_words,
             "Coverage (%)": round(coverage, 2),
@@ -10752,7 +10774,7 @@ def main():
         key = f"{lemma}|{reading}"
         serializable_data = data.copy()
         serializable_data.pop("_near", None)    # (F7: the pick's working list, never an output)
-        serializable_data["sources"] = list(data["sources"])
+        serializable_data["sources"] = sorted(data["sources"])
         # `series` is a set like `sources`; JSON has no set type. Kept as a COUNT rather than the
         # names — nothing reads the names back, and on a large library storing them would inflate
         # word_stats.json for no purpose (the file was deliberately slimmed for exactly this reason).

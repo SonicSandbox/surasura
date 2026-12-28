@@ -14,7 +14,7 @@ from app.connect import fit_check, runner, sentence_audio, swap, swap_queue
 from app.connect.ledger import Ledger
 from tests.connect.test_am_fix_swap_duplicate import Anki as _AddAnki, _simple_swap, _steps, _words
 from tests.connect.test_full_swap import _card, _rendered, _value
-from tests.connect.test_kantan_sl_swap import CASES, _row, ledger  # noqa: F401
+from tests.connect.test_kantan_sl_swap import CASES, Steps, _lists, _row, ledger  # noqa: F401
 from tests.connect.test_swap_fallback import PICKED, _in_place_swap
 from tests.connect.test_swap_new_card_retry import _LoopSteps as _NewCardSteps
 
@@ -135,7 +135,6 @@ def test_a_later_swap_of_that_card_is_in_place_and_each_undo_gives_the_line_befo
     anki.cards_[9000].update(queue=-1, flags=3)
     entry = swap_queue.add(lang, word, 9000, 900, "sync-2")
     monkeypatch.setattr(swap, "choose_line", lambda *a, **k: (8, THIRD[lang]))
-    from tests.connect.test_kantan_sl_swap import Steps
     swap.look(Steps(), ledger, lang, store_id="s1", anki=anki, files=5)
     row = swap._rows(ledger, "ref = ?", (entry["id"],))[-1]
     assert (row["state"], row["kind"]) == (swap.QUEUED, swap.IN_PLACE)
@@ -151,21 +150,30 @@ def test_a_later_swap_of_that_card_is_in_place_and_each_undo_gives_the_line_befo
     assert {k: v["value"] for k, v in anki.notes_[900]["fields"].items()} == old
 
 
+def _job_gone(ledger, row):  # noqa: F811
+    """The stopped job never gets back to its card: its video went."""
+    ledger.end_batch(row["job_id"], 1, "uncertain")
+    ledger.set_state(row["job_id"], "failed", reason="the video is gone")
+
+
+def _state(anki):
+    return ({k: v["value"] for k, v in anki.notes_[900]["fields"].items()}, sorted(anki.notes_[900]["tags"]),
+            {k: anki.cards_[9000][k] for k in ("queue", "flags", "reps", "ivl")}, dict(anki.media))
+
+
 @LANGS
 def test_another_line_after_the_stop_goes_on_the_same_card_and_undo_gives_the_first_one(ledger, tmp_path,  # noqa: F811
                                                                                         monkeypatch, lang):
-    """The stopped job's episode went (its job failed), and the swap asked another line: the unrecorded write is put
-    back first, so the card is never judged hand-edited and Undo gives the learner's own line, not the one between."""
+    """The swap asked another line once the stopped job had failed: the write nobody recorded is put back first, so the
+    card is never judged hand-edited and Undo gives the learner's own line, not the one between."""
     anki, steps, row, _renders = _stopped(ledger, lang, tmp_path, monkeypatch)
-    old = {k: v["value"] for k, v in _card(Anki(), lang).notes_[900]["fields"].items()}
-    ledger.end_batch(row["job_id"], 1, "uncertain")
-    ledger.set_state(row["job_id"], "failed", reason="the video is gone")
+    old = _state(_card(Anki(), lang))
+    _job_gone(ledger, row)
     monkeypatch.setattr(swap, "choose_line", lambda *a, **k: (8, THIRD[lang]))
-    from tests.connect.test_kantan_sl_swap import Steps
-    for _ in range(2):                      # one look lets the job go, the next asks again
-        swap.look(Steps(), ledger, lang, store_id="s1", anki=anki, files=5)
+    swap.look(Steps(), ledger, lang, store_id="s1", anki=anki, files=5)
     row = _row(ledger, row["id"])
     assert (row["state"], row["kind"], row["line"]) == (swap.QUEUED, swap.IN_PLACE, THIRD[lang])
+    assert _state(anki) == old
     third = _rendered(tmp_path, lang)
     third["fields"]["Sentence"] = THIRD[lang]
     steps.real = _steps(tmp_path, monkeypatch, anki, third)
@@ -173,8 +181,51 @@ def test_another_line_after_the_stop_goes_on_the_same_card_and_undo_gives_the_fi
     _look(steps, ledger, lang)
     assert _notes(anki) == [900] and _value(anki, "Sentence") == THIRD[lang]
     assert swap.undo(anki, ledger, lang, row["id"])["undone"]
-    assert {k: v["value"] for k, v in anki.notes_[900]["fields"].items()} == old
-    assert swap.SWAP_TAG not in anki.notes_[900]["tags"]
+    assert _state(anki)[:2] == old[:2]
+
+
+@LANGS
+@pytest.mark.parametrize("ignored", [False, True], ids=["no other line", "the word ignored"])
+def test_with_no_line_left_after_the_stop_the_card_is_as_the_learner_left_it(ledger, tmp_path, monkeypatch,  # noqa: F811
+                                                                             lang, ignored):
+    anki, _steps_, row, _renders = _stopped(ledger, lang, tmp_path, monkeypatch)
+    _job_gone(ledger, row)
+    monkeypatch.setattr(swap, "choose_line", lambda *a, **k: None)
+    if ignored:
+        _lists(lang, ignored=[CASES[lang][0]])
+    monkeypatch.setattr(anki, "busy", True, raising=False)          # reviewing: nothing written, asked again
+    swap.look(Steps(), ledger, lang, store_id="s1", anki=anki, files=5)
+    assert _row(ledger, row["id"])["wrote"], "still to be put back"
+    monkeypatch.setattr(anki, "busy", False, raising=False)
+    swap.look(Steps(), ledger, lang, store_id="s1", anki=anki, files=5)
+    row = _row(ledger, row["id"])
+    assert row["state"] == (swap.DROPPED if ignored else swap.WAITS) and row["wrote"] is None
+    assert _state(anki) == _state(_card(Anki(), lang)), "its sentence, tags, clips, and still put away with its flag"
+
+
+def test_a_put_back_stopped_after_the_fields_still_puts_the_tags_back(ledger, tmp_path, monkeypatch):  # noqa: F811
+    anki, _steps_, row, _renders = _stopped(ledger, "ja", tmp_path, monkeypatch)
+    _job_gone(ledger, row)
+    monkeypatch.setattr(swap, "choose_line", lambda *a, **k: None)
+
+    def ended(*a, **k):
+        raise Killed()
+    with monkeypatch.context() as m, pytest.raises(Killed):
+        m.setattr(sentence_audio, "_tags_off", ended)
+        swap.look(Steps(), ledger, "ja", store_id="s1", anki=anki, files=5)
+    swap.look(Steps(), ledger, "ja", store_id="s1", anki=anki, files=5)
+    assert _state(anki) == _state(_card(Anki(), "ja"))
+
+
+@LANGS
+def test_a_card_on_record_is_never_put_back_though_its_flag_was_taken_back_since(ledger, tmp_path,  # noqa: F811
+                                                                                 monkeypatch, lang):
+    anki, steps, row, _renders = _stopped(ledger, lang, tmp_path, monkeypatch)
+    _look(steps, ledger, lang)
+    after = _state(anki)
+    swap._set(ledger, row["id"], state=swap.DROPPED)                # `_follow`: the queue's entry dropped once made
+    swap.look(Steps(), ledger, lang, store_id="s1", anki=anki, files=5)
+    assert _state(anki) == after and _row(ledger, row["id"])["wrote"]
 
 
 @LANGS

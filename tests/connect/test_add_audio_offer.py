@@ -681,12 +681,12 @@ def test_the_pressed_line_says_what_runs_or_what_it_waits_for(book, fake_miner, 
         inbox.consume(store, "ja", ledger)
         runner._add_audio_offers(book["steps"], ledger, "ja")
         [offer] = _offers(ledger)
-    assert _line_of(path) == (offer["say"], ("add_audio", "dismiss")) and "20 to 30 minutes" in offer["say"]
+    assert _line_of(path) == (offer["say"], ("add_audio", "dismiss")) and "many hours" in offer["say"]
     got = actions.add_audio("ja", offer["id"], {"connect_enabled": True}, path=path)
     title, buttons = _line_of(path)                                   # before Connect has read the ask
     held, _none = _line_of(path, paused=True)
     assert runner.PAUSED in held and got["title"] in held and runner.ADD_AUDIO_NEXT not in held
-    assert runner.ADD_AUDIO_NEXT in title and "each hour of audio" in title and buttons == ("dismiss",)
+    assert runner.ADD_AUDIO_NEXT in title and "many hours" in title and buttons == ("dismiss",)
     with book["steps"]._open("ja") as store, Ledger(path) as ledger:
         store.ask_mining([got["line_up"]])
         inbox.consume(store, "ja", ledger)

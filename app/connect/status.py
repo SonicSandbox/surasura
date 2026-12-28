@@ -567,8 +567,8 @@ def _lining(conn, lang, item, jobs, now=None):
             say = runner.ADD_AUDIO_TURN + runner.ADD_AUDIO_LONG
         elif not why:
             say = runner.ADD_AUDIO_NEXT + runner.ADD_AUDIO_LONG
-        elif runner.lining_up(why):
-            say = why + runner.ADD_AUDIO_LONG
+        elif runner.lining_up(why):             # (how far, and how long at its own pace: `lineup.how_far`)
+            say = why
         elif conn.execute("SELECT 1 FROM needs WHERE language = ? AND kind = ? AND say = ? AND fixed_at IS NULL",
                           (lang, runner.SPEECH_NEED, why)).fetchone():
             say = runner.ADD_AUDIO_HELD.format(why=runner.ADD_AUDIO_ANSWER[:1].upper() + runner.ADD_AUDIO_ANSWER[1:])

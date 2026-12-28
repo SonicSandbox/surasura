@@ -61,7 +61,7 @@ ANSWER = "speech.json"          # AB-Q2's answer: {"answer": "yes" | "no", "at"}
 # AB-Q2: the speech model's one question (Connect's standing *Needs you* line: `runner._line_up`, `actions.speech_model`)
 # and, its download failed or stopped, the same question with why (kept while unanswered: review B-6)
 SPEECH_ASK = ("Lining up books with their audiobooks, and checking an audiobook's own subtitles, needs Anki Miner's "
-              "speech model: a 0.5 GB download, then about 20–30 minutes for each hour of audio. Download it? Not now: "
+              "speech model: a 0.5 GB download. A long audiobook can then take many hours. Download it? Not now: "
               "their cards are made without sentence audio.")
 SPEECH_FAILED = "Anki Miner's speech model didn't download ({why}). Download it again?"
 SPOT = "spot.json"              # the spot-check's verdicts: {key: {"verdict", "at", "shares"}}
@@ -248,8 +248,7 @@ def look(key):
             return state
         progress = anki_miner.read_progress(os.path.join(folder(key), "run"), RUN_ID)
         if progress and progress.get("stages"):
-            files = max(1, progress["stages"] // 2)
-            return write(key, dict(state, file=min(files, max(1, (progress["stage"] + 1) // 2)), of=files))
+            return write(key, with_progress(state, progress))
         return state
     _RUNNING.pop(key, None)
     return write(key, _ended(key, state, verdict))
@@ -313,6 +312,40 @@ def stop(key):
         write(key, dict(state, status=STOPPED, stopped_at=utc()))
         return True
     return False
+
+
+PACE_GAP_S = 600                # looks further apart than this: the computer slept, its pace is measured anew
+PACE_FROM_S, PACE_FROM = 1200, 0.02     # ... and said after this long, and this much of the listening
+
+
+def with_progress(state, progress, now=None):
+    """The state with what Anki Miner's `progress` (two stages an audio file, listening then lining up) says: `file` of
+    `of`, `share` (all of it, 0 to 1) and what its pace is measured from (`how_far`)."""
+    now = time.time() if now is None else now
+    stages, stage = progress["stages"], max(1, progress["stage"])
+    files, part = max(1, stages // 2), min(1.0, (progress.get("done") or 0) / (progress.get("total") or 100))
+    heard = min(1.0, (stage // 2 + (part if stage % 2 else 0)) / files)     # lining up takes little beside listening
+    if state.get("heard_at") is None or now - state["heard_at"] > PACE_GAP_S:
+        state = dict(state, pace_at=now, pace_heard=heard)
+    return dict(state, file=min(files, (stage + 1) // 2), of=files, share=min(0.99, (stage - 1 + part) / stages),
+                heard=heard, heard_at=now)
+
+
+def how_far(state, now=None):
+    """What a running line-up's line says after its file (the one place of these words): how much of all of it is done,
+    and how long the rest takes at its own pace so far — nothing while there is too little to go by."""
+    if state.get("share") is None:
+        return ""
+    share = state["share"] * 100
+    said = f" · {share:.1f}%" if share < 10 else f" · {int(share)}%"
+    took = state["heard_at"] - state["pace_at"]
+    went = state["heard"] - state["pace_heard"]
+    if took < PACE_FROM_S or went < PACE_FROM:
+        return said
+    left = (1 - state["heard"]) * took / went
+    hours = round(left / 3600)
+    return said + (f" · about {hours} hours left at this pace" if hours > 1 else " · about an hour left at this pace"
+                   if left > 2400 else " · less than an hour left at this pace")
 
 
 def file_line(state):

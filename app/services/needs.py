@@ -457,6 +457,7 @@ STRINGS = {
     # UXDEBT-CONNECT 8 (FRICTION-SETTINGS, PROVISIONAL): never "your next Generate" — it runs by itself
     "swap_waits_say": ("Each new card is made once a new episode or book says its word again, or once your library "
                        "is read again."),
+    "swap_waits_say_never": "No other sentence can help: nothing more is tried.",    # (every word: no dictionary entry)
     # NEEDS-FIX (PROVISIONAL): each word's own reason (Connect's `sentences.why_none`, Swap's TRIED)
     "swap_waits_line": "「{word}」: {why}",
     # SWAP-KEEP s4 (PROVISIONAL; Sonic 2026-12-17: once, on his press): earlier swaps left an old card in reviews
@@ -2039,7 +2040,8 @@ def _swap_entries(connect, seen, answered=frozenset()):
                 word=w.get("word") or "", why=_swap_wait_why(w.get("why"))), item_id=None, label=w.get("word") or "",
                 number=None, rel_path=None, actions=()) for w in waits)      # NEEDS-FIX: each word, its own reason
             out.append(Entry(key=key, kind=SWAP_WAITS, title=title, lines=lines, actions=("leave_swap_wait",),
-                             unseen=key not in seen, say=STRINGS["swap_waits_say"],
+                             unseen=key not in seen, say=STRINGS["swap_waits_say_never" if all(
+                                 w.get("why") == "no_definition" for w in waits) else "swap_waits_say"],
                              data={"words": [w.get("word") for w in waits]}))
     return out
 

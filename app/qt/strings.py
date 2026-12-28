@@ -1864,8 +1864,8 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
                                            "this book again"),
     # Iro-AA (PROVISIONAL): the AI voice's beta, on and installed
     # Kura-AB3 A2, cut down by AUDIO-FILL (PROVISIONAL): a book paired with its audiobook after some cards were made
-    "add_audio": ("Line it up", "Mines its first part again, which lines the book up with its audiobook: 20 to 30 "
-                                "minutes for each hour of audio. Then Add sound gives those cards the narrator's voice"),
+    "add_audio": ("Line it up", "Mines its first part again, which lines the book up with its audiobook: it "
+                                "can take many hours. Then Add sound gives those cards the narrator's voice"),
     "mine_anyway": ("Mine anyway", "Make its cards without timing them to the video"),
     "ask_hato": ("Ask hato again", "Ask hato for the videos it paired, now"),
     "dismiss": ("Dismiss", "Take this off the list"),

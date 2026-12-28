@@ -1207,6 +1207,29 @@ def test_a_poor_line_up_is_never_handed_to_the_pick(paired, fake_miner):
     assert got["lineup"] is None and "grade C" in got["line"] and got["item_id"] == paired["item"]
 
 
+@pytest.mark.parametrize("stage, done, shown", [(1, 7, "1.8%"), (1, 50, "12%"), (3, 50, "62%"), (4, 100, "99%")])
+def test_a_line_up_says_how_far_all_of_it_is(stage, done, shown):
+    """Why: *file 1 of 2* stood still for hours on a laptop while it went on."""
+    state = lineup.with_progress({}, {"stage": stage, "stages": 4, "done": done, "total": 100}, now=1000.0)
+    assert lineup.how_far(state, now=1000.0) == f" · {shown}" and (state["file"], state["of"]) == ((stage + 1) // 2, 2)
+
+
+def test_the_time_left_is_its_own_pace_or_none():
+    """Why: *20 to 30 minutes for each hour of audio* was measured on one desktop, and far too short on a laptop."""
+    at = lambda done, now, state: lineup.with_progress(state, {"stage": 1, "stages": 4, "done": done, "total": 100},  # noqa: E731
+                                                       now=now)
+    state = at(1, 0.0, {})
+    for minute, done in ((5, 2), (10, 3)):
+        state = at(done, minute * 60.0, state)
+        assert "left" not in lineup.how_far(state, now=minute * 60.0), "too little to go by"
+    for minute in range(12, 34, 2):
+        state = at(1 + minute // 5, minute * 60.0, state)
+    assert lineup.how_far(state, now=1920.0).endswith(" · about 17 hours left at this pace")   # 6 % of 200 in 32 min
+    asleep = at(8, 1920.0 + 7200, state)
+    assert "left" not in lineup.how_far(asleep, now=1920.0 + 7200), "the computer slept: its pace is measured anew"
+    assert lineup.how_far({}, now=0.0) == "" and lineup.how_far({"file": 1, "of": 2}, now=0.0) == ""
+
+
 def test_another_files_subtitle_running_past_the_audios_end_fails_the_spot_check(tmp_path, fake_miner):
     """The drill of record's fail case: chapter 2's subtitle beside chapter 1's shorter MP3 — its later lines lie past
     the audio's end, where Anki Miner cuts no clip: nothing heard there counts against it (never "couldn't check"),

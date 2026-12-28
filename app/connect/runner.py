@@ -204,14 +204,14 @@ ADD_AUDIO_NEED = "book-add-audio"
 SWAP_UPDATE_NEED = "swap-update"
 ADD_AUDIO_ASKED = "add_audio_asked:"
 ADD_AUDIO_WAIT = ("「{title}」 has its audiobook now. Line them up, so the cards Connect made from it before can get the "
-                  "narrator's voice? It takes 20 to 30 minutes for each hour of audio.")   # (PROVISIONAL words)
+                  "narrator's voice? It can take many hours.")   # (PROVISIONAL words)
 # ... once pressed, what that line says in place of its question (`status._lining`; PROVISIONAL words)
 ADD_AUDIO_NEXT = LINING_UP + " it comes next"
 ADD_AUDIO_START = LINING_UP + " starting"
 ADD_AUDIO_TURN = LINING_UP + " after the cards being made now"
 ADD_AUDIO_HELD = "Its audiobook isn't lined up yet. {why}"
 ADD_AUDIO_ANSWER = "it waits for your answer about Anki Miner's speech model, on this page."
-ADD_AUDIO_LONG = " · 20 to 30 minutes for each hour of audio"
+ADD_AUDIO_LONG = " · it can take many hours"
 ADD_AUDIO_UNREAD_S = 180        # an ask not read by then: is it still asked, or was it undone (the question again)?
 ADD_AUDIO_WAITING, ADD_AUDIO_LINED, ADD_AUDIO_GONE = "waiting", "lined", "gone"   # the record's stage: offered
 # before its line-up / after / it can't be lined up any more (its line fixed)
@@ -6274,7 +6274,8 @@ class Steps:
                 self._mark_line_up(lang, ab, "none")
             return None
         if status == lineup.RUNNING:
-            raise _lining(LINING_UP_FILE.format(k=lineup.file_line(state)[0], n=lineup.file_line(state)[1]), key)
+            raise _lining(LINING_UP_FILE.format(k=lineup.file_line(state)[0], n=lineup.file_line(state)[1]) +
+                          lineup.how_far(state), key)
         if lineup.running(key):             # stopped, its child not ended yet: never a second run on its folder
             raise _lining(LINING_UP_STOPPING, key)
         if status == lineup.STOPPED and not state.get("own_stop") and not _newer(asked, state.get("stopped_at")):
@@ -6667,7 +6668,8 @@ class Steps:
     def _swap_render(self, lang, job, picked, words, attempt, ready):
         """A swap's word rendered on its line (`anki_miner.render_line`: nothing sent to Anki, no word audio — the card
         keeps its own: FS-R), its media named by the line -> (word, rendered, why): `rendered` None when there's none (no
-        `render`: why `swap.NO_RENDER`; Anki Miner's refusal of the line, the word not found on it: why None). `ready`:
+        `render`: why `swap.NO_RENDER`; Anki Miner's answer, no dictionary entry or the word not on its line: that
+        outcome (`_render_said`); its refusal of the line: why None). `ready`:
         `_swap_setup`'s. Raises the waits mining raises."""
         from app import settings_manager
         from app.connect import anki_miner, book_units, media_names, power, swap
@@ -6707,8 +6709,8 @@ class Steps:
             raise _miner_wait_or_needs(e, self.url) from None
         word = words[0] if words else None
         rendered = got.get((word["word"], word["reading"])) if word else None
-        if rendered is None:
-            return word, None, None             # Anki Miner didn't find the word on that line
+        if rendered is None or rendered.get("answer"):
+            return word, None, (rendered or {}).get("answer")
         if not picked.get("reading"):           # a book's line has no clip; an audio episode's cover is shared (Z-16)
             values, named = media_names.by_line(
                 rendered.get("fields"), {os.path.basename(p): p for p in rendered.get("files") or ()},
@@ -6737,6 +6739,8 @@ class Steps:
         if why == swap.NO_RENDER:               # FS-FLIP × AM-FIX: no new card can be made either (`swap_new_card`):
             raise Needs(SWAP_UPDATE_NEED, swap.UPDATE_TO_SWAP, standing=True)    # it waits, then keeps the same card
         _fixed(ledger, lang, kinds=(SWAP_UPDATE_NEED,))     # render answered: Anki Miner was updated
+        if why:
+            return _render_said(word, why, mapping)
         if rendered is None:
             return _render_again(job, words, mapping)
         from app import anki_connect, locks
@@ -6816,6 +6820,8 @@ class Steps:
         if why == swap.NO_RENDER:
             raise Needs(SWAP_UPDATE_NEED, swap.UPDATE_TO_SWAP, standing=True)
         _fixed(ledger, lang, kinds=(SWAP_UPDATE_NEED,))     # render answered: Anki Miner was updated
+        if why:
+            return _render_said(word, why, mapping)
         if rendered is None:
             return _render_again(job, words, mapping)
         tags = (runfile.job_tag(_tag(job)), *runfile.card_tags(*(self.source(lang, job) or (None,))),
@@ -7063,6 +7069,13 @@ def _render_again(job, words, mapping):
     new card beside its old one (`Steps.swap_new_card`), never `mine`, which refuses it as the old card's duplicate."""
     log.info("Connect: job %s's swap rendered no card: tried again", job.get("id"))
     return {"outcomes": [_unsure(w) for w in words], "app": None, "doubt": True, "deck": getattr(mapping, "deck", None)}
+
+
+def _render_said(word, outcome, mapping):
+    """NEEDS-22: a render Anki Miner answered with no (`outcome`: its dictionary has no entry for the word, or the line
+    doesn't hold it) -> the batch's settled answer, as `mine`'s: never tried again, never *stopped*."""
+    return {"outcomes": [dict(_unsure(word), outcome=outcome)], "app": None, "doubt": False,
+            "deck": getattr(mapping, "deck", None)}
 
 
 def anki_wait(reason):

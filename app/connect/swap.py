@@ -1228,6 +1228,8 @@ def _due(row, count, generated=None):
     """A waiting ask is looked at again once RETRY_S has passed, the library holds another number of files, or a
     Generate wrote the list since it was last tried (`generated`: `_generated_at`'s time; NEEDS-FIX — a word the list
     now has lines for never waits 6 h for them)."""
+    if row.get("why") == NO_DEFINITION:     # no other line helps a word Anki Miner's dictionary lacks: a press asks again
+        return False
     if row.get("tried_at") is None:
         return True
     if count is not None and row.get("tried_files") is not None and count != row["tried_files"]:
@@ -1963,9 +1965,9 @@ def _finish(ledger, language, row, out, state_of=None, anki=None):
     # another episode next look — after TRIES of them, the ask waits
     tried = (json.loads(row["tried"]) if row.get("tried") else []) + [row["item_id"]]
     # (a line pressed: that line again at a later look, TRIES in all, and why it has no card said from the first)
-    state = WAITS if len(tried) >= TRIES or pressed(row) else ASKED
-    why = _line_why(ledger, language, row, row["item_id"]) if pressed(row) else \
-        _tried_why(ledger, language, row, tried) if state == WAITS else None
+    why = _line_why(ledger, language, row, row["item_id"]) if pressed(row) else _tried_why(ledger, language, row, tried)
+    state = WAITS if len(tried) >= TRIES or pressed(row) or why == NO_DEFINITION else ASKED
+    why = why if state == WAITS else None
     with ledger.transaction():
         if _take_line(ledger, row["id"]):   # ASK-MOVE: a newer line pressed: that one next, none of the old one's tries
             return                          # (in the write that counts them: a press comes before it or after it)

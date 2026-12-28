@@ -11,21 +11,24 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CALLS = {"urlopen", "build_opener", "install_opener", "urlretrieve", "URLopener", "FancyURLopener", "HTTPSConnection",
-         "HTTPSHandler"}
+         "HTTPSHandler", "SSLContext"}
 UNCHECKED = {"_create_unverified_context", "_create_stdlib_context", "CERT_NONE", "CERT_OPTIONAL",
              "_create_default_https_context", "disable_warnings"}
 LOOPBACK, LOCAL_FILE = "this computer only, no TLS", "a file:// address of a rehearsal"
 ALLOWED = {"app/anki_connect.py": ({"urlopen": 1}, LOOPBACK),
            "app/update_checker.py": ({"urlopen": 1}, LOCAL_FILE),
+           "app/piyo_phone/link.py": ({"SSLContext": 1}, "the phone link's own server side"),
            "modules/irodori/server.py": ({"build_opener": 1}, LOOPBACK)}
 
 
 def _names(tree):
-    """(name, line) of each name used: x.name, name, `from m import name`. `tls.urlopen` / `tls.opener` are the home's."""
+    """(name, line) of each name used: x.name, name, "name" (getattr's), `from m import name`. `tls.urlopen` / `tls.opener` are the home's."""
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
             if not (isinstance(node.value, ast.Name) and node.value.id == "tls"):
                 yield node.attr, node.lineno
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            yield node.value, node.lineno
         elif isinstance(node, ast.Name):
             yield node.id, node.lineno
         elif isinstance(node, ast.ImportFrom):
@@ -41,7 +44,7 @@ def _switched_off(tree):
             yield node.value.lineno
         elif isinstance(node, ast.Assign):
             for target in node.targets:
-                if isinstance(target, ast.Attribute) and target.attr in ("check_hostname", "verify_mode"):
+                if isinstance(target, ast.Attribute) and target.attr in ("check_hostname", "verify_mode", "verify"):
                     yield node.lineno
 
 
@@ -85,7 +88,9 @@ def test_every_secure_call_goes_through_the_one_home():
     "import urllib.request\nurllib.request.urlopen('https://x')", "from urllib.request import urlopen as u",
     "import urllib.request as r\nr.build_opener()", "import http.client\nhttp.client.HTTPSConnection('x')",
     "def f(opener=urllib.request.urlopen): pass", "import ssl\nssl._create_unverified_context()",
-    "requests.get('https://x', verify=False)", "c.check_hostname = False", "c.verify_mode = ssl.CERT_NONE"])
+    "requests.get('https://x', verify=False)", "c.check_hostname = False", "session.verify = False",
+    "getattr(urllib.request, 'urlopen')('https://x')", "import ssl\nssl.SSLContext(ssl.PROTOCOL_TLS)",
+    "pool(cert_reqs='CERT_NONE')", "c.verify_mode = ssl.CERT_NONE"])
 def test_the_look_finds_a_new_one(line):
     assert _look("app/new.py", line)
 

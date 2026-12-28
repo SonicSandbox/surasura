@@ -250,3 +250,19 @@ def test_a_trickle_ends_its_try_and_never_hangs(tmp_path, monkeypatch):
     updater.download("https://example.invalid/surasura_part_app.zip", str(dest), timeout=30, pauses=FAST)
     assert len(trickle.script) > 40, "the trickle ended after a few reads, not after all fifty"
     assert dest.read_bytes() == body and len(asked) == 2 and asked[1].startswith("bytes=")
+
+
+def test_a_refused_certificate_is_said_at_once_never_tried_again(tmp_path, monkeypatch):
+    # GitHub answered and this PC refused its certificate: the next tries would be refused too, 17 s of pauses for nothing.
+    import ssl
+    import urllib.error
+    asked = []
+
+    def urlopen(request, timeout=None, context=None):
+        asked.append(request.full_url)
+        raise urllib.error.URLError(ssl.SSLCertVerificationError(1, "certificate has expired"))
+    monkeypatch.setattr(updater.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(updater.time, "sleep", lambda s: pytest.fail("it waited to try again"))
+    with pytest.raises(updater.DownloadError) as raised:
+        updater.download("https://example.invalid/part.zip", str(tmp_path / "part-0.zip"))
+    assert len(asked) == 1 and updater.tls.refused(raised.value)

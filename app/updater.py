@@ -799,6 +799,8 @@ def download(url, dest, progress_cb=None, timeout=STALL_TIMEOUT, pauses=None):
             if not _retryable(e):
                 raise
             last = e
+            if tls.refused(e):                               # a certificate refused is refused again: said at once
+                break
     raise DownloadError(last) from last
 
 

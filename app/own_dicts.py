@@ -67,6 +67,7 @@ def chain(root=None):
 # AM-DICT: the dictionaries Anki Miner's own setup downloads (its catalogue's slots; 3.15's `jmdict-english`,
 # `cc-cedict`): it rebuilds these alone — any other one enabled is the learner's own, which only its window re-imports
 CATALOGUE = {"ja": frozenset(("jmdict-english",)), "zh": frozenset(("cc-cedict",))}
+TITLES = {"ja": "jmdict", "zh": "cc-cedict"}     # how the titles of those begin
 REIMPORT = "reimport after the app upgrade"     # Anki Miner's words for an index of another version (3.5 to 3.15)
 
 
@@ -239,6 +240,38 @@ def after_update(index, own=True):
                 if d["own"] == own and d["index"] is not None and d["index"] < index:
                     names[dict_id] = d["name"]
     return list(names.values())
+
+
+def setup_deletes(language, version, profile=None, root=None):
+    """Would Anki Miner's `setup`, on whatever profile, delete a dictionary of the learner's? The folder is one for all
+    profiles: once it has put in the recommended dictionary of `language`, it deletes every other one of the same dated
+    title. Never when the recommended one is there and of the index Anki Miner `version` reads (nothing is put in). Read
+    only."""
+    from app.connect import am_release
+    _config, _entries, dicts = _chain_of(language, profile, root or home())
+    index = am_release.index_of(version)
+
+    def meta(name):
+        return _json(os.path.join(dicts, name, "meta.json")) or _meta(os.path.join(dicts, name, "index.sqlite"))
+    try:
+        folders = [e.name for e in os.scandir(dicts) if e.is_dir()]
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    for slot in CATALOGUE.get(language, ()):
+        here = meta(slot) if slot in folders else {}
+        try:
+            if index and int(here.get("schema_version")) >= index:
+                continue
+        except (TypeError, ValueError):
+            pass
+        base = _DATED.sub("", str(here.get("source_name") or "")).strip().casefold()
+        for title in (str(meta(name).get("source_name") or "") for name in folders if name != slot):
+            other = _DATED.sub("", title).strip().casefold()
+            if _DATED.search(title) and (other == base or other.startswith(TITLES[language])):
+                return True
+    return False
 
 
 def stamp(links):

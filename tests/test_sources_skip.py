@@ -667,7 +667,7 @@ def test_the_notes_short_count_is_the_short_kind_alone_beside_each_roots_other_n
     store = type("S", (), {"meta": lambda self: {"store_id": "s", "epoch": 1}})()
     said = sources.notes("ja", store)
     assert said[3]["short"] == 2 and said[3]["not_read"] == [{"path": "D:/本/リンク", "why": "link"}]
-    assert said[4] == {"not_read": [], "kept_out": {}, "short": 1}
+    assert said[4] == {"not_read": [], "kept_out": {}, "short": 1, "raw": []}
     assert 5 not in said                                                         # nothing to say: no entry
 
 

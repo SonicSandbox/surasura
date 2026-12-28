@@ -1094,12 +1094,14 @@ class Walk:
     doesn't hold (a name join's, a file read without the store) get the run's own ids, `_RUN` up — never a store id,
     whatever another process adds to the vocabulary meanwhile."""
 
-    def __init__(self, store, classify, words=True):
+    def __init__(self, store, classify, words=True, like=None):
+        """`like`: another walk of the store, whose vocabulary (and the file it read last) this one shares."""
         np = self.np = _np()
         self.store, self.classify = store, classify
         self.words = words              # read each file's kept line words (`Store.file_ids`): only when they are used
-        self.types = [None]             # store type id -> token; read whole once (every file of a run is walked)
-        if store is not None:
+        self.types = like.types if like else [None]     # store type id -> token; read whole once (every file is walked)
+        self.last = like.last if like else [None, None]     # the last file asked for by its sentences: its path, its row
+        if store is not None and not like:
             one = {}.setdefault         # each string held once (a lemma is mostly its surface and orth: 20k 62 -> 25 MB)
             for row in store.conn.execute("SELECT id, lemma, reading, surface, orth FROM types ORDER BY id"):
                 if row[0] >= len(self.types):
@@ -1107,11 +1109,16 @@ class Walk:
                     _id, lemma, reading, surface, orth = row
                     self.types.append((one(lemma, lemma), one(reading, reading), one(surface, surface),
                                        one(orth, orth)))
-        self.own, self.own_ids = [], {}     # the run's own: id - _RUN -> token, token -> id
+        self.own, self.own_ids = (like.own, like.own_ids) if like else ([], {})     # the run's own: id - _RUN -> token, token -> id
         self.cls = np.zeros(len(self.types), np.uint8)      # 0: not decided yet
         self.kid = np.zeros(len(self.types), np.int32)
         self.own_cls, self.own_kid = np.zeros(64, np.uint8), np.zeros(64, np.int32)
         self.keys, self._kids = [], {}      # key number -> the word's key (as `classify` gave it first), and back
+
+    def renumber(self):
+        """`keys` were set anew (an update's: the kept walk's numbers): every type decided again as it is met."""
+        self._kids = {key: k for k, key in enumerate(self.keys)}
+        self.cls[:], self.own_cls[:] = 0, 0
 
     def intern(self, token):
         """A token's run-own id (`Store.file_ids`' joins; a file read without the store)."""
@@ -1188,11 +1195,17 @@ class Walk:
     def token(self, i):
         return self.own[i - _RUN] if i >= _RUN else self.types[i]
 
-    def file(self, path, blank=None):
+    def file(self, path, blank=None, only=None):
         """A file of the store as the walk reads it (`WalkFile`), the name tables' joins made (`Store.file_ids`) and the
         sentences of `blank` (a set of sentence numbers: a show's song lines) holding no words; None when the store
-        can't give it (not indexed, unreadable, no sentence): the caller reads it as tokens (`read`)."""
-        held = self.store.file_ids(path, self.intern, self.words) if self.store is not None else None
+        can't give it (not indexed, unreadable, no sentence): the caller reads it as tokens (`read`). `only`: the
+        sentences asked for, every other blank (an update's few, asked by two walks one after the other)."""
+        if only is not None and self.last[0] == path:
+            held = self.last[1]
+        else:
+            held = self.store.file_ids(path, self.intern, self.words) if self.store is not None else None
+            if only is not None:
+                self.last[:] = path, held
         if held is None:
             return None
         starts, ids, joined, texts, words = held
@@ -1200,7 +1213,7 @@ class Walk:
             return None                 # no sentence: read as tokens (a non-empty file is tokenized again there)
         np = self.np
         got = self._made(np.frombuffer(starts, np.int32), np.frombuffer(ids, np.int32), texts, None, words,
-                         joined, blank)
+                         joined, blank, only)
         if got is not None:
             try:
                 got._open()             # (a damaged texts blob, or not the ids' sentences: read as tokens)
@@ -1220,17 +1233,20 @@ class Walk:
         return self._made(np.frombuffer(starts, np.int32), np.frombuffer(ids, np.int32), None, texts, None, set(),
                           None)
 
-    def _made(self, starts, ids, texts_blob, texts, words, joined, blank):
+    def _made(self, starts, ids, texts_blob, texts, words, joined, blank, only=None):
         np = self.np
         n = len(starts) - 1
-        if blank:
-            out = sorted(no for no in blank if 0 <= no < n)
-            if out:
+        if blank or only is not None:
+            out = sorted(no for no in blank or () if 0 <= no < n)
+            if out or only is not None:
                 lengths = np.diff(starts)
                 keep = np.ones(n, bool)
+                if only is not None:
+                    keep[:] = False
+                    keep[only] = True
                 keep[out] = False
                 ids = ids[np.repeat(keep, lengths)]
-                lengths[out] = 0
+                lengths[~keep] = 0
                 starts = np.concatenate([[0], np.cumsum(lengths)]).astype(np.int32)
         states = self._states(ids)
         if states is None:

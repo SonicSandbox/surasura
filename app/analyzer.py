@@ -13,6 +13,7 @@ if __name__ == "__main__":
     from app import analyzer as _one
     sys.exit(_one.main() or 0)
 
+import itertools
 import json
 import re
 import csv
@@ -8524,6 +8525,15 @@ def _one_library_handle(run):
     return wrapper
 
 
+# What the walk made (main()'s `_walk_files`), the last three for an update of it (app/walk_update.py).
+_WALK_MADE = """
+    word_stats phrase_stats plan_files file_facts file_id_cache file_credit_cache file_piece_cache file_phrase_cache
+    file_bound_cache _known _readable _view _rare _reachable _phrase_on _phrase_known _phrase_waits _phrase_facts
+    _phrases_at _word_state _walk _walked _W_BOUND _uses _phrase_uses_of _unknown_counts _candidate min_chars
+    preferred_max_chars max_chars _table _cores _counted _shortlists _line_words _grammar _read _answer
+    _phrase_answer""".split()
+
+
 @_reporting_progress
 @without_cycle_collection
 @_holding_results
@@ -9039,6 +9049,9 @@ def main():
         floor_count = _floor_count(total_tokens, lambda: _token_index.unknown_distribution(
             _counts, total_tokens, known_words_initial, known_lemmas_initial, ignore_list, skip_singles, language,
             _phrase_table, _bound_counts))
+    for file_path, _label, _weight, source_type in found_files:
+        _source_idx(file_path, source_type)         # (numbered in the run's order, whichever are read)
+
     # Each file's set phrases as the token store's last index found them (or this run's first pass, above), so its
     # sentences are not searched for them again — each file's let go once read.
     if _phrase_set is not None and _store is not None and not _phrases_found:
@@ -9047,9 +9060,12 @@ def main():
     if language == 'ja':
         from app import jlpt as _jlpt
 
-    def _walk_files(known_words_initial, known_lemmas_initial, ignore_list):
+    def _walk_files(known_words_initial, known_lemmas_initial, ignore_list, like=None):
         """The walk: every file read once, sentence by sentence, for a learner who knows these words -> what it made
-        (the names main() goes on with, below). What it does with a word hangs on these three sets alone."""
+        (`_WALK_MADE`: the names main() goes on with, below). What it does with a word hangs on these three sets alone.
+        `like`: nothing read yet, the caller asks `_read` for the files it wants (app/walk_update.py) — False, or
+        another such walk's `_walk`, whose vocabulary this one shares."""
+        _place, _nth = [0, 0], itertools.count()        # the file and sentence the walk is at · the entries made
         word_stats = defaultdict(lambda: {
             "score": 0, "total_count": 0, "sources": set(),
             "high_count": 0, "low_count": 0, "goal_count": 0,
@@ -9078,6 +9094,7 @@ def main():
             # Best few candidates that come with audio, for the "guarantee an audio example" option.
             # Only populated when that option is on, so it costs nothing otherwise.
             "audio_contexts": [],
+            "_at": (*_place, next(_nth)),       # where it was first met (taken off after the walk)
         })
 
         def _known(lr):
@@ -9310,7 +9327,7 @@ def main():
         # sentences are the one reader's over it (`ListSentences`, after the list below).
         _table = _cores = None
         _shortlists = plan_rules.SENTENCE_TABLE < 2
-        if plan_rules.SENTENCE_TABLE >= 1 and _plan_on:
+        if plan_rules.SENTENCE_TABLE >= 1 and _plan_on and like is not False:
             _table = sentence_table.Packer()
             _people = frozenset()       # the library's people's names, as Ignore names reads them (arrivals: the same meta)
             if language == "ja" and _store is not None:
@@ -9323,7 +9340,8 @@ def main():
             _counted = [0, 0]           # lines read from those counts · lines counted here
             # The lines' two numbers on other cores (E-CORES: sentence_table.Cores; one process on one core, a small
             # library or no store): the walk offers the same lines in the same order, the numbers written in at the end.
-            _cores = sentence_table.Cores.start(len(found_files), _store, language, _people, settings=_settings)
+            _cores = (sentence_table.Cores.start(len(found_files), _store, language, _people, settings=_settings)
+                      if like is None else None)
             if _cores is not None:
                 _file_words = None      # the workers read the kept counts themselves
 
@@ -9350,6 +9368,28 @@ def main():
         # totals, known count and multiset are array lookups over its type ids. Only a sentence holding something to do —
         # an unknown, a one-kanji word that may be a piece of something else, a one-character word the report names, a set
         # phrase — is walked in Python, its text and tokens built for it alone: most sentences are examples for no word.
+        def _state_of(key):
+            """(what the walk's tests say of a word: `word_flags`, its key as first met), asked once a word."""
+            known = _word_state.get(key)
+            if known is None:
+                known = _word_state[key] = (word_flags(key, language, known_words_initial, known_lemmas_initial,
+                                                       ignore_list, skip_singles), key)
+            return known
+
+        def _answer(key):
+            """All the walk asks about a word, as one value: two learners it is the same for walk its lines alike."""
+            state = _state_of(key)[0], _reachable is None or key in _reachable
+            if key not in _rare:
+                return state
+            return state, *(tuple((lr, _known(lr)) for lr in lrs) for lrs in (_view.units(key), _view.credits(key)))
+
+        def _phrase_answer(index, spelled):
+            """Likewise about a set phrase the library spells these ways."""
+            phrase, waits, _bound = _phrase_facts(index)
+            _phrase_known[index] = _phrases.known_whole(phrase, spelled, known_words_initial, known_lemmas_initial,
+                                                        ignore_list)
+            return waits, _phrase_known[index]
+
         def _class_of(token):
             """A type's class for the walk (token_index.W_*). The word's bits (`word_flags`, asked once a word): 1 known
             (KnownWord.json) or ignored; 2 a lemma with no Target characters (SSA/ASS tags like {\\an8}, timestamps,
@@ -9357,12 +9397,7 @@ def main():
             surface has some. With the one-character rule on (§ One-character words): 4 a one-character word the list never
             offers (16: one the report names for its file); 8 a one-kanji word it offers where it stands free."""
             lemma, reading, surface, _orth = token
-            known = _word_state.get((lemma, reading))
-            if known is None:
-                key = (lemma, reading)
-                known = _word_state[key] = (word_flags(key, language, known_words_initial, known_lemmas_initial,
-                                                       ignore_list, skip_singles), key)
-            state, key = known
+            state, key = _state_of((lemma, reading))
             if state & 2 and not has_target_language(surface, language):
                 return _token_index.W_SKIP, key
             if state & 1:
@@ -9370,18 +9405,21 @@ def main():
             if state & 4:
                 return (_token_index.W_NAMED if state & 16 else _token_index.W_ONE), key
             return (_token_index.W_BOUND if state & 8 else _token_index.W_UNKNOWN), key
-        _walk = _token_index.Walk(_store, _class_of, words=_table is not None and _file_words is not None)
+        _walk = _token_index.Walk(_store, _class_of, words=like is False or _table is not None and _file_words is not None,
+                                 like=like or None)
         _W_NAMED, _W_BOUND = _token_index.W_NAMED, _token_index.W_BOUND
         file_id_cache = {}          # file path -> its (lemma, reading) multiset as the walk's arrays (key numbers, uses): the
                                     # progressive pass reads it (G5), so the whole library is read once instead of twice
 
-        def _walked(file_path):
+        def _walked(file_path, only=None):
             """A file on ids as the walk reads it (`token_index.WalkFile`): the store's (its song lines with no words), else
             read as tokens (`_sentences_of`). The sentence table's kept counts go to `_file_words`, as `_sentences_of`
             gives them."""
             try:
-                walked = _walk.file(file_path, _songs.get(file_path))
+                walked = _walk.file(file_path, _songs.get(file_path), only)
             except Exception:
+                if only is not None:
+                    raise                   # (an update's: the full walk reads the file as tokens)
                 walked = None               # read as tokens: the store's own error, if any, raised there
             if walked is None:
                 return _walk.read(_sentences_of(file_path, _file_words if _table is not None else None))
@@ -9400,8 +9438,9 @@ def main():
                                     # learn, those with exactly one, its one-character words the list can't offer)
 
         # --- AGGREGATION PASS ---
-        for seq_idx, (file_path, label, weight, source_type) in enumerate(found_files, 1):
-            _progress("Reading your files", seq_idx - 1, len(found_files))
+        def _read(seq_idx, found, only=None):
+            """One file of the run into all of the above: whole, or the sentences `only` alone."""
+            file_path, label, weight, source_type = found
             try:
                 print(f"Processing {os.path.basename(file_path)}...")
             except UnicodeEncodeError:
@@ -9411,7 +9450,7 @@ def main():
             # Its sentences on ids (`_walked`, above): the totals, the known count and the multiset of every (lemma,
             # reading) it yields — mirrors tokenizer.tokenize() exactly, in first-appearance order, for the progressive pass
             # to reuse — by array lookups.
-            walked = _walked(file_path)
+            walked = _walked(file_path, only)
             if _table is not None and _cores is not None:
                 _cores.file(file_path, _table)
 
@@ -9449,6 +9488,7 @@ def main():
 
             for s_no in numbers:
                 s_text, s_tokens = walked[s_no]
+                _place[:] = seq_idx, s_no
                 # 1. Identify unknowns and calculate cost (relative to constant initial knowns)
                 sentence_unknowns = []
                 unknown_keys = []
@@ -9805,20 +9845,34 @@ def main():
             if _cover_sets is not None:
                 _cover_sets.end_file()
             file_facts[file_path] = (file_total_words, file_known_words, file_lines, file_unclear, file_one, file_unlisted)
+        if like is None:
+            for n, found in enumerate(found_files):
+                _progress("Reading your files", n, len(found_files))
+                _read(n + 1, found)
         if _table is None:
             _counted = _line_words = None
-        return (word_stats, phrase_stats, plan_files, file_facts, file_id_cache, file_credit_cache, file_piece_cache,
-                file_phrase_cache, file_bound_cache, _known, _readable, _view, _rare, _reachable, _phrase_on,
-                _phrase_known, _phrase_waits, _phrase_facts, _phrases_at, _word_state, _walk, _walked, _W_BOUND,
-                _uses, _phrase_uses_of, _unknown_counts, _candidate, min_chars, preferred_max_chars, max_chars,
-                _table, _cores, _counted, _shortlists, _line_words, _grammar)
+        here = locals()
+        return {name: here[name] for name in _WALK_MADE}
 
+    # An update of the last full walk, where one will do (app/walk_update.py; off): the same walk, over the lines alone
+    # whose words' answers moved since — or None, and the walk is asked for every line.
+    _keeper = None
+    if (os.environ.get("SURASURA_WALK_UPDATE") and language == "ja" and _store is not None and _phrase_set is not None
+            and _list_entries is None and args.target_coverage == 0 and plan_rules.SENTENCE_TABLE == 2):
+        from app import walk_update
+        _keeper = walk_update.Keeper(RESULTS_DIR, _sig_parts, [floor_count, _store.known_suffix(_settings),
+                                                                 sorted((p, sorted(n)) for p, n in _songs.items())])
+    _knows = known_words_initial, known_lemmas_initial, ignore_list
+    _walk_made = _keeper and _keeper.update(_knows, _walk_files, found_files, _phrases_found)
+    if not _walk_made:
+        _walk_made = _walk_files(*_knows)
+        if _keeper:
+            _keeper.keep(_knows, _walk_made, found_files)
     (word_stats, phrase_stats, plan_files, file_facts, file_id_cache, file_credit_cache, file_piece_cache,
      file_phrase_cache, file_bound_cache, _known, _readable, _view, _rare, _reachable, _phrase_on, _phrase_known,
      _phrase_waits, _phrase_facts, _phrases_at, _word_state, _walk, _walked, _W_BOUND, _uses, _phrase_uses_of,
      _unknown_counts, _candidate, min_chars, preferred_max_chars, max_chars, _table, _cores, _counted, _shortlists,
-     _line_words, _grammar) = _walk_files(
-        known_words_initial, known_lemmas_initial, ignore_list)
+     _line_words, _grammar) = map(_walk_made.get, _WALK_MADE[:-3])
 
     # Library-wide modality inputs (see app/modality.py): every distinct work — the denominator for the dispersion
     # check — and the subtitle/YouTube files, i.e. how much listening material there is
@@ -9858,11 +9912,13 @@ def main():
 
     for entry in word_stats.values():
         entry.pop("_plan", None)        # the plan file's per-file records (above): no output carries them
+        entry.pop("_at", None)
         entry.pop("_fsq", None)         # (the file a word's first sentence there was last recorded for)
         offers = entry.pop("_offers", None)     # the offers its shortlist hasn't taken in yet
         if offers:
             plan_rules.fold_spread(entry["candidate_contexts"], entry["best_contexts"], offers, plan_rules.POOL, 7, 5, 4)
     for entry in phrase_stats.values():
+        entry.pop("_at", None)
         entry.pop("_fsq", None)
         offers = entry.pop("_offers", None)
         if offers:

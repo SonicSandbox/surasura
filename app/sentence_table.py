@@ -353,6 +353,50 @@ class Packer:
             finally:
                 del lines           # the bytearray exported no longer: the walk may add again
 
+    _KEPT = ("_cow", "_phr", "_grp", "_gat")
+
+    def kept(self):
+        """What it holds, as `of_kept` takes it back (app/walk_update.py)."""
+        return [self._keys, bytes(self._lines)] + [getattr(self, name).tobytes() for name in self._KEPT]
+
+    @classmethod
+    def of_kept(cls, kept):
+        packer = cls()
+        packer._keys, packer._lines = kept[0], bytearray(kept[1])
+        packer._ids = {key: n for n, key in enumerate(kept[0])}
+        for name, raw in zip(cls._KEPT, kept[2:]):
+            getattr(packer, name).frombytes(raw)
+        return packer
+
+    def replace(self, places, whole, other):
+        """The lines of the sentences at `places` (source << 32 | number, sorted) taken out, `other`'s put in: those
+        sentences' lines as they are now. Which line of a file over *Never longer than* is a word's first there is this
+        packer's answer, but for a file read whole again (`whole`: its source)."""
+        np = _np()
+
+        def of(packer, all_ids):
+            lines = np.frombuffer(packer._lines, _LINE_COLUMNS)
+            at = lines["src"].astype(np.int64) << 32 | lines["number"]
+            return lines, at, set(zip(all_ids[lines["word"]][over].tolist(), at[over].tolist())) if (
+                over := lines["marks"] & OVER > 0).any() else set()
+        none, ids = self._id(None), np.array([self._id(key) for key in other._keys], np.int32)
+        lines, at, first = of(self, np.arange(len(self._keys), dtype=np.int32))
+        out = np.isin(at, places)
+        lines["word"][out] = none                       # (a word that is no row: `finish` leaves its lines out)
+        del lines
+        new, at, over = of(other, ids)
+        new = new.copy()
+        new["word"] = ids[new["word"]]
+        for n in np.flatnonzero(new["marks"] & OVER).tolist() if over - first else ():
+            if (int(new["word"][n]), int(at[n])) not in first and int(new["src"][n]) not in whole:
+                new["word"][n] = none
+        groups, cows = len(self._gat), len(self._cow)
+        self._lines += new.tobytes()
+        self._cow.extend(ids[_view(other._cow, np.int32)].tolist())
+        self._phr.extend(other._phr)
+        self._grp.extend(n + groups for n in other._grp)
+        self._gat.extend(n + cows for n in other._gat)
+
     def finish(self, keys, row_of, clauses_of, own_row, key_order, phrase_row, sources, head, places=None):
         """-> the Table. `keys`: every list row's (word, reading), by row · `row_of(word key)` -> its row or None
         (not a row: its lines are dropped) · `clauses_of(co-word key)` -> its formula (`plan_rules` clauses; TRUE:

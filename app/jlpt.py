@@ -476,6 +476,19 @@ class ClearLines:
         self.chunks.append(np.packbits(bits).tobytes())
         self.pending = []
 
+    def replace(self, lines):
+        """The sentences of some files as they are now: [(the file's number, its sentences read again, those of them
+        that hold a counted word, those not clear)] (app/walk_update.py)."""
+        np = _np()
+        self._pack()
+        room = np.array([(f[2] + 7) // 8 * 8 for f in self.files], np.int64)
+        base = np.cumsum(room) - room
+        bits = np.unpackbits(np.frombuffer(b"".join(self.chunks), np.uint8))
+        for f, *parts in lines:
+            for part, clear in zip(parts, (0, 1, 0)):
+                bits[base[f] + np.asarray(part, np.int64)] = clear
+        self.chunks = [np.packbits(bits).tobytes()]
+
     def write(self, path):
         """The file at `path` (temp + replace): a magic line, the head's length, its JSON (lines, files, met), the
         bits."""

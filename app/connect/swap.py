@@ -1084,6 +1084,7 @@ def look(steps, ledger, language, store_id=None, anki=None, files=None):
             _finish(ledger, language, row, out, anki=anki)
         except Exception:
             log.warning("Swap: swap %s wasn't finished this look", row["id"], exc_info=True)
+    _put_back(anki, ledger, language)
     state_of = None
     for entry in waiting:
         try:
@@ -1357,6 +1358,8 @@ def _utc(text):
 
 def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_of=None):
     from app.connect import ledger as ledger_mod
+    if row.get("old_note") and any(r["old_note"] == row["old_note"] for r in _unrecorded(ledger, language)):
+        return                              # its card isn't put back yet (`_put_back`): the next look
     if _made_before(ledger, language, row, anki, out):
         return
     if not row.get("old_note") and row.get("by") in (BY_ADD_NOW, BY_JOURNEY, BY_CHOSEN):
@@ -1705,7 +1708,7 @@ def add_new_card(anki, info, rendered, mapping, tags):
                   if isinstance(n, dict) and n.get("noteId") and _values(n).get(mapping.word) == word]
         if before:
             return before[0]                        # an earlier try's note: its answer was lost, never a second card
-        stored = []
+        stored, sent = [], False
         try:
             for name in named:
                 got = writer.store(name, data[name])
@@ -1715,8 +1718,11 @@ def add_new_card(anki, info, rendered, mapping, tags):
                     values = {k: v.replace(name, got) for k, v in values.items()}
             note = {"deckName": mapping.deck, "modelName": info.get("modelName") or mapping.note_type,
                     "fields": values, "tags": [t for t in tags if t], "options": {"allowDuplicate": True}}
+            sent = True
             return int(anki.add_note(note))
-        except BaseException:
+        except BaseException as e:
+            if sent and getattr(e, "kind", None) == "offline":
+                e.maybe_added = True                # no answer came: it may be in Anki, with its clip
             for name in stored:                     # stored for a note Anki didn't take: none left behind
                 try:
                     if not writer.users(name):
@@ -1815,6 +1821,44 @@ def _first_in_place(ledger, row, info):
     return not ledger.conn.execute("SELECT 1 FROM swaps WHERE old_note = ? AND kind = ? AND wrote IS NOT NULL AND "
                                    "state != ? AND id != ?",
                                    (int(row["old_note"]), IN_PLACE, UNDONE, int(row["id"]))).fetchone()
+
+
+def written(anki, ledger, row):
+    """Did the swap's job rewrite its card already, Connect ended before the batch was on record -> the note's id (only to
+    be recorded: never written twice, never a second card), else None. The card still holds all the swap's own record
+    wrote (but its `loose` furigana, as Undo reads it): a sentence no outcome names yet, but no hand edit either."""
+    from app.connect import sentence_audio
+    rec = sentence_audio.record(ledger, row["wrote"]) if row.get("wrote") else None
+    if rec is None or rec.get("state") != sentence_audio.DONE:
+        return None
+    note = int(row["old_note"])
+    info = next((n for n in anki.notes([note]) or () if isinstance(n, dict) and n.get("noteId")), None)
+    value, have = (rec.get("notes") or {}).get(str(note)), _values(info or {})
+    return note if value and all(have.get(f) == v for f, v in value.items() if f not in (rec.get("loose") or ())) else None
+
+
+def _unrecorded(ledger, language):
+    """The swaps whose job ended with their card rewritten and never recorded (a swap once made, then dropped by the
+    queue, is on record: `new_note`)."""
+    return [r for r in _rows(ledger, "language = ? AND kind = ? AND wrote IS NOT NULL AND new_note IS NULL AND state IN "
+                             "(?, ?, ?)", (language, IN_PLACE, ASKED, WAITS, DROPPED))
+            if not r.get("job_id") or not any(o.get("outcome") == "made" for o in ledger.outcomes(r["job_id"]))]
+
+
+def _put_back(anki, ledger, language):
+    """Each card a job left rewritten but never recorded (Connect ended in between, and the job never went on: its video
+    gone, the ask moved or dropped) put back as it was, before its ask goes on — else the new sentence, which no outcome
+    names, reads as a hand edit (a second card) and no Undo knows it. A card changed by hand since stays. Anki closed or
+    busy, or you reviewing: at a later look, and the ask waits for it (`wrote` stands until then)."""
+    from app.connect import sentence_audio
+    for row in _unrecorded(ledger, language) if anki is not None else ():
+        try:
+            writer = anki.field_writer() if hasattr(anki, "field_writer") else anki
+            if not sentence_audio.settle(writer, ledger, row["wrote"], verb=VERB):
+                sentence_audio.undo(writer, ledger, row["wrote"], verb=VERB)
+            _set(ledger, row["id"], wrote=None)
+        except Exception:
+            log.info("Swap: swap %s's card wasn't put back this look", row["id"], exc_info=True)
 
 
 def write_in_place(anki, ledger, row, rendered, mapping, keep_dir, learned=None, sentence=None):

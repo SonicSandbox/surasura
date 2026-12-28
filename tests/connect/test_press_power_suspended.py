@@ -119,6 +119,23 @@ def test_a_new_card_whose_answer_was_lost_is_in_doubt_and_the_words_after_it_unt
     assert [o["outcome"] for o in got["outcomes"]] == ["uncertain", "not_attempted"]
 
 
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+@pytest.mark.parametrize("landed", [True, False])
+def test_a_new_card_added_as_anki_closed_is_in_doubt_never_called_refused(ledger, tmp_path, monkeypatch,  # noqa: F811
+                                                                          lang, landed):
+    # why: still `duplicate`, it was settled: a card in Anki nobody knew of, or a word never tried again
+    anki = _away(lang)
+    real = anki.add_note
+
+    def lost(note):
+        if landed:
+            real(note)
+        raise anki_connect.AnkiError("Could not reach Anki.", kind="offline")
+    monkeypatch.setattr(anki, "add_note", lost)
+    row, _got = _refused(ledger, lang, anki, tmp_path, monkeypatch)
+    assert row["outcome"] == "uncertain"
+
+
 def test_never_beside_a_suspended_card_while_another_note_of_the_word_cant_be_read(ledger, tmp_path,  # noqa: F811
                                                                                    monkeypatch):
     anki = _away("ja")

@@ -715,12 +715,14 @@ def test_the_pressed_line_says_what_runs_or_what_it_waits_for(book, fake_miner, 
 def test_the_pressed_line_never_says_what_isnt_so(tmp_path, monkeypatch, job, said):
     """Why: its part being mined with no line-up said *starting*; stopped and pressed again, the question stood there as
     if nothing had been pressed, until Connect took it up."""
+    import datetime
     from app.connect import status
+    soon = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     monkeypatch.setattr(status, "_still_asked", lambda *a: True)
     with Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
         ledger.queue("ja", 7, "ask", 1)
         ledger.set_state(ledger.job("ja", 7)["id"], job["state"], reason=job["reason"])
-        for pressed_at, shown in (("2099-01-01T00:00:00Z", True), ("2001-01-01T00:00:00Z", job["state"] == "mining")):
+        for pressed_at, shown in ((soon, True), ("2001-01-01T00:00:00Z", job["state"] == "mining")):
             ledger.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (f"{runner.ADD_AUDIO_ASKED}ja:x", json.dumps(
                 {"item": 5, "part": 7, "title": STAR, "pressed_at": pressed_at})))
             line = status._lining(ledger.conn, "ja", 5, [dict(job, item=7, kind="ask")])
@@ -748,9 +750,9 @@ def test_an_ask_taken_back_leaves_the_question_and_its_button(book, tmp_path):  
             assert status._lining(ledger.conn, "ja", 5, [], now=later)["part"] == first, "the newest press"
             store.ask_mining([first], asked=False)
             assert status._lining(ledger.conn, "ja", 5, [], now=later) == {}
+            press = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
             store.ask_mining([first])           # (an ask of before the press: the Undo puts that one back)
             ledger.conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (f"{runner.ADD_AUDIO_ASKED}ja:b", json.dumps(
-                {"item": 5, "part": first, "title": STAR, "pressed_at": "2099-01-01T00:00:00Z"})))
-            late = datetime.datetime(2099, 1, 1, 0, 1, tzinfo=datetime.timezone.utc)
-            assert status._lining(ledger.conn, "ja", 5, [], now=late) == {}
+                {"item": 5, "part": first, "title": STAR, "pressed_at": press.strftime("%Y-%m-%dT%H:%M:%SZ")})))
+            assert status._lining(ledger.conn, "ja", 5, [], now=press + datetime.timedelta(minutes=1)) == {}
         assert status._lining(ledger.conn, "zh", 5, [], now=at) == {}

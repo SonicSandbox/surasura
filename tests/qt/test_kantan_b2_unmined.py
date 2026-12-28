@@ -122,6 +122,19 @@ def test_from_an_episode_only_its_words_and_an_empty_list_says_so(real):
     assert w2 is not w and w2.order == [] and w2.none.text() == strings.UNMINED_NONE_OF
 
 
+def test_a_long_list_landing_after_it_opened_keeps_the_window_on_the_screen(real, monkeypatch):
+    """Why: placed while it still said *Looking*, it grew past the bottom of the screen as its words landed."""
+    _store, win, _writer = real("ja")
+    area = windows.screen_area(win)
+    monkeypatch.setattr(unmined_words.UnminedWindow, "read", lambda self: None)
+    w = unmined_words.open_window(win)
+    w.move(area.left(), area.bottom() - w.frameGeometry().height())            # low, as a small window may stand
+    settle(50)
+    w._landed((w.language, ([dict(word=f"語{n}", cards=1, at=None, items=(), where="") for n in range(60)], ())))
+    assert wait_until(lambda: w.height() > 300 and w.frameGeometry().bottom() <= area.bottom(), 5), w.frameGeometry()
+    assert w.frameGeometry().top() >= area.top()
+
+
 def test_settings_door_opens_the_window(real):
     _store, win, _writer = real("ja")
     op = next(op for op in windows.OPENERS if op.name == "unmined-words")

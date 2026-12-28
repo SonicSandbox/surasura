@@ -502,10 +502,11 @@ class NeedsCards(QWidget):
                 self._say_line(card, line_key)
 
     def _say_line(self, card, line_key):
-        label, text, stop = card.lines[line_key]
+        label, text, stop, drop = card.lines[line_key]
         now = self.running(line_key)
         label.setText(text if now is None else now)
         stop.setVisible(now is not None and self.stoppable(line_key))
+        drop.setVisible(now is None)                # its ✕: never while it is read
 
     def buttons(self, key=None):
         """The buttons (of one card, or of every card built) -> [QPushButton]."""
@@ -536,7 +537,7 @@ class NeedsCards(QWidget):
         card = style.styled(_Card(self), "needscard")
         card.setProperty("kind", e.kind)
         card.setAccessibleName(e.title)
-        card.lines = {}                             # 06: a line whose row says what runs -> (its label, its words, *Stop*)
+        card.lines = {}                             # 06: a line whose row says what runs -> (its label, its words, *Stop*, its ✕)
         f = theme.text_factor(style.current()[1])
         pad = [round(v * f) for v in toast.PAD]
         pad[0] += 3                                 # clear of the amber edge
@@ -592,10 +593,11 @@ class NeedsCards(QWidget):
                 if name == "read_pages":              # 06: beside the press, which stays where it is
                     stop = self._button(card, "stop_pages", e, ln)
                     row.addWidget(stop)
-                    card.lines[ln.key] = said, ln.text, stop
-                    self._say_line(card, ln.key)
                 if self.shown(name, e, ln):
                     row.addWidget(self._button(card, name, e, ln))
+                if name == "not_manga" and "read_pages" in names:
+                    card.lines[ln.key] = said, ln.text, stop, row.itemAt(row.count() - 1).widget()
+                    self._say_line(card, ln.key)
             box.addLayout(row)
         if len(e.lines) > shown:
             box.addWidget(_label(strings.NEEDS_MORE_LINES.format(n=f"{len(e.lines) - shown:,}"), "sheetline",
@@ -677,6 +679,14 @@ def audio_added(win, got, say, undo, lang, read_settings, failed=None):
         sound_added(win, got, say, undo, lang, read_settings, failed)
     else:
         say(got.get("say") or strings.NEEDS_AUDIO_GONE)
+
+
+LINING_MS = 15_000              # how often a line saying how a line-up goes looks at the feed's words (in memory)
+
+
+def runner_unread_s():
+    from app.connect import runner
+    return runner.ADD_AUDIO_UNREAD_S
 
 
 def sound_added(win, got, say, undo, lang, read_settings, failed=None, back=None):
@@ -1162,6 +1172,9 @@ class NeedsYou(QObject):
         self._running = False
         self._gathering = None                   # the view the gather under way reads
         self._again = False
+        self._lined = ()                         # `_lining`'s last words, looked at while a line here lines a book up
+        self._line_timer = QTimer(self)
+        self._line_timer.timeout.connect(self.lining_moved)
         self._hidden_now = {}                    # alpha 4 D2: key -> the day *Not now* hid it (None: *Stop asking*) —
         #                                          off the page at the press, before its write lands
         self._landed = {}                        # A4A-11: key -> the first gather that reads its write (from it on
@@ -1350,7 +1363,7 @@ class NeedsYou(QObject):
     def connect_in(self, line):
         """Connect's line moved — or its episodes waiting on Anki for you did (A3W-6's line: the first job's reason, the
         line's words, can stay put while Anki closes or opens; review A-2): read from the feed's last look, in memory."""
-        key = (line, self._anki_waiting())
+        key = (line, self._anki_waiting(), self._lining())
         if key == self.connect_line:
             return
         self.connect_line = key
@@ -1382,6 +1395,29 @@ class NeedsYou(QObject):
             return connect_feed(self.language, self.win.services.settings).latest().miner
         except Exception:
             return None
+
+    def lining_moved(self):
+        """A line-up's words moved (or Connect's circle was paused or resumed: `shell.set_paused`) while Connect's own line stood still (another job stands before it): gathered again."""
+        now = self._lining() if self._alive() else ()
+        if not now:
+            self._line_timer.stop()
+        elif now != self._lined:
+            self._lined = now
+            self.refresh()
+
+    def _lining(self):
+        """The feed's words for each part whose book is being lined up for a line here (*Line it up* pressed) — no read:
+        they move, the page is gathered again and the line says how far."""
+        parts = [e.data["part"] for e in self.entries if (e.data or {}).get("part") is not None]
+        if not parts:
+            return ()
+        try:
+            from app.qt.shell import connect_feed
+            items = connect_feed(self.language, self.win.services.settings).latest().items
+            held = "miner" in getattr(self.win.services, "paused", ())       # (its circle paused: the line says so)
+            return tuple((held, i, items[i].kind, items[i].tip) if i in items else (held, i) for i in parts)
+        except Exception:
+            return self._lined                              # (as last seen: the look goes on)
 
     def _anki_waiting(self):
         """The feed's episodes waiting on Anki for you, as (item, reason)s — no read (`Provider.latest`)."""
@@ -1448,7 +1484,8 @@ class NeedsYou(QObject):
         if not self._hidden_now:
             return self.entries
         hid = self._hidden_now
-        return tuple(e for e in self.entries if e.key not in hid and not (
+        shown = (service.manga_without(e, hid) if e.kind == service.MANGA_RAW else e for e in self.entries)
+        return tuple(e for e in shown if e is not None and e.key not in hid and not (
             e.kind == service.BULK and (e.data or {}).get("keys") and all(k in hid for k in e.data["keys"])))
 
     def counts(self):
@@ -1500,6 +1537,8 @@ class NeedsYou(QObject):
         def gather():
             settings = read_settings() or {}
             connect = read_connect(lang) if settings.get("connect_enabled") else None
+            if connect is not None and settings_manager.paused(settings, "miner"):
+                connect = dict(connect, paused=True)
             sound = _read_sound(sound_count, lang) if connect is not None else None   # AUDIO-FILL: Connect's count
             rels = [e.rel_path for r in view.rows for e in r.episodes if e.rel_path] if view.mode == "store" else []
             roots = find_offline(lang, rels, data_dir) if rels else []
@@ -1583,6 +1622,8 @@ class NeedsYou(QObject):
         if entries == self.entries and not moved:
             return                                   # the same entries: nothing repainted (N9)
         self.entries = entries
+        if self._lining() and not self._line_timer.isActive():
+            self._line_timer.start(LINING_MS)
         keys = {e.key for e in entries}
         self.found = {k: v for k, v in self.found.items() if k in keys}
         self._paint()
@@ -2322,6 +2363,8 @@ class NeedsYou(QObject):
             if not (got or {}).get("ok"):
                 self._stays("add_audio", entry)
             self.refresh()
+            if (got or {}).get("line_up") is not None:  # ... and once more should nobody read the ask (its Undo)
+                QTimer.singleShot((runner_unread_s() + 5) * 1000, lambda: self._alive() and self.refresh())
             audio_added(self.win, got, self._say, self.connect_calls["add_sound_undo"], lang,
                         read_settings, self._failed)
         self._press("add_audio", entry, run, then=done)
@@ -2871,6 +2914,8 @@ class NeedsYou(QObject):
                                         strings.NEEDS_PAGES_MODELS_YES, strings.NEEDS_PAGES_MODELS_YES_TIP)}
 
         def met(answer):
+            if line.key in self._hidden_now:                 # its ✕ pressed meanwhile
+                return
             if answer == manga_pages.READY:
                 self._read_pages(entry, line, volume, lang, root)
             elif answer in asks:
@@ -2950,6 +2995,11 @@ class NeedsYou(QObject):
             return                                   # one is live
         self.reading[line.key] = held
         says((strings.NEEDS_PAGES_ROW_INSTALL if yes == manga_pages.NO_READER else strings.NEEDS_PAGES_ROW_READ, None))
+
+    def _do_not_manga(self, _entry, line):
+        """A row's ✕: this folder is no manga — never asked about again, its row off at the press (Undo on the toast)."""
+        if line.key not in self.reading:
+            self._hide((line.key,), service.stop_asking, strings.NEEDS_NOT_MANGA.format(title=line.label or ""))
 
     def _do_stop_pages(self, entry, line):
         """06: *Stop* on the row of a volume being read: the row says so at once, and its job is asked to end as from the

@@ -383,6 +383,21 @@ def pressed(row):
     return bool(row.get("line_id")) and (row.get("by") in (BY_JOURNEY, BY_ADD_NOW, BY_CHOSEN) or bool(row.get("page_line")))
 
 
+def after_failed(ledger, job):
+    """What the swap whose `job` just failed does next (`look`'s own rule, not run yet) -> "other": another line;
+    "same": the learner's own line again at a later look; "none": TRIES of them tried. A newer line pressed meanwhile
+    (`next_line`) is asked next."""
+    got = ledger.conn.execute("SELECT * FROM swaps WHERE job_id = ? ORDER BY id DESC LIMIT 1", (job["id"],))
+    row = got.fetchone()
+    row = dict(zip([d[0] for d in got.description], row)) if row is not None else {}
+    tried = (json.loads(row["tried"]) if row.get("tried") else []) + [job["item_id"]]
+    if row.get("next_line"):
+        return "other"
+    if pressed(row):
+        return "same" if tried.count(job["item_id"]) < TRIES else "none"
+    return "other" if len(tried) < TRIES else "none"
+
+
 def _same_word(a, b):
     """Two swaps of one word: the same lemma, and the same reading where both say one (生 なま is not 生 せい), in
     either kana (a reading Swap read from the old line is the tokenizer's katakana: SWAP-FIX)."""
@@ -719,17 +734,20 @@ def _move(ledger, row, line_id, line, page_line, at=None):
     False, "moved", "after"}. Not started yet: its line is the new one, its tries begin again. Connect has a job for it:
     the line is kept beside it (`next_line`) and Connect, the one writer of its jobs, takes it (`take_next`) before
     anything reaches Anki Miner; past that (`after`) the card is made, then swapped to it (`_finish`). The line it has
-    already, or none (an ask for any line): nothing moves."""
+    already, or none (an ask for any line): nothing moves — but on an ask that waits for good (`_due`: no dictionary
+    entry), any press asks again."""
     def key(at):                            # (a book's lines share one id, an online title's in one second too: its
         return at["line_id"], at.get("line") if line is not None else None      # text, kept with those alone, tells them apart)
     out = {"id": row["id"], "state": row["state"], "why": None, "new": False, "moved": False, "after": False}
-    if line_id is None or at is not None and at < (row["pressed_at"] or 0):     # (two pages at one moment: the newest press)
-        return out
-    _update(ledger.conn, row["id"], pressed_at=at or _now_ms())
-    pressed = {"line_id": line_id, "line": line, "page_line": page_line}
+    again = row["state"] == WAITS and row["why"] == NO_DEFINITION
+    if line_id is None and not again or at is not None and at < (row["pressed_at"] or 0):   # (two pages at one moment:
+        return out                                                                          # the newest press)
+    pressed = {"line_id": line_id, "line": line, "page_line": page_line} if line_id is not None else {}
+    if pressed:
+        _update(ledger.conn, row["id"], pressed_at=at or _now_ms())
     queued = row["state"] == QUEUED
     now = json.loads(row["next_line"]) if queued and row.get("next_line") else row
-    if key(pressed) == key(now):
+    if not again and key(pressed) == key(now):
         if page_line and now is row and page_line != row.get("page_line"):
             _update(ledger.conn, row["id"], page_line=page_line)    # (the same line under a newer page's key)
         return out
@@ -1214,6 +1232,8 @@ def _due(row, count, generated=None):
     """A waiting ask is looked at again once RETRY_S has passed, the library holds another number of files, or a
     Generate wrote the list since it was last tried (`generated`: `_generated_at`'s time; NEEDS-FIX — a word the list
     now has lines for never waits 6 h for them)."""
+    if row.get("why") == NO_DEFINITION:     # no other line helps a word Anki Miner's dictionary lacks: a press asks again
+        return False
     if row.get("tried_at") is None:
         return True
     if count is not None and row.get("tried_files") is not None and count != row["tried_files"]:
@@ -1237,17 +1257,17 @@ def due(ledger, language):
     if not ledger.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'swaps'").fetchone():
         return bool(refs)                   # nothing asked yet: only the queue's entries
     ensure(ledger)
-    rows = ledger.conn.execute("SELECT ref, state, tried_at, tried_files FROM swaps WHERE language = ?",
+    rows = ledger.conn.execute("SELECT ref, state, tried_at, tried_files, why FROM swaps WHERE language = ?",
                                (language,)).fetchall()
-    if refs - {str(ref) for ref, _s, _t, _f in rows if ref is not None}:
+    if refs - {str(ref) for ref, *_rest in rows if ref is not None}:
         return True
-    if any(state == ASKED for _r, state, _t, _f in rows) or _chosen_carded(ledger, language):
+    if any(state == ASKED for _r, state, *_rest in rows) or _chosen_carded(ledger, language):
         return True
     for (job_id,) in ledger.conn.execute("SELECT job_id FROM swaps WHERE language = ? AND state = ? AND next_line IS "
                                          "NOT NULL", (language, QUEUED)).fetchall():
         if not _making(ledger, job_id):     # ASK-MOVE: moved to another line while its job waits (parked: no video)
             return True
-    waits = [{"tried_at": t, "tried_files": f} for _r, state, t, f in rows if state == WAITS]
+    waits = [{"tried_at": t, "tried_files": f, "why": why} for _r, state, t, f, why in rows if state == WAITS]
     if not waits:
         return False
     generated = _generated_at()
@@ -1992,9 +2012,9 @@ def _finish(ledger, language, row, out, state_of=None, anki=None):
     # another episode next look — after TRIES of them, the ask waits
     tried = (json.loads(row["tried"]) if row.get("tried") else []) + [row["item_id"]]
     # (a line pressed: that line again at a later look, TRIES in all, and why it has no card said from the first)
-    state = WAITS if len(tried) >= TRIES or pressed(row) else ASKED
-    why = _line_why(ledger, language, row, row["item_id"]) if pressed(row) else \
-        _tried_why(ledger, language, row, tried) if state == WAITS else None
+    why = _line_why(ledger, language, row, row["item_id"]) if pressed(row) else _tried_why(ledger, language, row, tried)
+    state = WAITS if len(tried) >= TRIES or pressed(row) or why == NO_DEFINITION else ASKED
+    why = why if state == WAITS else None
     with ledger.transaction():
         if _take_line(ledger, row["id"]):   # ASK-MOVE: a newer line pressed: that one next, none of the old one's tries
             return                          # (in the write that counts them: a press comes before it or after it)
@@ -2019,11 +2039,12 @@ def _tried_why(ledger, language, row, tried):
     NOT_FOUND when it couldn't find it in a tried episode's line, else TRIED (the lines were the old card's, sung, unsure;
     a job that failed). Read only when the ask waits: one read of the tried episodes' answers each, one of the
     language's no-definition words."""
-    word = row["word"]
+    def same(word, reading):
+        return _same_word({"word": word, "reading": reading}, row)
     said = set()
     for item in dict.fromkeys(tried):
-        said |= {o for (w, _r), o in ledger.declined_outcomes(language, item).items() if w == word}
-    if NO_DEFINITION in said or any(w == word for w, _r in ledger.uncardable(language)):
+        said |= {o for key, o in ledger.declined_outcomes(language, item).items() if same(*key)}
+    if NO_DEFINITION in said or any(same(*key) for key in ledger.uncardable(language)):
         return NO_DEFINITION
     return NOT_FOUND if NOT_FOUND in said else TRIED
 
@@ -2628,7 +2649,7 @@ def status_of(conn, language, newest=5):
     """The window's record (Connect's status, *Needs you*): {"made": [{"id", "word", "at", "kind", "kind_why", "by"}]
     (the newest made swaps not undone, newest first; `by` who asked: the flag, the journey, *Bad card* — FS-2's words),
     "waits": [{"id", "word", "why"}] (the asks with no other line, each with why: `sentences.why_none`'s, TRIED, or
-    NO_LINE from before NEEDS-FIX), "pairs": [{"id", "word"}] (SWAP-KEEP s4: the mend's pairs, `pairs_of`)} —
+    NO_LINE from before NEEDS-FIX; NO_DEFINITION with `no_at`, when it was answered), "pairs": [{"id", "word"}] (SWAP-KEEP s4: the mend's pairs, `pairs_of`)} —
     read-only on `conn`."""
     try:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'swaps'").fetchone():
@@ -2641,8 +2662,9 @@ def status_of(conn, language, newest=5):
             f"SELECT id, {shown}, updated_at, {kinds}, by FROM swaps WHERE language "
             "= ? AND state = ? AND by != ? " + ("AND kind_why IS NOT ? " if "kind_why" in have else "") + "ORDER BY id DESC LIMIT ?",
             (language, MADE, BY_CHOSEN) + ((CARDED,) if "kind_why" in have else ()) + (int(newest),))]    # dup-a's done: no swap
-        waits = [{"id": r[0], "word": r[1], "why": r[2]} for r in conn.execute(
-            f"SELECT id, {shown}, why FROM swaps WHERE language = ? AND state = ? ORDER BY id", (language, WAITS))]
+        waits = [{"id": r[0], "word": r[1], "why": r[2], **({"no_at": int(r[3])} if r[2] == NO_DEFINITION and r[3] else {})}
+                 for r in conn.execute(f"SELECT id, {shown}, why, tried_at FROM swaps WHERE language = ? AND state = ? "
+                                       "ORDER BY id", (language, WAITS))]
         pairs = pairs_of(conn, language)
     except Exception:
         return {"made": [], "waits": [], "pairs": []}

@@ -81,7 +81,7 @@ def test_a_cbz_a_zip_a_page_folder_and_a_nested_one_are_named_and_no_image_is_op
     store, _d, src = lib(language)
     pages = [f"{n:03}.jpg" for n in range(1, 13)]
     _archive(os.path.join(src, "a.cbz"), pages + ["ComicInfo.xml"])
-    _archive(os.path.join(src, "b.zip"), ["v/" + p for p in pages])
+    _archive(os.path.join(src, "b.zip"), ["灯 第02巻/" + p for p in pages])
     _page_folder(os.path.join(src, VOLUME))
     _page_folder(os.path.join(src, "棚", "古い", "灯 第01巻"), 30, ext=".avif")
     _look(store, language, store.add_source(src), first=True)
@@ -115,10 +115,60 @@ def test_a_zip_is_a_volume_from_ten_page_images_and_a_cbz_from_one(lib):
     """Why: a `.zip` with one picture in it is any download; a `.cbz` is a comic whatever it holds."""
     store, _d, src = lib()
     for n in (1, 9, 10):
-        _archive(os.path.join(src, f"zip{n}.zip"), [f"{p:03}.jpg" for p in range(1, n + 1)])
+        _archive(os.path.join(src, f"灯 第{n}巻.zip"), [f"{p:03}.jpg" for p in range(1, n + 1)])
     _archive(os.path.join(src, "one.cbz"), ["001.jpg"])
     _look(store, "ja", store.add_source(src), first=True)
-    assert _raw(store) == {"zip10.zip": 10, "one.cbz": 1}
+    assert _raw(store) == {"灯 第10巻.zip": 10, "one.cbz": 1}
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_programs_pictures_are_no_volume_in_a_folder_nor_in_a_zip(lib, language):
+    """Why: `clear` and `default`, a skin's digits, were offered to be read as manga. Chapters in one `.zip` are one
+    volume; the folder a source names is itself read for its name too."""
+    store, _d, src = lib(language)
+    digits, pages = [f"{n}.png" for n in range(10)], [f"{n:03}.jpg" for n in range(1, 13)]
+    for name in ("clear", "default"):
+        _page_folder(os.path.join(src, "app", name), 0, extra=digits)
+    _archive(os.path.join(src, "skin.zip"), ["default/" + n for n in digits])
+    _archive(os.path.join(src, "wallpapers.zip"), pages)
+    _archive(os.path.join(src, "灯 第02巻.zip"), [f"{c}/{n}" for c in ("1", "2") for n in pages])
+    _look(store, language, store.add_source(src), first=True)
+    assert _raw(store, language) == {"灯 第02巻.zip": 24}
+
+
+def test_what_an_older_version_called_a_volume_is_gone_before_any_look(lib):
+    """Why: the look cache kept `clear` with its 10 pictures; its folder's time never moves."""
+    store, _d, src = lib()
+    _page_folder(os.path.join(src, "clear"), 10)
+    root = store.add_source(src)
+    _look(store, "ja", root, first=True)
+    meta = store.meta()
+    cache = sources._load_cache("ja", (meta.get("store_id"), meta.get("epoch")))
+    for entry in cache["roots"].values():
+        for held in entry["dirs"].values():
+            held["pages"] = 10
+            held["archives"] = {"skin.zip": [1, 1, 10]}
+    sources._save_cache("ja", cache)
+    assert _raw(store) == {}
+
+
+def test_a_volume_an_older_version_offered_is_still_offered_after_the_next_look(lib):
+    """Why: its folder's time never moves, so its old entry was carried over and the volume was gone for good."""
+    store, _d, src = lib()
+    _page_folder(os.path.join(src, VOLUME), 12)
+    _archive(os.path.join(src, "灯 第02巻.zip"), [f"{n:03}.jpg" for n in range(1, 13)])
+    root = store.add_source(src)
+    _look(store, "ja", root, first=True)
+    meta = store.meta()
+    cache = sources._load_cache("ja", (meta.get("store_id"), meta.get("epoch")))
+    held = [d for entry in cache["roots"].values() for d in entry["dirs"].values()]
+    for d in held:
+        d.update({old: d.pop(new) for old, new in (("pages", "volume"), ("archives", "zips")) if new in d},
+                 mtime_ns=os.stat(d["path"]).st_mtime_ns)
+    sources._save_cache("ja", cache)
+    assert _raw(store) == {}
+    _look(store, "ja", root)
+    assert _raw(store) == {VOLUME: 12, "灯 第02巻.zip": 12}
 
 
 def test_what_windows_and_a_mac_leave_beside_the_pages_is_nothing_else(lib):
@@ -164,7 +214,7 @@ def test_a_library_from_before_names_its_volumes_at_the_windows_first_look(lib, 
     cache = sources._load_cache("ja", (meta.get("store_id"), meta.get("epoch")))
     for entry in cache["roots"].values():
         for held in entry["dirs"].values():
-            for key in ("pages", "mokuro", "archives"):
+            for key in ("volume", "mokuro", "zips"):
                 held.pop(key, None)
     sources._save_cache("ja", cache)
     assert _raw(store) == {}
@@ -180,7 +230,7 @@ def test_an_archive_unchanged_is_read_once(lib, monkeypatch):
     root = store.add_source(src)
     opened = []
     real = sources._archive_pages
-    monkeypatch.setattr(sources, "_archive_pages", lambda p: opened.append(p) or real(p))
+    monkeypatch.setattr(sources, "_archive_pages", lambda p, *a: opened.append(p) or real(p, *a))
     _look(store, "ja", root, first=True)
     _look(store, "ja", root, full=True)
     assert len(opened) == 1 and _raw(store) == {"a.cbz": 12}
@@ -1014,25 +1064,25 @@ RAW = ({"path": os.path.join("D:", "m", VOLUME), "pages": 180, "outside": False}
 def test_one_card_names_each_volume_with_no_text_yet_and_its_press():
     entry = _entry(RAW)
     assert [ln.text for ln in entry.lines] == [f"{VOLUME}: No text yet", "two: No text yet"]
-    assert all(ln.actions == ("read_pages",) for ln in entry.lines) and entry.unseen
+    assert all(ln.actions == ("read_pages", "not_manga") for ln in entry.lines) and entry.unseen
     assert _entry(()) is None
 
 
 def test_a_volume_that_failed_says_why_and_keeps_its_press():
     entry = _entry(RAW, whys={RAW[0]["path"]: "mokuro failed: out of memory"})
     assert entry.lines[0].text == f"{VOLUME}: No text yet. Mokuro failed: out of memory"
-    assert entry.lines[0].actions == ("read_pages",)
+    assert entry.lines[0].actions == ("read_pages", "not_manga")
 
 
 @pytest.mark.parametrize("offer, word", [(manga_pages.NO_MINER, "Anki Miner"), (manga_pages.OLD_MINER, "newer")])
 def test_no_press_without_an_anki_miner_that_reads_pages_and_the_card_says_so(offer, word):
     entry = _entry(RAW, offer=offer)
-    assert all(ln.actions == () for ln in entry.lines) and word in entry.say
+    assert all(ln.actions == ("not_manga",) for ln in entry.lines) and word in entry.say
 
 
 def test_a_source_that_is_the_volume_has_no_press_and_says_the_way_on():
     entry = _entry((dict(RAW[0], outside=True),))
-    assert entry.lines[0].actions == () and "folder above" in entry.lines[0].text
+    assert entry.lines[0].actions == ("not_manga",) and "folder above" in entry.lines[0].text
 
 
 def test_not_now_holds_until_another_volume_comes():

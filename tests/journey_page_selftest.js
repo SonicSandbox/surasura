@@ -1091,6 +1091,14 @@
         ok("…its Undo: no card asked, the sentence still chosen", !rec.length && cho.length === 1 && cho[0].line === lid(1) && stars() === "-lit" + rest && /Your sentence/.test(tipOf(1)), JSON.stringify([rec, cho, stars()]));
         key("Enter"); await settle(8); $("#toast").textContent = ""; n = CALLS.length; await click(0);
         ok("a card asked: a click on another sentence moves the ask there, no toast", rec.length === 1 && rec[0].line === lid(0) && stars() === "lit-" + rest && asksOnly(n)[0][1] === "line/choose" && !said(), JSON.stringify([rec, stars(), said()]));
+        // it waits: the same sentence again asks nothing — but where only a press asks again (no dictionary entry: `retry`)
+        for (const retry of [undefined, true]) {
+          rec = [{ id: 1, word: w[0], line: lid(0), state: "waits", why: "No card yet: Anki Miner's dictionary has no entry for it", retry }]; await J.readSwaps(); await settle();
+          n = CALLS.length; await click(0);
+          ok(`waits${retry ? ", for a press alone" : ""}: a click on its own sentence sends nothing`, !asksOnly(n).length);
+          key("Enter"); await settle(8);
+          ok(retry ? "waits, for a press alone: ⇄ on its own sentence asks again" : "waits: ⇄ on its own sentence sends nothing", asksOnly(n).length === (retry ? 1 : 0) && rec[0].state === (retry ? "pending" : "waits"), JSON.stringify([asksOnly(n).map((x) => x[1]), rec]));
+        }
         // Known / Ignored: no card is made, so no ☆ and ⇄ says why
         rec = []; cho = [{ word: w[0], line: lid(1) }]; await J.readSwaps(); await settle();
         for (const [m, why] of [["known", /know this word/], ["ignore", /Ignore list/]]) {

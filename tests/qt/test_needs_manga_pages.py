@@ -259,7 +259,7 @@ def test_a_volume_being_read_says_so_on_its_own_row_with_a_stop_beside_it(page):
                              (strings.NEEDS_PAGES_ROW_READ, 40, "Reading its pages · 40%")):
         got["say"](what, pct)
         assert wait_until(lambda: _line(ny, n)[0] == f"星の歌 第01巻: {words}", 5), _line(ny, n)
-    assert _line(ny, other) == ("二巻: No text yet", ["Read its pages"])
+    assert _line(ny, other) == ("二巻: No text yet", ["Read its pages", "✕"])
     assert ny.cards.card(entry_of(ny, service.MANGA_RAW).key).height() == wide, "nothing moves"
     stop = next(b for b in ny.cards.buttons(entry_of(ny, service.MANGA_RAW).key)
                 if b.property("action") == "stop_pages" and not b.isHidden())
@@ -271,7 +271,7 @@ def test_a_volume_being_read_says_so_on_its_own_row_with_a_stop_beside_it(page):
     got["answer"] = {"stopped": True}
     got["release"].set()
     assert wait_until(lambda: got["said"], 5)
-    assert wait_until(lambda: _line(ny, n) == ("星の歌 第01巻: No text yet", ["Read its pages"]), 5), _line(ny, n)
+    assert wait_until(lambda: _line(ny, n) == ("星の歌 第01巻: No text yet", ["Read its pages", "✕"]), 5), _line(ny, n)
     assert got["said"] == ["Stopped reading 星の歌 第01巻's pages"]
 
 
@@ -285,7 +285,7 @@ def test_a_card_made_again_while_its_volume_is_read_still_says_so(page):
     assert wait_until(lambda: len(entry_of(ny, service.MANGA_RAW).lines) == 1, 5)
     assert wait_until(lambda: _line(ny) == ("二巻: Reading its pages · 12%", ["Stop", "Read its pages"]), 5), _line(ny)
     got["release"].set()
-    assert wait_until(lambda: _line(ny) == ("二巻: No text yet", ["Read its pages"]), 5), _line(ny)
+    assert wait_until(lambda: _line(ny) == ("二巻: No text yet", ["Read its pages", "✕"]), 5), _line(ny)
 
 
 @pytest.mark.parametrize("answer", ({"done": True, "pages": 180, "pages_failed": 0},
@@ -326,7 +326,7 @@ def test_a_volume_read_whose_text_went_again_is_offered_as_before(page):
     assert wait_until(lambda: got["read"], 5)
     got["release"].set()                                        # (done, and no `.mokuro` there)
     assert wait_until(lambda: got["said"], 5)
-    assert wait_until(lambda: _line(ny, n) == ("二巻: No text yet", ["Read its pages"]), 5), _line(ny, n)
+    assert wait_until(lambda: _line(ny, n) == ("二巻: No text yet", ["Read its pages", "✕"]), 5), _line(ny, n)
     _button(ny, n).click()
     assert wait_until(lambda: len(got["read"]) == 2, 5)
 
@@ -340,7 +340,7 @@ def test_a_read_that_breaks_leaves_no_row_saying_it_runs(page):
     n = _named(ny, "二巻")
     _button(ny, n).click()
     assert wait_until(lambda: got["said"], 5)
-    assert _line(ny, n) == ("二巻: No text yet", ["Read its pages"])
+    assert _line(ny, n) == ("二巻: No text yet", ["Read its pages", "✕"])
 
 
 def test_the_rows_stop_stops_the_job_the_bar_lists(page):
@@ -385,3 +385,63 @@ def test_the_shell_hands_the_looks_volumes_to_the_page(page):
         {"id": 3, "path": "D:/m", "on": True, "reachable": True, "raw": [{"path": ONE, "pages": 12, "outside": False}]},
         {"id": 4, "path": "D:/n", "on": False, "reachable": True, "raw": [{"path": TWO, "pages": 12, "outside": False}]}]})
     assert given == [[{"path": ONE, "pages": 12, "outside": False, "root": 3}]]
+
+
+def _shown(ny):
+    return next(e for e in ny.shown_entries() if e.kind == service.MANGA_RAW)
+
+
+def _drop(ny, n=0):
+    entry = _shown(ny)
+    return next(b for b in ny.cards.buttons(entry.key) if b.property("action") == "not_manga"
+                and b.property("line") == entry.lines[n].key)
+
+
+def test_a_rows_cross_takes_that_folder_off_for_good_and_undo_brings_it_back(page, monkeypatch):
+    """Why: a folder of a game's pictures was asked about as a manga, and only the whole card could be hidden."""
+    got, win, ny = page
+    got["release"].set()
+    entry = _shown(ny)
+    gone, stays = entry.lines
+    assert _drop(ny).text() == "✕" and _drop(ny).toolTip()
+    toasts = []
+    monkeypatch.setattr(win.toasts, "show", lambda text, undo=None, **k: toasts.append((text, undo)))
+    _drop(ny).click()
+    entry = _shown(ny)          # at the press itself: nothing waited for
+    assert [ln.key for ln in entry.lines] == [stays.key] and entry.title == "A manga volume has no text yet"
+    assert wait_until(lambda: gone.key in service.read_hidden(ny.language), 5)
+    assert wait_until(lambda: gone.key not in ny._hidden_now, 5), "the next gather leaves it out by itself"
+    assert [ln.key for ln in _shown(ny).lines] == [stays.key]
+    toasts[0][1]()
+    assert wait_until(lambda: len(_shown(ny).lines) == 2, 5)
+    assert gone.label in toasts[0][0] and gone.key not in service.read_hidden(ny.language)
+
+
+def test_a_cross_pressed_while_its_press_still_looks_starts_no_reading(page):
+    """Why: *Read its pages*, then ✕ before the look had answered: the folder said to be no manga was read all the same."""
+    got, _win, ny = page
+    looks, ready = threading.Event(), ny.pages_pressed
+    ny.pages_pressed = lambda *a: looks.wait(5) and ready(*a)
+    _button(ny).click()
+    _drop(ny).click()
+    looks.set()
+    wait_until(lambda: got["read"], 0.3)
+    assert not got["read"] and not ny.reading
+    got["release"].set()
+
+
+def test_the_last_rows_cross_takes_the_card_with_it(page):
+    got, _win, ny = page
+    got["release"].set()
+    for _n in range(2):
+        _drop(ny).click()
+    assert not any(e.kind == service.MANGA_RAW for e in ny.shown_entries())
+
+
+def test_a_volume_being_read_has_no_cross(page):
+    got, _win, ny = page
+    _button(ny).click()
+    assert wait_until(lambda: got["read"], 5)
+    assert _drop(ny).isHidden() and not _drop(ny, 1).isHidden()
+    got["release"].set()
+    assert wait_until(lambda: not ny.reading or list(ny.reading.values())[0]["read"] is not None, 5)

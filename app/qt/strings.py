@@ -1868,8 +1868,8 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
                                            "this book again"),
     # Iro-AA (PROVISIONAL): the AI voice's beta, on and installed
     # Kura-AB3 A2, cut down by AUDIO-FILL (PROVISIONAL): a book paired with its audiobook after some cards were made
-    "add_audio": ("Line it up", "Mines its first part again, which lines the book up with its audiobook. Then Add sound "
-                                "gives those cards the narrator's voice"),
+    "add_audio": ("Line it up", "Mines its first part again, which lines the book up with its audiobook: it "
+                                "can take many hours. Then Add sound gives those cards the narrator's voice"),
     "mine_anyway": ("Mine anyway", "Make its cards without timing them to the video"),
     "ask_hato": ("Ask hato again", "Ask hato for the videos it paired, now"),
     "dismiss": ("Dismiss", "Take this off the list"),
@@ -1966,7 +1966,7 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     # Kantan-SL (PROVISIONAL): Swap, said
     "undo_swap": ("Undo", "Delete the new card (Surasura keeps a copy) and put the old card back in your reviews"),
     "leave_swap": ("OK", "Keep the new card"),
-    "leave_swap_wait": ("OK", "They keep waiting for another sentence; this asks again for a new one"),
+    "leave_swap_wait": ("OK", "Take this off the list; it comes back when another word has no new card"),
     # AUTO-SAY (PROVISIONAL): Automatic moved the level, said
     "auto_ok": ("OK", "Automatic keeps choosing your level; this says so again when it moves"),
     "auto_level": ("Level…", "Choose your level yourself, or switch Automatic off, in Settings › Level"),
@@ -2026,6 +2026,7 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
                                      "writes it beside the volume (no page is changed). It then comes in as a book does.\n"
                                      "• Can take a long while without an NVIDIA card"),
     "stop_pages": ("Stop", "Stop here.\n• Pages read so far are kept: the next press goes on from there"),
+    "not_manga": ("Not a manga", "Not a manga: never asked about again"),      # a ✕ (NEEDS_ICONS)
     # Zh-H (PROVISIONAL): the Chinese library's card — hato 1.3's Chinese sites, on the learner's own keys
     "find_with_hato_zh": ("Find them with hato", "hato looks for their subtitles on assrt.net, then OpenSubtitles, by "
                                                  "each show's title, with your own free keys (hato's Settings), and "
@@ -2061,6 +2062,7 @@ NEEDS_ICONS = {
                                  "lines match what's said?"),
     "dismiss": ("✕", "Dismiss: take this off the list"),
     "swap_mend_drop": ("✕", "Dismiss: leave both cards; never asked again"),      # SWAP-KEEP s4: the same ✕
+    "not_manga": ("✕", "Not a manga: never asked about again"),
 }
 NEEDS_KEPT_OLD = "Your old library is kept"
 NEEDS_LOOKING = "Looking…"
@@ -2070,6 +2072,7 @@ NEEDS_MORE_TIP = "Not now · Stop asking"
 NEEDS_LATER_ONE = "Not now: back tomorrow if it still needs you"
 NEEDS_LATER_N = "Not now: {n:,} cards back tomorrow if they still need you"
 NEEDS_STOPPED_ONE = "It won't ask again · its item and words stay"
+NEEDS_NOT_MANGA = "{title}: not a manga. It won't ask again"
 NEEDS_STOPPED_N = "{n:,} cards won't ask again · their items and words stay"
 NEEDS_FORGET_TITLE = "Forget {n:,} missing files?"   # alpha 4 B: the line for every missing file
 NEEDS_FORGET_YES = "Forget {n:,} files"
@@ -2179,7 +2182,7 @@ NEEDS_OLD_KEPT = "OK · they all stay deleted"
 NEEDS_SWAP_UNDONE = "Undone · the new card is gone and the old one is back in your reviews"     # Kantan-SL (PROVISIONAL)
 NEEDS_SWAP_NOT_UNDONE = "Not undone: {why}"
 NEEDS_SWAP_LEFT = "OK · the new card stays"
-NEEDS_SWAP_WAIT_LEFT = "OK · they wait for another sentence"
+NEEDS_SWAP_WAIT_LEFT = "OK · off the list"
 NEEDS_AUTO_OK = "OK · Automatic keeps choosing your level"          # AUTO-SAY (PROVISIONAL)
 NEEDS_SWAP_SAME_UNDONE = "Undone · the card has its old sentence back"                      # FS-2 (PROVISIONAL)
 NEEDS_SWAP_SAME_LEFT = "OK · the new sentence stays"

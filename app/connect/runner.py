@@ -146,9 +146,11 @@ PARTIAL_NEED = "audiobook-partial"
 MINE_FAILED = "Anki Miner stopped twice while making its cards"
 MINE_FAILED_SAY = ("{title}: Anki Miner stopped twice while making its cards. Try again makes the rest; the cards "
                    "it made are kept.")
-# … and a swap's (UKAI-FOLLOW item 4, PROVISIONAL words): one word's new sentence, never made — the swap asks another
-# episode's line by itself (`swap.look`); "Its" when the pick kept no word
-SWAP_FAILED_SAY = "{title}: ⇄ {whose} new sentence couldn't be made twice: another episode is tried next."
+# … and a swap's (UKAI-FOLLOW item 4, PROVISIONAL words): one word's new sentence, never made, and what the swap does
+# next by itself (`swap.after_failed`): another line, the learner's own again (never another in its place), or nothing
+SWAP_FAILED_SAY = "{title}: ⇄ {whose} new sentence couldn't be made, tried twice. {next}"
+SWAP_NEXT = {"other": "Another line is looked for next.", "same": "It is tried again later.",
+             "none": "No other line is tried for now."}
 # … and when its runs failed for some words alone (`ALONE`, below): which words, and Anki Miner's own words for why
 # (Anki's *cannot create note …* in the field; a clip ffmpeg couldn't cut reads the same way: review r3 N1). Michi-RM3:
 # its own *Needs you* kind (MINE_REFUSED: *Skip this word* beside *Try again*, `actions.skip_refused`); and when Anki's
@@ -202,7 +204,15 @@ ADD_AUDIO_NEED = "book-add-audio"
 SWAP_UPDATE_NEED = "swap-update"
 ADD_AUDIO_ASKED = "add_audio_asked:"
 ADD_AUDIO_WAIT = ("「{title}」 has its audiobook now. Line them up, so the cards Connect made from it before can get the "
-                  "narrator's voice?")                   # (AUDIO-FILL, PROVISIONAL words)
+                  "narrator's voice? It can take many hours.")   # (PROVISIONAL words)
+# ... once pressed, what that line says in place of its question (`status._lining`; PROVISIONAL words)
+ADD_AUDIO_NEXT = LINING_UP + " it comes next"
+ADD_AUDIO_TURN = LINING_UP + " after the cards being made now"
+ADD_AUDIO_HELD = "Its audiobook isn't lined up yet. {why}"
+ADD_AUDIO_MINING = "Its first part's cards are being made now."     # (without its line-up, or begun before the press)
+ADD_AUDIO_ANSWER = "it waits for your answer about Anki Miner's speech model, on this page."
+ADD_AUDIO_LONG = " · it can take many hours"
+ADD_AUDIO_UNREAD_S = 30         # an ask not read by then: is it still asked, or was it undone (the question again)?
 ADD_AUDIO_WAITING, ADD_AUDIO_LINED, ADD_AUDIO_GONE = "waiting", "lined", "gone"   # the record's stage: offered
 # before its line-up / after / it can't be lined up any more (its line fixed)
 NO_AUDIOBOOK, DISMISSED = "none", "dismissed"     # *Mine without audio*; the card dismissed
@@ -3788,7 +3798,7 @@ def _fail_mining(steps, ledger, lang, job, record=True):
     Needs you; nothing is tried a third time."""
     _record_end(steps, ledger, lang, job, record)
     ledger.set_state(job["id"], "failed", reason=MINE_FAILED)
-    title = steps.title(lang, job) or "An episode"
+    title = _place_name(steps, lang, job)
     alone = _alone(ledger, job["id"]) or {}
     said, refused = alone.get("said"), set(alone.get("words") or ())
     words = [w["word"] for w in (ledger.picked(job["id"]) or {}).get("words") or ()
@@ -3799,13 +3809,21 @@ def _fail_mining(steps, ledger, lang, job, record=True):
                                       hint=CLOZE_HINT if UNKNOWN_REASON in str(said) else "")
         kind = MINE_REFUSED
     elif job.get("kind") == SWAP:     # one word's new sentence: its swap tries another episode next
+        from app.connect import swap
         first = next(iter((ledger.picked(job["id"]) or {}).get("words") or ()), None)
-        whose = f"{first['word']}'s" if first else "Its"
-        say, kind = SWAP_FAILED_SAY.format(title=title, whose=whose), "mine-failed"
+        whose = f"「{first['word']}」's" if first else "Its"
+        say, kind = SWAP_FAILED_SAY.format(title=title, whose=whose,
+                                           next=SWAP_NEXT[swap.after_failed(ledger, job)]), "mine-failed"
     else:
         say, kind = MINE_FAILED_SAY.format(title=title), "mine-failed"
     _failed_need(ledger, lang, job, kind, say)
     raise _Finished("failed")
+
+
+def _place_name(steps, lang, job):
+    """What a failed job's line calls its item: a book's title and part (`Steps.book_part`), else its title."""
+    book_part = getattr(steps, "book_part", None)
+    return (book_part(lang, job) if book_part is not None else None) or steps.title(lang, job) or "An episode"
 
 
 def _record_end(steps, ledger, lang, job, record):
@@ -3888,7 +3906,7 @@ def _crashed(steps, ledger, lang, job, e, store_now):
         if _started(ledger, jid) and not _crash_end_recorded(steps, ledger, lang, job, store_now):
             return False
         try:
-            title = steps.title(lang, job) or "An episode"
+            title = _place_name(steps, lang, job)
         except Exception:
             title = "An episode"
         ledger.set_state(jid, "failed", reason=CRASH_FAILED)
@@ -4532,6 +4550,16 @@ class Steps:
             return None                     # a title only names the episode in a message
         entry = item.get("entry") or {}
         return entry.get("title") or (os.path.basename(item.get("rel_path") or "") or None)
+
+    def book_part(self, lang, job):
+        """`library.book_part` of the job's item; None for another kind, or while the library can't be read (a name only:
+        never what stops a failed job's line)."""
+        from app.connect import library
+        try:
+            with self._open(lang) as store:
+                return library.book_part(store, job["item_id"])
+        except Exception:
+            return None
 
     def pairing(self, lang, job):
         """The item's pairing; a busy store is a Wait, never "no pairing" (adversary P2.4-A #10)."""
@@ -6255,7 +6283,8 @@ class Steps:
                 self._mark_line_up(lang, ab, "none")
             return None
         if status == lineup.RUNNING:
-            raise _lining(LINING_UP_FILE.format(k=lineup.file_line(state)[0], n=lineup.file_line(state)[1]), key)
+            raise _lining(LINING_UP_FILE.format(k=lineup.file_line(state)[0], n=lineup.file_line(state)[1]) +
+                          lineup.how_far(state), key)
         if lineup.running(key):             # stopped, its child not ended yet: never a second run on its folder
             raise _lining(LINING_UP_STOPPING, key)
         if status == lineup.STOPPED and not state.get("own_stop") and not _newer(asked, state.get("stopped_at")):
@@ -6648,7 +6677,8 @@ class Steps:
     def _swap_render(self, lang, job, picked, words, attempt, ready):
         """A swap's word rendered on its line (`anki_miner.render_line`: nothing sent to Anki, no word audio — the card
         keeps its own: FS-R), its media named by the line -> (word, rendered, why): `rendered` None when there's none (no
-        `render`: why `swap.NO_RENDER`; Anki Miner's refusal of the line, the word not found on it: why None). `ready`:
+        `render`: why `swap.NO_RENDER`; Anki Miner's answer, no dictionary entry or the word not on its line: that
+        outcome (`_render_said`); its refusal of the line: why None). `ready`:
         `_swap_setup`'s. Raises the waits mining raises."""
         from app import settings_manager
         from app.connect import anki_miner, book_units, media_names, power, swap
@@ -6688,8 +6718,8 @@ class Steps:
             raise _miner_wait_or_needs(e, self.url) from None
         word = words[0] if words else None
         rendered = got.get((word["word"], word["reading"])) if word else None
-        if rendered is None:
-            return word, None, None             # Anki Miner didn't find the word on that line
+        if rendered is None or rendered.get("answer"):
+            return word, None, (rendered or {}).get("answer")
         if not picked.get("reading"):           # a book's line has no clip; an audio episode's cover is shared (Z-16)
             values, named = media_names.by_line(
                 rendered.get("fields"), {os.path.basename(p): p for p in rendered.get("files") or ()},
@@ -6725,6 +6755,8 @@ class Steps:
         if why == swap.NO_RENDER:               # FS-FLIP × AM-FIX: no new card can be made either (`swap_new_card`):
             raise Needs(SWAP_UPDATE_NEED, swap.UPDATE_TO_SWAP, standing=True)    # it waits, then keeps the same card
         _fixed(ledger, lang, kinds=(SWAP_UPDATE_NEED,))     # render answered: Anki Miner was updated
+        if why:
+            return _render_said(word, why, mapping)
         if rendered is None:
             return _render_again(job, words, mapping)
         first = swap.first_met_tag(ledger, row["old_note"], lambda: self._open(lang))     # decision 15, TAGS-118
@@ -6800,6 +6832,8 @@ class Steps:
         if why == swap.NO_RENDER:
             raise Needs(SWAP_UPDATE_NEED, swap.UPDATE_TO_SWAP, standing=True)
         _fixed(ledger, lang, kinds=(SWAP_UPDATE_NEED,))     # render answered: Anki Miner was updated
+        if why:
+            return _render_said(word, why, mapping)
         if rendered is None:
             return _render_again(job, words, mapping)
         tags = (runfile.job_tag(_tag(job)), *runfile.card_tags(*(self.source(lang, job) or (None,))),
@@ -7057,6 +7091,13 @@ def _render_again(job, words, mapping):
     new card beside its old one (`Steps.swap_new_card`), never `mine`, which refuses it as the old card's duplicate."""
     log.info("Connect: job %s's swap rendered no card: tried again", job.get("id"))
     return {"outcomes": [_unsure(w) for w in words], "app": None, "doubt": True, "deck": getattr(mapping, "deck", None)}
+
+
+def _render_said(word, outcome, mapping):
+    """NEEDS-22: a render Anki Miner answered with no (`outcome`: its dictionary has no entry for the word, or the line
+    doesn't hold it) -> the batch's settled answer, as `mine`'s: never tried again, never *stopped*."""
+    return {"outcomes": [dict(_unsure(word), outcome=outcome)], "app": None, "doubt": False,
+            "deck": getattr(mapping, "deck", None)}
 
 
 def anki_wait(reason):

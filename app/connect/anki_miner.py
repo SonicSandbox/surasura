@@ -1804,7 +1804,8 @@ def render_line(path, language, job, video, subtitle, words, mapping, profile_na
     run file `mine_batch` sends (`runfile.episode` / `build`), the verb `render`: Anki Miner builds each word's note
     and copies its media into the run folder, and **sends nothing to Anki** (API.md, render; its source
     `cli/api/runs.py` `_render_rows`), so no write lock is held. -> {(word, reading): {"fields": {Anki field: value},
-    "files": [absolute paths]}} for each word it rendered (one it didn't: absent). Raises AnkiMinerError: `no-render`
+    "files": [absolute paths]}} for each word it rendered (one its dictionary lacks or its line doesn't hold:
+    {"answer": its outcome}; another it didn't: absent). Raises AnkiMinerError: `no-render`
     when this Anki Miner has no `render` (the swap then makes a new card: decision 12), as `mine_batch` does otherwise
     (anki-closed, setup, no-reading, no-audio, refused, crashed, timeout). `reading` (SWAP-BOOK): a book's or a text's file, as
     `mine_batch` sends it (`runfile.reading_episode`, each word by its sentence; `video` and `subtitle` unused) —
@@ -1851,6 +1852,8 @@ def render_line(path, language, job, video, subtitle, words, mapping, profile_na
                                                        r.get("status")) for r in rows if isinstance(r, dict)],
                                          False, named)):
         if row["outcome"] != "made":
+            if row["outcome"] in ("no_definition", "not_found"):    # an answer, not a failure (`Steps._swap_render`)
+                out[(word["word"], word["reading"])] = {"answer": row["outcome"]}
             continue
         got = next((r for r in rows if isinstance(r, dict) and r.get("status") == "rendered"
                     and isinstance(r.get("fields"), dict)), None)

@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 from collections import namedtuple
 
 log = logging.getLogger(__name__)
@@ -406,6 +407,25 @@ def source(store, item_id):
     rel = item.get("rel_path")
     name = show_title(store, int(item_id)) or os.path.splitext(os.path.basename(str(rel or "")))[0]
     return name, part_of(store, int(item_id), rel)
+
+
+# a download site's own words in a file's name, `(z-library.sk, 1lib.sk, …`, and all after them: no part of a title
+_SITE = re.compile(r"\s*[(\[（【]\s*(?:www\.)?[\w-]+\.(?:sk|org|com|net|rs|is|to|cc|io|se|li)\b.*$", re.I | re.S)
+
+
+def book_part(store, item_id):
+    """What a message calls a book's part -> *Title · Part 40* (its title alone when it names no part), or None for any
+    other item. The work's title, never the file's raw name; the part its record's (`<epub>#40`), else its file's own
+    number (a book split into texts)."""
+    item = store.item(int(item_id))
+    if item is None or waits_for(item) != "books":
+        return None
+    rel = str(item.get("rel_path") or "")
+    title = show_title(store, int(item_id)) or os.path.splitext(os.path.basename(rel))[0]
+    title = _SITE.sub("", title).strip() or title
+    origin = re.search(r"\.(?:epub|mokuro)#(\d+)$", str((pairing_of(store, int(item_id)) or {}).get("origin") or ""), re.I)
+    number = int(origin.group(1)) if origin else (part_of(store, int(item_id), rel) or (None, None))[1]
+    return f"{title} · Part {number:g}" if number is not None else title
 
 
 def part_of(store, item_id, rel_path):

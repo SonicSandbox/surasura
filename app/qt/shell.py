@@ -3312,6 +3312,9 @@ class ShellWindow(QMainWindow):
         for circle in phase_service.CIRCLES:
             if circle in circles - before:
                 self._stop_circle(circle, automatic=True)
+        needs_you = getattr(self, "needs_you", None)
+        if needs_you is not None:
+            needs_you.lining_moved()                # *Line it up*'s pressed line says it is paused, or goes on
         if resumed:
             bridge.run_in_worker(self.services.resumed, resumed,
                                  failed=lambda info: applog.log("shell", f"a resume's looks: {info[0]!r}"))

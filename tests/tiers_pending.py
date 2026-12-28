@@ -16,8 +16,12 @@ another program's window, the Tk dashboard). It is the start's tier, never wheth
 
 TIMERS = {
     ('app/qt/stats_page.py', 'StatsPage.__init__', 'timer', 'QTimer', ''): (1, 'T1'),
+    ('app/qt/needs.py', 'NeedsYou.__init__', 'timer', 'QTimer', ''): (1, 'T1'),          # the pressed line's own words
+    ('app/qt/needs.py', 'NeedsYou._do_add_audio.done', 'timer', 'QTimer.singleShot', '<lambda>'): (1, 'T2'),   # its ask unread
     ('app/qt/needs.py', 'NeedsYou._look_soon', 'timer', 'QTimer.singleShot', '<lambda>'): (1, 'T2'),
     ('app/qt/phone_card.py', 'PhoneCard.__init__', 'timer', 'QTimer', ''): (1, 'T1'),    # the code's seconds left
+    ('app/qt/unmined_words.py', 'UnminedWindow._landed', 'timer', 'QTimer.singleShot', '<lambda>'): (1, 'T1'),
+    ('app/qt/unmined_words.py', 'UnminedWindow.resizeEvent', 'timer', 'QTimer.singleShot', '<lambda>'): (1, 'T1'),
 }
 
 PENDING = {

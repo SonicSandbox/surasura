@@ -292,10 +292,12 @@ class JourneyKeeper:
     KNOWN_EVERY_S after the last Generate that finished, and while Anki's reviewer is open (`reviewing(settings)`,
     default `anki_reviewing`), looked at again every REVIEW_LOOK_S — so a sync's words, or a review's, make one Generate,
     and a steady trickle at most one every KNOWN_EVERY_S plus one after it stops. A move, a level, a mark, a reader's
-    want or the user's own Generate go as before."""
+    want or the user's own Generate go as before.
+    `freeze_gc` (the window process's, as its reader's): the plan is read as the numbers read it (`_read_plan`)."""
 
     def __init__(self, controller, language, settings=None, pending=None, on_done=None, battery=None,
-                 plan_path=None, launcher=None, enabled=None, only_moved=None, known_only=None, reviewing=None):
+                 plan_path=None, launcher=None, enabled=None, only_moved=None, known_only=None, reviewing=None,
+                 freeze_gc=False):
         self.controller = controller
         self.language = language
         self._settings = settings
@@ -308,6 +310,7 @@ class JourneyKeeper:
         self._only_moved = only_moved
         self._known_only = known_only
         self._reviewing = reviewing
+        self._freeze_gc = freeze_gc
         self._lock = threading.Lock()
         self._full_at = None        # REVIEW-LAG: time.monotonic() the last full Generate finished (any asker's)
         self._changes = False       # ... a change of the learner's (not a look) since the last ask or nothing owed
@@ -665,7 +668,7 @@ class JourneyKeeper:
         with self._lock:
             previous = self._last_plan
         if previous is None:
-            previous = _load_plan(self._path())
+            previous = self._read_plan(self._path())
         with self._lock:
             if self._closed or armed != self._armed:
                 return                      # closed, or a new move came while checking: its own timer asks
@@ -726,9 +729,23 @@ class JourneyKeeper:
                 self._full_at = time.monotonic()    # REVIEW-LAG: a full Generate read the known words (any asker's)
         threading.Thread(target=self._landed, args=(previous, redraw), name="journey-landed", daemon=True).start()
 
+    def _read_plan(self, path):
+        """KEEPER-GC: `_load_plan` with Python's collector paused through the window's one switch and what it read
+        frozen after, as the numbers' load (`moves.Numbers._load`, which may share this very plan): the full collections
+        the read set off walked the library under Python's lock, 21-65 ms at a time soon after a start."""
+        if not self._freeze_gc:
+            return _load_plan(path)
+        from app.services import library_reader
+        paused = library_reader.pause_gc(frozen=True)
+        try:
+            return _load_plan(path)
+        finally:
+            if paused:
+                library_reader.resume_gc(frozen=True)
+
     def _landed(self, previous, redraw=False):
         path = self._path()
-        plan = _load_plan(path)
+        plan = self._read_plan(path)
         if plan is None:
             print(f"Journey: a Generate finished but its plan file can't be read ({path})")
             return

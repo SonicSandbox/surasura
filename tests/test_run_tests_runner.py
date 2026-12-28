@@ -537,6 +537,7 @@ def test_a_file_github_has_no_time_for_weighs_this_pcs_time_at_githubs_speed(tmp
     _write_json(os.path.join(root, "tests", "test_times.json"),
                 {"tests/test_a.py": 300, "tests/test_b.py": 100, "tests/test_new.py": 200})
     _write_json(os.path.join(root, "tests", "github_times.json"), {"tests/test_a.py": 120, "tests/test_b.py": 80})
+    _write_json(os.path.join(root, "debug", "test_times.json"), {"tests/test_new.py": 9000})      # never read for GitHub
     assert run_tests._github_weights(root) == {"tests/test_a.py": 120, "tests/test_b.py": 80, "tests/test_new.py": 100}
     assert _split(root, 3) == [["tests/test_a.py"], ["tests/test_new.py"], ["tests/test_b.py", "tests/test_newest.py"]]
 
@@ -565,9 +566,9 @@ _LOG = """\ufeff2026-12-28T22:23:30.3802951Z Current runner version: '2.338.2'
 2026-12-28T22:26:04.5000000Z collecting ... collected 6 items
 2026-12-28T22:26:04.6000000Z
 2026-12-28T22:26:06.5000000Z tests/test_page.py::test_checks[ja-2000-door-on] \x1b[32mPASSED\x1b[0m [ 16%]
-2026-12-28T22:26:07.0000000Z tests/test_page.py::test_names[a long name, 上層部 PASSED by] SKIPPED (no Edge) [ 33%]
+2026-12-28T22:26:07.0000000Z tests/connect/test_inbox.py::TestRows::test_row SKIPPED (no Edge) [ 33%]
 2026-12-28T22:26:07.1000000Z some line a test's child printed
-2026-12-28T22:26:10.0000000Z tests/connect/test_inbox.py::TestRows::test_row XFAIL (known) [ 50%]
+2026-12-28T22:26:10.0000000Z tests/test_page.py::test_names[a long name, 上層部 PASSED by] XFAIL (known) [ 50%]
 a line with no time
 2026-12-28T22:59:59.7500000Z tests/connect/test_inbox.py::test_last PASSED [ 66%]
 2026-12-28T23:00:00.2500000Z tests/test_page.py::test_again XPASS [100%]
@@ -580,8 +581,11 @@ def test_a_shards_log_says_each_files_seconds():
     others from the test before; colours, a test's own output, a name holding PASSED and an hour's turn change nothing."""
     times = run_tests._log_times(_LOG)
     assert {path: round(took, 3) for path, took in times.items()} == {
-        "tests/test_page.py": 3.0, "tests/connect/test_inbox.py": 2032.75}
+        "tests/test_page.py": 5.5, "tests/connect/test_inbox.py": 2030.25}
     assert run_tests._log_times("2026-12-28T22:23:30.3802951Z nothing was run\n") == {}
+    # the log's times are UTC: this PC's clock going back an hour in between (2026-11-01, 02:00) adds none
+    assert run_tests._log_times("2026-11-01T01:59:59.0Z collected 1 item\n"
+                                "2026-11-01T02:00:01.0Z tests/test_a.py::test_x PASSED [100%]\n") == {"tests/test_a.py": 2.0}
 
 
 def _github(monkeypatch, root, runs, base="3.0-dev"):

@@ -266,7 +266,7 @@ def _write_tracked(project_root, name, times):
             os.remove(path + ".tmp")
         except OSError:
             pass
-        return str(e)
+        return str(e) or type(e).__name__
     return ""
 
 
@@ -325,7 +325,7 @@ def _log_times(text):
         test = _LOG_TEST.match(said)
         if not test and not _LOG_COLLECTED.search(said):
             continue
-        at = datetime.datetime.fromisoformat(m.group(1)).timestamp() + float("0." + m.group(2))
+        at = datetime.datetime.fromisoformat(m.group(1) + "+00:00").timestamp() + float("0." + m.group(2))
         if test and before is not None:
             times[test.group(1)] = times.get(test.group(1), 0.0) + max(0.0, at - before)
         before = at
@@ -386,7 +386,7 @@ def save_github_times(project_root):
                 times = _github_run_times(project_root, run["databaseId"])
                 if times:
                     runs[run["databaseId"]] = times
-    except (RuntimeError, ValueError, KeyError, TypeError) as e:
+    except (RuntimeError, ValueError, KeyError, TypeError, AttributeError) as e:
         print(f"--save-github-times: {e}: nothing written.")
         return 2
     if len(runs) < GITHUB_RUNS:

@@ -1155,6 +1155,7 @@ def _manga_entry(manga, seen, hidden=frozenset()):
         return None
     offer, whys = manga.get("offer"), manga.get("why") or {}
     lines, paths = [], {}
+    say = {manga_pages.NO_MINER: "manga_say_none", manga_pages.OLD_MINER: "manga_say_old"}.get(offer)
     for v in left:
         name = os.path.basename(v["path"])
         title = os.path.splitext(name)[0] if name.lower().endswith((".cbz", ".zip")) else name
@@ -1167,14 +1168,30 @@ def _manga_entry(manga, seen, hidden=frozenset()):
             continue
         paths[key] = v["path"]
         lines.append(NeedLine(key=key, text=text, item_id=None, label=title, number=v.get("pages"), rel_path=None,
-                              actions=("read_pages",) if offer == manga_pages.READY and not v.get("outside") else ()))
-    title = STRINGS["manga_title_one"] if len(paths) == 1 else STRINGS["manga_title"].format(n=len(paths))
-    say = STRINGS[{manga_pages.NO_MINER: "manga_say_none", manga_pages.OLD_MINER: "manga_say_old"}.get(
-        offer, "manga_say_one" if len(paths) == 1 else "manga_say")]
+                              actions=(("read_pages",) if offer == manga_pages.READY and not v.get("outside") else ())
+                              + ("not_manga",)))
+    return _manga_card(lines, paths, say, seen)
+
+
+def _manga_card(lines, paths, say, seen):
+    """The card of the volumes `lines` ({their keys: their paths}); `say`: what Anki Miner lacks, or None."""
+    one = len(paths) == 1
     key = f"{MANGA_RAW}:{_digest(sorted(paths))}"
-    return Entry(key=key, kind=MANGA_RAW, title=title, lines=tuple(lines), actions=(), say=say,
+    return Entry(key=key, kind=MANGA_RAW, lines=tuple(lines), actions=(),
+                 title=STRINGS["manga_title_one"] if one else STRINGS["manga_title"].format(n=len(paths)),
+                 say=STRINGS[say or ("manga_say_one" if one else "manga_say")],
                  unseen=key not in seen and not all(k in seen for k in paths),
-                 data={"paths": paths, "held": tuple(paths)})
+                 data={"paths": paths, "held": tuple(paths), "say": say})
+
+
+def manga_without(entry, hidden):
+    """The manga card as it is once its lines `hidden` were answered with their ✕ (the page at the press, before the
+    next gather) -> an Entry; None: no line left."""
+    left = {k: p for k, p in entry.data["paths"].items() if k not in hidden}
+    if len(left) == len(entry.data["paths"]):
+        return entry
+    return _manga_card([ln for ln in entry.lines if ln.key in left], left, entry.data.get("say"),
+                       () if entry.unseen else left) if left else None
 
 
 def _gone_entry(group, hits, seen):

@@ -502,10 +502,11 @@ class NeedsCards(QWidget):
                 self._say_line(card, line_key)
 
     def _say_line(self, card, line_key):
-        label, text, stop = card.lines[line_key]
+        label, text, stop, drop = card.lines[line_key]
         now = self.running(line_key)
         label.setText(text if now is None else now)
         stop.setVisible(now is not None and self.stoppable(line_key))
+        drop.setVisible(now is None)                # its ✕: never while it is read
 
     def buttons(self, key=None):
         """The buttons (of one card, or of every card built) -> [QPushButton]."""
@@ -536,7 +537,7 @@ class NeedsCards(QWidget):
         card = style.styled(_Card(self), "needscard")
         card.setProperty("kind", e.kind)
         card.setAccessibleName(e.title)
-        card.lines = {}                             # 06: a line whose row says what runs -> (its label, its words, *Stop*)
+        card.lines = {}                             # 06: a line whose row says what runs -> (its label, its words, *Stop*, its ✕)
         f = theme.text_factor(style.current()[1])
         pad = [round(v * f) for v in toast.PAD]
         pad[0] += 3                                 # clear of the amber edge
@@ -592,10 +593,11 @@ class NeedsCards(QWidget):
                 if name == "read_pages":              # 06: beside the press, which stays where it is
                     stop = self._button(card, "stop_pages", e, ln)
                     row.addWidget(stop)
-                    card.lines[ln.key] = said, ln.text, stop
-                    self._say_line(card, ln.key)
                 if self.shown(name, e, ln):
                     row.addWidget(self._button(card, name, e, ln))
+                if name == "not_manga" and "read_pages" in names:
+                    card.lines[ln.key] = said, ln.text, stop, row.itemAt(row.count() - 1).widget()
+                    self._say_line(card, ln.key)
             box.addLayout(row)
         if len(e.lines) > shown:
             box.addWidget(_label(strings.NEEDS_MORE_LINES.format(n=f"{len(e.lines) - shown:,}"), "sheetline",
@@ -1448,7 +1450,8 @@ class NeedsYou(QObject):
         if not self._hidden_now:
             return self.entries
         hid = self._hidden_now
-        return tuple(e for e in self.entries if e.key not in hid and not (
+        shown = (service.manga_without(e, hid) if e.kind == service.MANGA_RAW else e for e in self.entries)
+        return tuple(e for e in shown if e is not None and e.key not in hid and not (
             e.kind == service.BULK and (e.data or {}).get("keys") and all(k in hid for k in e.data["keys"])))
 
     def counts(self):
@@ -2950,6 +2953,11 @@ class NeedsYou(QObject):
             return                                   # one is live
         self.reading[line.key] = held
         says((strings.NEEDS_PAGES_ROW_INSTALL if yes == manga_pages.NO_READER else strings.NEEDS_PAGES_ROW_READ, None))
+
+    def _do_not_manga(self, _entry, line):
+        """A row's ✕: this folder is no manga — never asked about again, its row off at the press (Undo on the toast)."""
+        if line.key not in self.reading:
+            self._hide((line.key,), service.stop_asking, strings.NEEDS_NOT_MANGA.format(title=line.label or ""))
 
     def _do_stop_pages(self, entry, line):
         """06: *Stop* on the row of a volume being read: the row says so at once, and its job is asked to end as from the

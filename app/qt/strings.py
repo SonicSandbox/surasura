@@ -2022,6 +2022,7 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
                                      "writes it beside the volume (no page is changed). It then comes in as a book does.\n"
                                      "• Can take a long while without an NVIDIA card"),
     "stop_pages": ("Stop", "Stop here.\n• Pages read so far are kept: the next press goes on from there"),
+    "not_manga": ("Not a manga", "Not a manga: never asked about again"),      # a ✕ (NEEDS_ICONS)
     # Zh-H (PROVISIONAL): the Chinese library's card — hato 1.3's Chinese sites, on the learner's own keys
     "find_with_hato_zh": ("Find them with hato", "hato looks for their subtitles on assrt.net, then OpenSubtitles, by "
                                                  "each show's title, with your own free keys (hato's Settings), and "
@@ -2057,6 +2058,7 @@ NEEDS_ICONS = {
                                  "lines match what's said?"),
     "dismiss": ("✕", "Dismiss: take this off the list"),
     "swap_mend_drop": ("✕", "Dismiss: leave both cards; never asked again"),      # SWAP-KEEP s4: the same ✕
+    "not_manga": ("✕", "Not a manga: never asked about again"),
 }
 NEEDS_KEPT_OLD = "Your old library is kept"
 NEEDS_LOOKING = "Looking…"
@@ -2066,6 +2068,7 @@ NEEDS_MORE_TIP = "Not now · Stop asking"
 NEEDS_LATER_ONE = "Not now: back tomorrow if it still needs you"
 NEEDS_LATER_N = "Not now: {n:,} cards back tomorrow if they still need you"
 NEEDS_STOPPED_ONE = "It won't ask again · its item and words stay"
+NEEDS_NOT_MANGA = "{title}: not a manga. It won't ask again"
 NEEDS_STOPPED_N = "{n:,} cards won't ask again · their items and words stay"
 NEEDS_FORGET_TITLE = "Forget {n:,} missing files?"   # alpha 4 B: the line for every missing file
 NEEDS_FORGET_YES = "Forget {n:,} files"

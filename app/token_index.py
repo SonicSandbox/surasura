@@ -1318,19 +1318,15 @@ class WalkFile:
         filled = np.flatnonzero(heads < self.starts[1:])
         return filled[np.logical_or.reduceat(self.cls >= W_KNOWN, heads[filled])]
 
-    def counter(self):
-        """Counter of every token's key, in the order first met (the walk's `file_token_cache`); `self.first` the same
-        as two arrays, (key numbers, uses) — what the progressive pass reads (G5)."""
+    def uses(self):
+        """Every token's key and its uses, in the order first met, as two arrays, (key numbers, uses) — what the
+        progressive pass reads (G5)."""
         np = self.walk.np
-        out = Counter()
         kids, first, counts = np.unique(self.kid, return_index=True, return_counts=True)
         order = np.argsort(first, kind="stable")
         kids, counts = kids[order], counts[order]
-        keys = self.walk.keys
-        dict.update(out, zip(map(keys.__getitem__, kids.tolist()), counts.tolist()))
         # (kept for the whole run, every file's: the counts in the smallest type that holds them — 20k 13 M entries)
-        self.first = kids, counts.astype(np.uint16 if not len(counts) or counts.max() < 1 << 16 else np.int32)
-        return out
+        return kids, counts.astype(np.uint16 if not len(counts) or counts.max() < 1 << 16 else np.int32)
 
     def sentences(self, mask):
         """The numbers of the sentences holding a token `mask` holds, in order."""

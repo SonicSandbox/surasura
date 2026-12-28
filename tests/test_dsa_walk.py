@@ -319,6 +319,12 @@ def _classes(tokens):
     return classify
 
 
+def _uses(got):
+    """A walked file's keys and uses, in the order first met (`WalkFile.uses`, its arrays read back)."""
+    kids, uses = got.uses()
+    return list(zip([got.walk.keys[k] for k in kids.tolist()], uses.tolist()))
+
+
 def _walked_by_hand(sentences, classify):
     """What walking each token one by one gives: (total, known, the multiset in the order first met, {sentence:
     [(token number, class, key)]} of the tokens from W_NAMED up)."""
@@ -361,19 +367,19 @@ def test_the_walk_counts_each_file_as_walking_its_tokens_one_by_one_does(made):
         total, known, counts, hot = _walked_by_hand(truth, classify)
         seen.update(c for found in hot.values() for _t, c, _k in found)
         assert got.counted() == (total, known), p
-        assert list(got.counter().items()) == counts, p
+        assert _uses(got) == counts, p
         assert got.where(got.cls >= ti.W_NAMED) == hot, p
         assert [got[n] for n in range(len(got))] == _as_walked(truth), p
         assert got.sentences(got.cls >= ti.W_NAMED) == sorted(hot)
         as_read = walk.read(iter(truth))       # (the tokenizer may hand the sentences over once: a generator)
-        assert (as_read.counted(), list(as_read.counter().items())) == ((total, known), counts), p
+        assert (as_read.counted(), _uses(as_read)) == ((total, known), counts), p
         assert as_read.where(as_read.cls >= ti.W_NAMED) == hot
         assert [as_read[n] for n in range(len(as_read))] == _as_walked(truth), p
         blank = {0, 2, len(truth) + 5}          # (a number past the file's last sentence: none)
         songs = walk.file(p, blank)
         left = [(t, [] if n in blank else k) for n, (t, k) in enumerate(truth)]
         total, known, counts, hot = _walked_by_hand(left, classify)
-        assert (songs.counted(), list(songs.counter().items())) == ((total, known), counts), p
+        assert (songs.counted(), _uses(songs)) == ((total, known), counts), p
         assert songs.where(songs.cls >= ti.W_NAMED) == hot and len(songs) == len(truth)
         assert [songs[n] for n in range(len(songs))] == _as_walked(left), p
     assert seen == {ti.W_NAMED, ti.W_BOUND, ti.W_UNKNOWN}, "every class with something to do met"
@@ -397,14 +403,13 @@ def test_the_walks_vocabulary_and_pass_arrays_are_held_compactly(made):
         got = walk.file(p)
         if got is None:
             continue
-        counts = got.counter()
-        kids, uses = got.first
+        kids, uses = got.uses()
         assert kids.dtype == walk.np.int32 and uses.dtype == walk.np.uint16, (kids.dtype, uses.dtype)
-        assert dict(zip([walk.keys[k] for k in kids.tolist()], uses.tolist())) == counts, p
+        assert _uses(got) == _walked_by_hand(store.file_tokens(p), walk.classify)[2], p
         # a file whose every line is a song line (its words left out) has no count at all: the smallest type of none
         songs = walk.file(p, set(range(len(got))))
-        assert songs.counter() == Counter() and songs.counted() == (0, 0), p
-        kids, uses = songs.first
+        assert songs.counted() == (0, 0), p
+        kids, uses = songs.uses()
         assert len(kids) == len(uses) == 0 and uses.dtype == walk.np.uint16, p
 
 
@@ -443,10 +448,9 @@ def test_a_files_count_of_one_word_past_65535_is_kept_whole(tmp_path, language, 
         total, known, counts, _hot = _walked_by_hand(truth, classify)
         assert max(n for _k, n in counts) == per * lines > 65535
         assert got.counted() == (total, known)
-        assert list(got.counter().items()) == counts
-        kids, uses = got.first
+        assert _uses(got) == counts
+        _kids, uses = got.uses()
         assert uses.dtype == walk.np.int32, uses.dtype
-        assert list(zip([walk.keys[k] for k in kids.tolist()], uses.tolist())) == counts
         assert int(uses.sum()) == sum(n for _k, n in counts) == len(truth[0][1]) * lines
 
         one = next(tuple(t) for t in tokens if t[0] == word)
@@ -454,10 +458,8 @@ def test_a_files_count_of_one_word_past_65535_is_kept_whole(tmp_path, language, 
         for wanted, dtype in ((65535, walk.np.uint16), (65536, walk.np.int32)):
             many = [sentence] * (wanted // per) + [(one[2], [one])] * (wanted % per)
             read = walk.read(iter(many))
-            counts = dict(read.counter())
-            kids, uses = read.first
-            assert counts[classify(one)[1]] == wanted
-            assert uses.dtype == dtype and dict(zip([walk.keys[k] for k in kids.tolist()], uses.tolist())) == counts
+            assert dict(_uses(read))[classify(one)[1]] == wanted
+            assert read.uses()[1].dtype == dtype
     finally:
         store.close()
 
@@ -514,7 +516,7 @@ def test_the_walk_decides_each_type_once_and_joins_the_names_as_file_tokens_does
                 got = walk.file(p)
                 assert [got[n] for n in range(len(got))] == _as_walked(truth), p
                 total, known, counts, hot = _walked_by_hand(truth, rule)
-                assert (got.counted(), list(got.counter().items())) == ((total, known), counts), p
+                assert (got.counted(), _uses(got)) == ((total, known), counts), p
                 assert got.where(got.cls >= ti.W_NAMED) == hot, p
         assert walk.own, "some token was a join's (the run's own id)"
         assert all(i >= ti._RUN for i in walk.own_ids.values())

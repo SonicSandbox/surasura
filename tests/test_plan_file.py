@@ -18,11 +18,12 @@ import gzip
 import json
 import os
 import re
+from collections import Counter
 from unittest.mock import patch
 
 import pytest
 
-from app import analyzer
+from app import analyzer, token_index
 from app.path_utils import list_reader
 from tests import plan_file_cases as cases
 
@@ -418,8 +419,10 @@ def _check_progressive_lines(case, monkeypatch, seen):
     keys = [tuple(k[:2]) for k in plan["keys"]]
     index = {key: k for k, key in enumerate(keys)}
     lemmas = {key[0] for key, k in zip(keys, plan["keys"]) if not k[2]}
+    with token_index.open_store(run["language"]) as store:
+        sentences = {found[0]: store.file_tokens(found[0]) for found in run["found_files"]}
     for f, (file_path, _label, _weight, _type) in enumerate(run["found_files"]):
-        counter = run["token_cache"][file_path]
+        counter = Counter(tuple(t[:2]) for _s, tokens in sentences[file_path] for t in tokens)
         pieces = run["piece_cache"].get(file_path) or {}
         bound = run["bound_cache"].get(file_path) or {}
         baseline, tokens, given, siblings = 0, [], [], {}

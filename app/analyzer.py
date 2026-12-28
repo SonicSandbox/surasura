@@ -8955,10 +8955,6 @@ def main():
         freq_data[list_name] = load_yomitan_frequency_list(filepath, script, language)
     print(f"Found {len(freq_data)} frequency lists: {', '.join(sorted(freq_data.keys()))}")
 
-    # Per-file (lemma, reading) counts captured during aggregation and reused by the
-    # progressive pass, so the whole library is tokenized once instead of twice.
-    file_token_cache = {}
-
     # --- Per-sentence provenance ("which file did this example come from?") --------------------- #
     # Candidate sentences carry an INDEX into these tables rather than a path string: a large library
     # holds hundreds of thousands of candidates, and interning keeps that to one int each.
@@ -9377,7 +9373,8 @@ def main():
         return (_token_index.W_BOUND if state & 8 else _token_index.W_UNKNOWN), key
     _walk = _token_index.Walk(_store, _class_of, words=_table is not None and _file_words is not None)
     _W_NAMED, _W_BOUND = _token_index.W_NAMED, _token_index.W_BOUND
-    file_id_cache = {}          # file path -> its multiset as the walk's arrays (key numbers, uses), for the pass (G5)
+    file_id_cache = {}          # file path -> its (lemma, reading) multiset as the walk's arrays (key numbers, uses): the
+                                # progressive pass reads it (G5), so the whole library is read once instead of twice
 
     def _walked(file_path):
         """A file on ids as the walk reads it (`token_index.WalkFile`): the store's (its song lines with no words), else
@@ -9423,7 +9420,6 @@ def main():
         file_lines = walked.lines() if file_counted_at is None else len(file_counted_at)
         file_unclear = file_one = 0   # ... and of those, the ones with a word left to learn, and with exactly one
         file_unclear_at = [] if _grammar is not None else None  # (those numbers, for the grammar table)
-        file_counter = walked.counter()
         file_credits = Counter()                      # the words this file meets inside a rare compound
         file_phrases, file_bound = Counter(), Counter()   # its set phrases, and the uses its bound words give them
         file_pieces = Counter()     # one-kanji list words' uses here that are pieces of something else (三年's 年)
@@ -9793,8 +9789,7 @@ def main():
                 plan_rules.offer_spread_later(candidates, best, _offers_of(entry), new_ctx, plan_rules.POOL, 7, 5, 4)
 
         
-        file_token_cache[file_path] = file_counter
-        file_id_cache[file_path] = walked.first
+        file_id_cache[file_path] = walked.uses()
         if _plan_on:
             plan_files.append(_plan_file(file_uses, word_stats, file_phrase_spelled, phrase_stats)
                               + (file_firsts, file_phrase_firsts))
@@ -9869,8 +9864,7 @@ def main():
     # file can't replay, so it names them.
     _shared_phrases = set()
     if phrase_stats:
-        lemmas = ({key[0] for key in _counts} if _counts is not None
-                  else {key[0] for counts in file_token_cache.values() for key in counts})
+        lemmas = {key[0] for key in (_counts if _counts is not None else _walk.keys)}
         for index, entry in phrase_stats.items():
             phrase = _phrase_set.entry(index)
             if _phrase_known.get(index) or phrase.word in lemmas:
@@ -10364,7 +10358,6 @@ def main():
     # Start with initial known
     session_known = set(known_words_initial)
     session_lemmas = set(known_lemmas_initial)
-    word_state = _word_state.get
     # The plan file's: every list key (in word_stats' order) and, per file, what this pass reads of the words a list
     # word's lemma names — (Total Count, the baseline known, [k, count, …], {k: uses a phrase took}, {lemma: count}).
     plan_keys = row_keys if _plan_on else []        # (the pick's rows: the same keys, in word_stats' order)
@@ -10392,43 +10385,14 @@ def main():
         are made by the first pass only (release 2 asks the pass again with fewer words listed: the same records)."""
         record = not plan_prog and not file_growth
         for file_path, _label, _weight, _source_type in found_files:
-            # Reuse the (lemma, reading) multiset captured during the aggregation pass instead of
-            # re-tokenizing. Deterministic: same tokenizer + same text => same tokens. The rare
-            # cache-miss branch reads the file again as the walk reads it (its songs left out too), so behaviour is
-            # never wrong, only slower.
-            file_total_tokens = 0
-            file_baseline_known_count = 0     # Strictly initial known (JSON + Ignore)
-            held = file_id_cache.get(file_path)
-            if held is not None:
-                # On the walk's arrays (G5): the words known before any file — and the one-character words the list
-                # never offers, nothing to learn either (§ One-character words) — summed at once; only the others,
-                # in the file's order, walked below.
-                ids, uses = held
-                known = _known_kids()[ids]
-                file_total_tokens = int(uses.sum())
-                file_baseline_known_count = int(uses[known].sum())
-                fresh = zip([_walk.keys[k] for k in ids[~known].tolist()], uses[~known].tolist())
-            else:
-                file_counter = Counter((l, r) for _s_text, s_tokens in _sentences_of(file_path)
-                                       for (l, r, s, o) in s_tokens)
-                fresh = []
-                for key, count in file_counter.items():
-                    lemma = key[0]
-                    file_total_tokens += count
-                    # Check strictly against initial known list — known then in the session too (it starts from that
-                    # list) — and a one-character word the list never offers: nothing to learn either. The
-                    # aggregation asked both of every word it met (`_word_state`: bits 1 and 4); a file read here
-                    # again asks.
-                    known = word_state(key)
-                    if known is None:
-                        state = ((1 if (lemma in ignore_list or key in known_words_initial
-                                        or lemma in known_lemmas_initial) else 0) + (4 if _never(key) else 0))
-                    else:
-                        state = known[0]
-                    if state & 5:
-                        file_baseline_known_count += count
-                    else:
-                        fresh.append((key, count))
+            # On the walk's arrays (G5; the aggregation read every file): the words known before any file — and the
+            # one-character words the list never offers, nothing to learn either (§ One-character words) — summed at
+            # once; only the others, in the file's order, walked below.
+            ids, uses = file_id_cache[file_path]
+            known = _known_kids()[ids]
+            file_total_tokens = int(uses.sum())
+            file_baseline_known_count = int(uses[known].sum())     # Strictly initial known (JSON + Ignore)
+            fresh = zip([_walk.keys[k] for k in ids[~known].tolist()], uses[~known].tolist())
 
             # A word whose every use here went to its phrase (it lives only inside it) is not met here on its own.
             file_bound = file_bound_cache.get(file_path)
@@ -11072,7 +11036,7 @@ def main():
                 "plan_files": plan_files, "word_stats": word_stats, "phrase_keys": phrase_keys, "halved": _halved,
                 "shared_phrases": _shared_phrases, "output_rows": output_rows, "valid_lrs": valid_lrs,
                 "freq_data": freq_data, "phrase_set": _phrase_set, "word_state": _word_state,
-                "token_cache": file_token_cache, "credit_cache": file_credit_cache, "phrase_cache": file_phrase_cache,
+                "credit_cache": file_credit_cache, "phrase_cache": file_phrase_cache,
                 "bound_cache": file_bound_cache, "piece_cache": file_piece_cache, "keys": plan_keys,
                 "prog": plan_prog, "ks": file_ks,
                 "pick": {"keys": row_keys, "sentences": sentences, "firsts": first_rows, "cowords": cowords,

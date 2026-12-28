@@ -542,10 +542,10 @@ def _lining(conn, lang, item, jobs, now=None):
     is paused (`services.needs` picks: the window's own settings know it at the press)}; {} while it isn't pressed, once
     its job ended or was stopped (the question, and its button, again), or when the ask was undone."""
     from app.connect import runner
-    rec = next((r for r in (runner._json_or_none(v) or {} for (v,) in conn.execute(
+    rec = max((r for r in (runner._json_or_none(v) or {} for (v,) in conn.execute(
         "SELECT value FROM meta WHERE key >= ? AND key < ?", (f"{runner.ADD_AUDIO_ASKED}{lang}:",
                                                               f"{runner.ADD_AUDIO_ASKED}{lang};")))
-                if r.get("item") == item and r.get("part") is not None), None)
+                if r.get("item") == item and r.get("part") is not None), key=lambda r: r["pressed_at"], default=None)
     if rec is None:
         return {}
     job = next((j for j in jobs if j["item"] == rec["part"] and j["kind"] != book.SWAP), None)

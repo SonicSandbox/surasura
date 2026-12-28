@@ -724,6 +724,9 @@ def test_an_ask_taken_back_leaves_the_question_and_its_button(book, tmp_path):  
         with book["steps"]._open("ja") as store:
             store.ask_mining([first])
             assert status._lining(ledger.conn, "ja", 5, [], now=later)["part"] == first
+            ledger.conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (f"{runner.ADD_AUDIO_ASKED}ja:a", json.dumps(
+                {"item": 5, "part": first + 1, "title": "older", "pressed_at": "2026-12-01T01:00:00Z"})))
+            assert status._lining(ledger.conn, "ja", 5, [], now=later)["part"] == first, "the newest press"
             store.ask_mining([first], asked=False)
             assert status._lining(ledger.conn, "ja", 5, [], now=later) == {}
         assert status._lining(ledger.conn, "zh", 5, [], now=at) == {}

@@ -149,7 +149,7 @@ MINE_FAILED_SAY = ("{title}: Anki Miner stopped twice while making its cards. Tr
 # … and a swap's (UKAI-FOLLOW item 4, PROVISIONAL words): one word's new sentence, never made, and what the swap does
 # next by itself (`swap.after_failed`): another line, the learner's own again (never another in its place), or nothing
 SWAP_FAILED_SAY = "{title}: ⇄ {whose} new sentence couldn't be made, tried twice. {next}"
-SWAP_NEXT = {"other": "Another line is tried next.", "same": "It is tried again later.",
+SWAP_NEXT = {"other": "Another line is looked for next.", "same": "It is tried again later.",
              "none": "No other line is tried for now."}
 # … and when its runs failed for some words alone (`ALONE`, below): which words, and Anki Miner's own words for why
 # (Anki's *cannot create note …* in the field; a clip ffmpeg couldn't cut reads the same way: review r3 N1). Michi-RM3:
@@ -4543,12 +4543,13 @@ class Steps:
         return entry.get("title") or (os.path.basename(item.get("rel_path") or "") or None)
 
     def book_part(self, lang, job):
-        """`library.book_part` of the job's item; None for another kind, or while the library can't be read."""
+        """`library.book_part` of the job's item; None for another kind, or while the library can't be read (a name only:
+        never what stops a failed job's line)."""
         from app.connect import library
         try:
             with self._open(lang) as store:
                 return library.book_part(store, job["item_id"])
-        except (Wait, Needs):
+        except Exception:
             return None
 
     def pairing(self, lang, job):

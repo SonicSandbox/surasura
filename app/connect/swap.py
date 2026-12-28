@@ -385,11 +385,14 @@ def pressed(row):
 
 def after_failed(ledger, job):
     """What the swap whose `job` just failed does next (`look`'s own rule, not run yet) -> "other": another line;
-    "same": the learner's own line again at a later look; "none": TRIES of them tried."""
+    "same": the learner's own line again at a later look; "none": TRIES of them tried. A newer line pressed meanwhile
+    (`next_line`) is asked next."""
     got = ledger.conn.execute("SELECT * FROM swaps WHERE job_id = ? ORDER BY id DESC LIMIT 1", (job["id"],))
     row = got.fetchone()
     row = dict(zip([d[0] for d in got.description], row)) if row is not None else {}
     tried = (json.loads(row["tried"]) if row.get("tried") else []) + [job["item_id"]]
+    if row.get("next_line"):
+        return "other"
     if pressed(row):
         return "same" if tried.count(job["item_id"]) < TRIES else "none"
     return "other" if len(tried) < TRIES else "none"

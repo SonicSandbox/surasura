@@ -252,6 +252,8 @@ def test_what_a_failed_swap_says_comes_next_is_what_the_swap_does(ledger, tmp_pa
     swap._set(ledger, row["id"], by=getattr(swap, "BY_JOURNEY") if by == "journey" else row["by"], line_id=line_id,
               tried=json.dumps([item if t == "it" else t for t in tried]))
     assert swap.after_failed(ledger, ledger.job_by_id(row["job_id"])) == after
+    swap._set(ledger, row["id"], next_line=json.dumps({"line_id": "8:2000"}))      # a newer line pressed meanwhile
+    assert swap.after_failed(ledger, ledger.job_by_id(row["job_id"])) == "other"
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])

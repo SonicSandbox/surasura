@@ -2444,7 +2444,9 @@ class _Look:
 
     def _kept(self, held, dirs, seen):
         """A folder whose time didn't move: are its subtitle folders (listed with it) as they were too? Their
-        entries are carried over when they are."""
+        entries are carried over when they are. One an older look kept pictures of is listed once more (`_pages_here`)."""
+        if "pages" in held or "archives" in held:
+            return False
         kept = {}
         for path in held.get("subtitles") or []:
             k = ls.path_key(path)

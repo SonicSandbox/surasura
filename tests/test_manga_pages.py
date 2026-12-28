@@ -152,6 +152,25 @@ def test_what_an_older_version_called_a_volume_is_gone_before_any_look(lib):
     assert _raw(store) == {}
 
 
+def test_a_volume_an_older_version_offered_is_still_offered_after_the_next_look(lib):
+    """Why: its folder's time never moves, so its old entry was carried over and the volume was gone for good."""
+    store, _d, src = lib()
+    _page_folder(os.path.join(src, VOLUME), 12)
+    _archive(os.path.join(src, "灯 第02巻.zip"), [f"{n:03}.jpg" for n in range(1, 13)])
+    root = store.add_source(src)
+    _look(store, "ja", root, first=True)
+    meta = store.meta()
+    cache = sources._load_cache("ja", (meta.get("store_id"), meta.get("epoch")))
+    held = [d for entry in cache["roots"].values() for d in entry["dirs"].values()]
+    for d in held:
+        d.update({old: d.pop(new) for old, new in (("pages", "volume"), ("archives", "zips")) if new in d},
+                 mtime_ns=os.stat(d["path"]).st_mtime_ns)
+    sources._save_cache("ja", cache)
+    assert _raw(store) == {}
+    _look(store, "ja", root)
+    assert _raw(store) == {VOLUME: 12, "灯 第02巻.zip": 12}
+
+
 def test_what_windows_and_a_mac_leave_beside_the_pages_is_nothing_else(lib):
     store, _d, src = lib()
     _page_folder(os.path.join(src, VOLUME), 12, extra=["Thumbs.db", "desktop.ini", ".DS_Store", "._001.jpg"])

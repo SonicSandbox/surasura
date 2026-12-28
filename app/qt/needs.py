@@ -1417,7 +1417,7 @@ class NeedsYou(QObject):
             held = "miner" in getattr(self.win.services, "paused", ())       # (its circle paused: the line says so)
             return tuple((held, i, items[i].kind, items[i].tip) if i in items else (held, i) for i in parts)
         except Exception:
-            return ()
+            return self._lined                              # (as last seen: the look goes on)
 
     def _anki_waiting(self):
         """The feed's episodes waiting on Anki for you, as (item, reason)s — no read (`Provider.latest`)."""

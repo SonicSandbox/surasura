@@ -43,6 +43,7 @@ import hashlib
 import logging
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -129,7 +130,7 @@ def cut(language, line_id, settings=None, steps=None, miner=None):
             raise Refused(GONE, "gone")
         item_id, cue, subtitle = found
         video = steps.video(language, {"id": 0, "item_id": item_id})
-    except runner.Wait:
+    except (runner.Wait, runner.Needs, sqlite3.Error):      # (busy, or damaged: the door tells them apart)
         raise Refused(BUSY, "busy") from None
     if not video or not os.path.isfile(video):
         raise Refused(NO_VIDEO, "gone")

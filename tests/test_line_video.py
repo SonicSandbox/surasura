@@ -135,6 +135,27 @@ def test_a_library_that_needs_a_repair_says_repair_and_where_it_is(language, mar
     assert e.value.message == play.NEEDS_REPAIR and "Repair at the top of Current" in e.value.message and not asked
 
 
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize("marked", [True, False], ids=["marked", "met by this press"])
+@pytest.mark.parametrize("table", ["items", "pairings"])        # (its line looked up, then its video)
+def test_play_on_a_line_that_is_cut_says_repair_too_when_the_library_needs_one(language, marked, table, monkeypatch):
+    # an .mkv's line is cut on the press (`clip/cut`): it looks its file up in the same library as ▷ and ▶ on YouTube
+    from app import cues, settings_manager
+    from app.connect import door_routes
+    store, data_dir = _empty(language)
+    with store:
+        item, _rel = _finished(store, data_dir, language, f"{_SHOWS[language][0]} - 18.{language}.srt")
+        db = store.db_path
+    corrupt_table(db, table)
+    if marked:
+        library_store.mark_damaged(db, "a test")
+    start = round(cues.seconds(next(iter(cues.read(REAL[language], language))).start) * 1000)
+    monkeypatch.setattr(settings_manager, "load_settings", lambda *a, **k: {"connect_enabled": True})
+    with pytest.raises(door.RouteError) as e:
+        door_routes.clip_route({"lang": language, "line_id": f"{item}:{start}"}, None)
+    assert (e.value.kind, e.value.message) == ("damaged", play.NEEDS_REPAIR)
+
+
 def test_a_library_only_busy_never_says_repair(monkeypatch):
     _store, _data_dir = _empty("ja")
     _store.close()

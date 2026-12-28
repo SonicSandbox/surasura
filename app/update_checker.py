@@ -11,6 +11,7 @@ from typing import Optional, Tuple
 
 from app import build_info
 from app import ed25519
+from app import tls
 
 # Simple logger setup
 logger = logging.getLogger(__name__)
@@ -63,8 +64,8 @@ _TELEMETRY_URL_LIMIT = 300
 @dataclass
 class CheckFailure:
     """Why a check found nothing: `why` "busy" (GitHub refused or failed: its hourly limit, a 5xx), "offline" (no
-    answer: the network, a timeout) or "error" (an answer that couldn't be read); `detail` the error in full, for the
-    app log; `reset` when GitHub says it answers again (epoch seconds), or None."""
+    answer: the network, a timeout), "certificate" (GitHub's wasn't accepted on this PC: `tls.refused`) or "error" (an
+    answer that couldn't be read); `detail` the error in full, for the app log; `reset` when GitHub says it answers again (epoch seconds), or None."""
     why: str
     detail: str
     reset: Optional[float] = None
@@ -114,7 +115,8 @@ def describe_failure(error) -> CheckFailure:
             detail += f", resets at {_clock(reset)}"
         return CheckFailure("busy", detail, reset)
     if isinstance(error, (urllib.error.URLError, OSError)):        # no answer: the network, a timeout (an OSError)
-        return CheckFailure("offline", f"{type(error).__name__}: {getattr(error, 'reason', None) or error}")
+        why = "certificate" if tls.refused(error) else "offline"
+        return CheckFailure(why, f"{type(error).__name__}: {getattr(error, 'reason', None) or error}")
     return CheckFailure("error", f"{type(error).__name__}: {error}")
 
 
@@ -176,7 +178,7 @@ def _http_json(url: str, timeout: int = 10):
     req = urllib.request.Request(
         url, headers={"User-Agent": _USER_AGENT, "Accept": "application/vnd.github+json"}
     )
-    with urllib.request.urlopen(req, timeout=timeout) as response:
+    with tls.urlopen(req, timeout=timeout) as response:
         if response.getcode() == 200:
             return json.loads(response.read().decode())
     return None
@@ -184,7 +186,7 @@ def _http_json(url: str, timeout: int = 10):
 
 def _http_text(url: str, timeout: int = 10):
     req = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as response:
+    with tls.urlopen(req, timeout=timeout) as response:
         if response.getcode() == 200:
             return response.read().decode("utf-8")
     return None
@@ -193,7 +195,7 @@ def _http_text(url: str, timeout: int = 10):
 def _read_bytes(url: str, timeout: int = 10, limit: int = _SIGNATURE_LIMIT):
     """A small asset's bytes (https, or a rehearsal's file://), or None when it is larger than `limit`."""
     req = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as response:
+    with tls.urlopen(req, timeout=timeout) as response:
         data = response.read(limit + 1)
     return data if len(data) <= limit else None
 

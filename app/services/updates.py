@@ -51,6 +51,7 @@ from collections import namedtuple
 from app import __version__
 from app import data_formats
 from app import path_utils
+from app import tls
 from app import update_checker
 from app import update_snapshot
 from app import updater
@@ -75,7 +76,7 @@ State = namedtuple("State", "state version cls body notes_url critical open_now 
               defaults=(False, None, False, ""))
 # `back_to` (BETA-AUTO): after an update landed, ↩ Back's version (`back_version`, read by `reconcile` on its worker),
 # or "": the next start's 🔥 toast offers it.
-# A check that couldn't check (UPDATE-SAYS): `why` "busy" · "offline" · "error" (update_checker.CheckFailure's), `at`
+# A check that couldn't check (UPDATE-SAYS): `why` "busy" · "offline" · "certificate" · "error" (update_checker.CheckFailure's), `at`
 # when (epoch seconds), `reset` when GitHub answers again (or None), `detail` the error as the app log has it.
 CheckFailed = namedtuple("CheckFailed", "why at reset detail")
 CHECK_WAIT = 60                             # s: *Check again* while the start's check runs waits for its answer
@@ -97,6 +98,9 @@ CLOSE_WAIT = 45.0       # s the closing window gives Surasura's other programs t
 CLOSE_POLL = 0.5
 OFFLINE = ("Couldn't reach GitHub to download the update. Check your connection, then Try again — or download it from "
            "the releases page.")
+# TLS-ROOTS (PROVISIONAL): GitHub answered, its certificate wasn't accepted here: not the connection's fault
+NOT_VERIFIED = ("This PC couldn't verify GitHub's certificate. Check its date and time, then Try again — or download the "
+                "update from the releases page.")
 
 
 def body(cls, info, failed_version=""):
@@ -749,7 +753,8 @@ class UpdateService:
                 return
             if isinstance(error, updater.DownloadError):
                 report = updater.write_report("download", error.detail, to_version=getattr(update.info, "version", ""))
-                self._fail(update, OFFLINE + report_note(report), report, retry=True)
+                said = NOT_VERIFIED if tls.refused(error) else OFFLINE
+                self._fail(update, said + report_note(report), report, retry=True)
                 return
             report = updater.write_report("download", error, to_version=getattr(update.info, "version", ""))
             self._fail(update, f"Couldn't download the update: {error}. You can try again later, or update manually "

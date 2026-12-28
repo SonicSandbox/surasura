@@ -954,6 +954,9 @@ UPDATE_CHECK_FAILED = "Couldn't check for updates"
 UPDATE_CHECK_WHY = {
     "busy": "GitHub was busy and turned the check away. Tried at {at}.",
     "offline": "Couldn't reach GitHub: are you offline? Tried at {at}.",
+    # (TLS-ROOTS: GitHub answered; the way out is the releases page, in the browser, which checks for itself)
+    "certificate": "This PC couldn't verify GitHub's certificate. Check its date and time, or get the newest version "
+                   "from github.com/SonicSandbox/surasura/releases. Tried at {at}.",
     "error": "GitHub's answer couldn't be read. Tried at {at}.",
 }
 UPDATE_CHECK_WHY_RESET = " It takes checks again from {reset}."

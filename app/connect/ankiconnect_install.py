@@ -263,8 +263,8 @@ def _fetch(url):
         raise _Refused(OFF, "the download isn't enabled")
     if not _ankiweb(url):
         raise _Refused(REFUSED, f"not AnkiWeb: {url}")
-    from app import update_checker
-    opener = urllib.request.build_opener(_AnkiWebOnly())
+    from app import tls, update_checker
+    opener = tls.opener(_AnkiWebOnly())
     return opener.open(urllib.request.Request(url, headers={"User-Agent": update_checker._USER_AGENT}),
                        timeout=TIMEOUT_S)
 

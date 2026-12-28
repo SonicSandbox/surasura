@@ -2,6 +2,7 @@
 must pass. The spec is parsed (ast) or executed with PyInstaller's build steps stubbed, never run for real; the
 post-build checks run on small folders shaped like a built program."""
 import ast
+import functools
 import json
 import os
 import sys
@@ -449,6 +450,22 @@ def test_each_program_file_falls_in_its_part():
 
 # --- the post-build checks (D15-D18): `python package_app.py --check dist\Surasura` ----------------------------------------
 
+@functools.lru_cache(maxsize=None)
+def _bundle(x2=True):
+    """certifi's own bundle cut to two roots (PEM): ISRG Root X2 and another one; without X2: the other one alone."""
+    import certifi
+    import hashlib
+    import ssl
+    from app import tls
+    x2_root, other = None, None
+    for root in tls.roots_in(certifi.where()):
+        if hashlib.sha256(root).hexdigest() == package_app.ISRG_ROOT_X2:
+            x2_root = root
+        else:
+            other = root
+    return "# 公的なルート\n" + "".join(map(ssl.DER_cert_to_PEM_cert, [other] + [x2_root] * x2))
+
+
 def _program(tmp_path, qt=True, licences=True):
     folder = tmp_path / "Surasura"
     internal = folder / "_internal"
@@ -458,6 +475,8 @@ def _program(tmp_path, qt=True, licences=True):
     config = package_app.load_build_config()
     (internal / "sqlite3.dll").write_bytes(open(os.path.join(PROJECT, *config["sqlite_dll"].split("/")), "rb").read())
     package_app.write_build_stamp(str(folder), "3.0.0", "20261012T000000Z-0a1b2c3d", "Surasura", "0123456789abcdef")
+    (internal / "certifi").mkdir()
+    (internal / "certifi" / "cacert.pem").write_text(_bundle(), encoding="utf-8")
     for name in package_app.OWN_LICENCE_FILES:                  # Surasura's own licence files, as step 3 copies them
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_bytes(open(os.path.join(PROJECT, *name.split("/")), "rb").read())
@@ -506,6 +525,8 @@ def fake_site(tmp_path_factory):
                                              "{info}/licenses/LICENSE": "BSD 2-Clause License\n"}, "BSD-2-Clause")
     fake_dist(site, "pyinstaller", "6.18.0", {"PyInstaller/__init__.py": "", "{info}/licenses/COPYING.txt":
                                               "GNU GENERAL PUBLIC LICENSE\nVersion 2, June 1991\n"}, "GPL-2.0-or-later")
+    fake_dist(site, "certifi", "2026.10.23", {"certifi/__init__.py": "", "certifi/cacert.pem": _bundle(),
+                                              "{info}/licenses/LICENSE": "Mozilla Public License 2.0\n"}, "MPL-2.0")
     return site
 
 
@@ -544,12 +565,17 @@ def test_a_whole_program_passes_every_check(tmp_path):
     assert package_app._version_tuple(facts["sqlite"]) >= (3, 51, 3)
     assert facts["stamp"] == {"version": "3.0.0", "build_id": "20261012T000000Z-0a1b2c3d", "data_name": "Surasura",
                               "install_shape": "0123456789abcdef"}
+    assert facts["roots"] == "certifi 2026.10.23, 2 roots"
 
 
 def _qt_file(folder, rel):
     path = folder / "_internal" / "PyQt6" / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"MZ")
+
+
+def _roots(folder):
+    return folder / "_internal" / "certifi" / "cacert.pem"
 
 
 def _rewrite(path, change):
@@ -591,6 +617,15 @@ def _rewrite(path, change):
                         lambda t: t.replace(", PyQt6-Qt6-6.11.2/Qt-third-party-notices.txt", "")), "names no Qt-third"),
     (lambda f: _rewrite(f / "_internal" / "licenses" / "PyQt6-Qt6-6.11.2" / "Qt-third-party-notices.txt",
                         lambda t: t.replace("Qt 6.11.2 ", "Qt 6.10.1 ", 1)), "written for Qt 6.10.1"),
+    # The public roots of its secure calls (TLS-ROOTS): gone, empty, torn, another certificate in GitHub's root's
+    # place, or certifi's module missing from a program that calls: each would be Windows' store alone, silently.
+    (lambda f: _roots(f).unlink(), "can't be read"),
+    (lambda f: _roots(f).write_text("", encoding="utf-8"), "can't be read"),
+    (lambda f: _roots(f).write_text(_bundle().replace("MII", "語II"), encoding="utf-8"), "can't be read"),
+    (lambda f: _roots(f).write_text(_bundle() + _bundle()[:-40], encoding="utf-8"), "cut short: 4 certificates begin"),
+    (lambda f: _roots(f).write_text(_bundle(x2=False), encoding="utf-8"), "holds no ISRG Root X2"),
+    (lambda f: FROZEN.__setitem__("Surasura.exe", {"app", "app.tls"}), "Surasura.exe holds app.tls and not certifi"),
+    (lambda f: FROZEN.__setitem__("surasura-cli.exe", {"app", "app.tls"}), "surasura-cli.exe holds app.tls and not"),
     # Surasura's own licence files (GPL-3.0-or-later since 3.0): a program without one is not shared as its licence asks.
     (lambda f: (f / "LICENSE").unlink(), "own licence files"),
     (lambda f: (f / "LICENSE-EXCEPTION.md").unlink(), "own licence files"),

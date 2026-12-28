@@ -53,7 +53,7 @@ class GitHub:
         self.calls.append(threading.current_thread() is threading.main_thread())
         assert self.gate.wait(10)
         answer = self.answers.pop(0) if self.answers else None
-        if answer in ("busy", "offline"):
+        if answer in ("busy", "offline", "certificate"):
             failure.append(update_checker.CheckFailure(answer, "HTTP 403 rate limit exceeded",
                                                        RESET if answer == "busy" else None))
             return None
@@ -101,6 +101,10 @@ def test_offline_says_offline_with_no_reset_and_up_to_date_shows_nothing(qapp, f
     assert wait_until(lambda: shown(page) == (True, True, True))
     assert parts(page)["why"].toolTip().startswith("Couldn't reach GitHub: are you offline? Tried at ")
     assert "It takes checks again" not in parts(page)["why"].toolTip()
+    page, shell, service, github = page_with(fakes, monkeypatch, ["certificate"])
+    assert wait_until(lambda: shown(page) == (True, True, True))
+    said = parts(page)["why"].toolTip()                                # GitHub answered: never "are you offline?"
+    assert "certificate" in said and "releases" in said and "offline" not in said and "Tried at " in said
     quiet, _shell, _service, _github = page_with(fakes, monkeypatch, [None])
     QApplication.processEvents()
     assert shown(quiet) == (False, False, False)                       # up to date: as before, the version and Copy

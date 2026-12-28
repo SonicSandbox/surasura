@@ -15,6 +15,7 @@ another program's window, the Tk dashboard). It is the start's tier, never wheth
 """
 
 TIMERS = {
+    ('app/qt/stats_page.py', 'StatsPage.__init__', 'timer', 'QTimer', ''): (1, 'T1'),
     ('app/qt/needs.py', 'NeedsYou._look_soon', 'timer', 'QTimer.singleShot', '<lambda>'): (1, 'T2'),
     ('app/qt/phone_card.py', 'PhoneCard.__init__', 'timer', 'QTimer', ''): (1, 'T1'),    # the code's seconds left
 }
@@ -356,9 +357,7 @@ PENDING = {
     ('app/qt/start_gate.py', 'Gate.pick', 'pool', 'run_in_worker', 'import_2x.check_source'): (1, 'T1'),
     ('app/qt/start_gate.py', 'Gate.try_again', 'pool', 'run_in_worker', 'first_run.state'): (1, 'T1'),
     ('app/qt/stats_jlpt.py', 'JlptSection.__init__', 'timer', 'QTimer', ''): (1, 'T1'),
-    ('app/qt/stats_jlpt.py', 'JlptSection._know', 'pool', 'run_in_worker', 'grammar_marks.apply'): (1, 'T1'),
     ('app/qt/stats_jlpt.py', 'JlptSection._peek', 'pool', 'run_in_worker', 'jlpt_words.look'): (1, 'T1'),
-    ('app/qt/stats_jlpt.py', 'JlptSection._undo', 'pool', 'run_in_worker', 'grammar_marks.undo'): (1, 'T1'),
     ('app/qt/stats_jlpt.py', 'JlptSection.load', 'pool', 'run_in_worker', '_detail'): (1, 'T1'),
     ('app/qt/stats_jlpt.py', 'JlptSection.resizeEvent', 'timer', 'QTimer.singleShot', 'self._scrolled'): (1, 'T1'),
     ('app/qt/stats_jlpt.py', 'WordGrid.__init__', 'timer', 'QTimer', ''): (1, 'T1'),

@@ -285,7 +285,8 @@ def test_a_level_press_draws_its_level_once_and_its_read_landing_once_more(page,
     page.close_section()
     work_counts.settle()
     draws, asks = [], []
-    monkeypatch.setattr(section, "_draw", lambda real=section._draw: (draws.append(section.level), real())[1])
+    monkeypatch.setattr(section, "_draw", lambda keep=False, real=section._draw: (
+        draws.append(section.level), real(keep))[1])
     monkeypatch.setattr(section, "_question", lambda real=section._question: (asks.append(section.level), real())[1])
     reads = section.asked
     with work_counts.measure(page.window()) as w:

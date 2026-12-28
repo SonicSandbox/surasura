@@ -74,7 +74,10 @@ def test_the_fold_opens_onto_the_same_grid_and_a_check_marks_that_word_alone(mai
     with open(library, "rb") as f:
         assert f.read() == raw, "KnownWord.json untouched: まいとし stays as it was"
     section.load()                                          # the next read (a Generate, a restart): still known
-    assert wait_until(lambda: cell.key not in section.grid.known_now, 10)
+    stale = section.detail
+    assert wait_until(lambda: section.detail is not stale, 10)
+    assert "毎年" in [c.word for c in section.apart.grid.cells], "in its place while you go on"
+    section._filtered("known")
     assert _level(section) == now and "毎年" not in [c.word for c in section.apart.grid.cells]
     section._filtered("known")
     assert ("毎年", "まいねん") in [(c.word, c.reading) for c in section.grid.cells]
@@ -111,20 +114,17 @@ def test_undo_from_another_level_gives_the_word_back_to_its_own(main, section, m
     assert wait_until(lambda: section.levels == was, 10)
 
 
-def test_a_read_begun_before_the_check_does_not_take_it_back(main, section, monkeypatch):
+def test_a_read_begun_before_the_check_does_not_take_it_back(main, section):
     # Why: a slow read lands between the press and its write: it doesn't hold the ✓, and the word stood unknown again
     section.toggle_fold()
     cell = _press(section, "五日")
-    real, stale = grammar_marks.apply, section.detail
-
-    def apply(*args):
-        got = real(*args)
-        section.grid.known_now.clear()                      # (what `_landed` of the older read did)
-        return got
-    monkeypatch.setattr(grammar_marks, "apply", apply)
+    stale, writes, was = dict(section.detail), section.writes, _level(section)
     section.apart.panel.know.click()
-    assert wait_until(lambda: section.detail is not stale and cell.word not in
-                      [c.word for c in section.apart.grid.cells], 10)
+    now = _level(section)
+    assert now[2] == was[2] + 1
+    section._landed(section.asked, "ja", stale, writes)     # the older read's answer
+    assert _level(section) == now and cell.key in section.apart.grid.known_now
+    assert wait_until(lambda: grammar_marks.known("ja", grammar_marks.WORDS), 10)
 
 
 def test_a_failed_write_says_not_known(main, section, monkeypatch):

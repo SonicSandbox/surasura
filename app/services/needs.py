@@ -261,6 +261,8 @@ STRINGS = {
                           "written beside it",
     "manga_say": "Anki Miner can read their pages on this computer, one volume at a time. Each then comes in as a book "
                  "does, in parts of about 20 pages.",
+    "manga_say_one": "Anki Miner can read its pages on this computer. It then comes in as a book does, in parts of "
+                     "about 20 pages.",
     "manga_say_none": "Anki Miner reads a volume's pages, and it isn't on this computer: get it in Settings → Tools.",
     "manga_say_old": "Reading a volume's pages needs a newer Anki Miner: update it in Settings → Tools.",
     "no_subs_say_both": "hato can look for them online, by each show's title. Anki Miner can make each one's subtitle "
@@ -1167,7 +1169,8 @@ def _manga_entry(manga, seen, hidden=frozenset()):
         lines.append(NeedLine(key=key, text=text, item_id=None, label=title, number=v.get("pages"), rel_path=None,
                               actions=("read_pages",) if offer == manga_pages.READY and not v.get("outside") else ()))
     title = STRINGS["manga_title_one"] if len(paths) == 1 else STRINGS["manga_title"].format(n=len(paths))
-    say = STRINGS[{manga_pages.NO_MINER: "manga_say_none", manga_pages.OLD_MINER: "manga_say_old"}.get(offer, "manga_say")]
+    say = STRINGS[{manga_pages.NO_MINER: "manga_say_none", manga_pages.OLD_MINER: "manga_say_old"}.get(
+        offer, "manga_say_one" if len(paths) == 1 else "manga_say")]
     key = f"{MANGA_RAW}:{_digest(sorted(paths))}"
     return Entry(key=key, kind=MANGA_RAW, title=title, lines=tuple(lines), actions=(), say=say,
                  unseen=key not in seen and not all(k in seen for k in paths),

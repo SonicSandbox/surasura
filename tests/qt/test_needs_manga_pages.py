@@ -31,7 +31,8 @@ def page(world, monkeypatch):  # noqa: F811
         got["asked"].append(threading.current_thread() is not main)
         return got["ready"]
 
-    def read(registry, lang, volume, settings, title, yes, cancel):
+    def read(registry, lang, volume, settings, title, yes, cancel, said=None):
+        got["say"], got["cancel"] = said, cancel
         got["read"].append((threading.current_thread() is not main, volume, yes))
         got["langs"].append(lang)
         got["release"].wait(10)
@@ -219,11 +220,118 @@ def test_the_job_says_reading_its_pages_its_percent_and_its_cancel_stops_it(monk
         assert stop()
         return {"stopped": True}
     monkeypatch.setattr(manga_pages, "read", read)
-    got = qneeds._default_read_pages(registry, "ja", ONE, {}, "星の歌", manga_pages.NO_READER, stop)
+    rows = []
+    got = qneeds._default_read_pages(registry, "ja", ONE, {}, "星の歌", manga_pages.NO_READER, stop,
+                                     lambda *a: rows.append(a))
+    assert rows == [("Reading its pages", None), ("Installing Anki Miner's page reader", None),
+                    ("Installing Anki Miner's page reader", 30), ("Copying it to this computer first", 20),
+                    ("Reading its pages", 40)], "its row says each step too"
     assert got == {"stopped": True} and said[0] == ("read-pages", "Reading its pages · 星の歌", "cancel")
     assert (strings.NEEDS_PAGES_JOB_INSTALL,) in said and (strings.NEEDS_PAGES_JOB_INSTALL, 30, 100) in said
     assert ("Copying 星の歌 to this computer first", 20, 100) in said
     assert ("Reading its pages · 星の歌", 40, 100) in said and said[-1]["cancelled"] is True
+
+
+def _line(ny, n=0):
+    """(what the row of the n-th volume says, its shown buttons' names)"""
+    entry = entry_of(ny, service.MANGA_RAW)
+    key, card = entry.lines[n].key, ny.cards.card(entry.key)
+    return card.lines[key][0].text(), [b.text() for b in ny.cards.buttons(entry.key)
+                                       if b.property("line") == key and not b.isHidden()]
+
+
+def _named(ny, name):
+    return next(i for i, ln in enumerate(entry_of(ny, service.MANGA_RAW).lines) if ln.label == name)
+
+
+def test_a_volume_being_read_says_so_on_its_own_row_with_a_stop_beside_it(page):
+    """Why: the row went on saying *No text yet* beside a turning arc, and only a circle in the bar could stop it."""
+    got, _win, ny = page
+    n, other = _named(ny, "星の歌 第01巻"), _named(ny, "二巻")
+    wide = ny.cards.card(entry_of(ny, service.MANGA_RAW).key).height()
+    _button(ny, n).click()
+    assert wait_until(lambda: got["read"], 5)
+    assert _line(ny, n) == ("星の歌 第01巻: Reading its pages", ["Stop", "Read its pages"])
+    for what, pct, words in ((strings.NEEDS_PAGES_ROW_INSTALL, None, "Installing Anki Miner's page reader"),
+                             (strings.NEEDS_PAGES_ROW_INSTALL, 30, "Installing Anki Miner's page reader · 30%"),
+                             (strings.NEEDS_PAGES_ROW_COPY, 20, "Copying it to this computer first · 20%"),
+                             (strings.NEEDS_PAGES_ROW_READ, 0, "Reading its pages · 0%"),
+                             (strings.NEEDS_PAGES_ROW_READ, 40, "Reading its pages · 40%")):
+        got["say"](what, pct)
+        assert wait_until(lambda: _line(ny, n)[0] == f"星の歌 第01巻: {words}", 5), _line(ny, n)
+    assert _line(ny, other) == ("二巻: No text yet", ["Read its pages"])
+    assert ny.cards.card(entry_of(ny, service.MANGA_RAW).key).height() == wide, "nothing moves"
+    stop = next(b for b in ny.cards.buttons(entry_of(ny, service.MANGA_RAW).key)
+                if b.property("action") == "stop_pages" and not b.isHidden())
+    assert stop.toolTip()
+    stop.click()
+    assert got["cancel"].is_set() and _line(ny, n)[0] == "星の歌 第01巻: Stopping…", "in the press's own frame"
+    got["say"](strings.NEEDS_PAGES_ROW_READ, 41)                # (one more look before Anki Miner has ended)
+    stop.click()
+    got["answer"] = {"stopped": True}
+    got["release"].set()
+    assert wait_until(lambda: got["said"], 5)
+    assert wait_until(lambda: _line(ny, n) == ("星の歌 第01巻: No text yet", ["Read its pages"]), 5), _line(ny, n)
+    assert got["said"] == ["Stopped reading 星の歌 第01巻's pages"]
+
+
+def test_a_card_made_again_while_its_volume_is_read_still_says_so(page):
+    """Why: a volume more or less is another card, and the learner comes back to it from the other library."""
+    got, _win, ny = page
+    _button(ny, _named(ny, "二巻")).click()
+    assert wait_until(lambda: got["read"], 5)
+    got["say"](strings.NEEDS_PAGES_ROW_READ, 12)
+    ny.manga_in([{"path": TWO, "pages": 20, "outside": False, "root": 7}])
+    assert wait_until(lambda: len(entry_of(ny, service.MANGA_RAW).lines) == 1, 5)
+    assert wait_until(lambda: _line(ny) == ("二巻: Reading its pages · 12%", ["Stop", "Read its pages"]), 5), _line(ny)
+    got["release"].set()
+    assert wait_until(lambda: _line(ny) == ("二巻: No text yet", ["Read its pages"]), 5), _line(ny)
+
+
+def test_a_read_that_breaks_leaves_no_row_saying_it_runs(page):
+    got, _win, ny = page
+
+    def broken(*_a, **_k):
+        raise RuntimeError("no")
+    ny.read_pages = broken
+    n = _named(ny, "二巻")
+    _button(ny, n).click()
+    assert wait_until(lambda: got["said"], 5)
+    assert _line(ny, n) == ("二巻: No text yet", ["Read its pages"])
+
+
+def test_the_rows_stop_stops_the_job_the_bar_lists(page):
+    """Why: the bar's circle must say *Stopping…* too, as with its own *Stop*."""
+    got, win, ny = page
+    registry = win.services.registry
+    ny.read_pages = lambda *a: qneeds._default_read_pages(*a)
+    asked = threading.Event()
+
+    def read(lang, volume, settings, stop=None, **_kw):
+        asked.set()
+        got["release"].wait(10)
+        return {"stopped": True} if stop() else {"done": True}
+    with pytest.MonkeyPatch.context() as here:
+        here.setattr(manga_pages, "read", read)
+        _button(ny).click()
+        assert wait_until(asked.is_set, 5)
+        entry = entry_of(ny, service.MANGA_RAW)
+        ny.act("stop_pages", entry, entry.lines[0])
+        assert [j.state for j in registry.snapshot() if j.kind == "read-pages"] == ["cancelling"]
+        got["release"].set()
+        assert wait_until(lambda: got["said"], 5)
+    assert [(j.state, j.cancelled) for j in registry.snapshot() if j.kind == "read-pages"] == [("done", True)]
+
+
+def test_one_volume_is_spoken_of_as_one(page):
+    _got, _win, ny = page
+    several = entry_of(ny, service.MANGA_RAW).say
+    assert several.startswith("Anki Miner can read their pages on this computer, one volume at a time.")
+    ny.manga_in([{"path": TWO, "pages": 20, "outside": False, "root": 7}])
+    assert wait_until(lambda: len(entry_of(ny, service.MANGA_RAW).lines) == 1, 5)
+    entry = entry_of(ny, service.MANGA_RAW)
+    assert (entry.title, entry.say) == ("A manga volume has no text yet", "Anki Miner can read its pages on this computer. "
+                                        "It then comes in as a book does, in parts of about 20 pages.")
 
 
 def test_the_shell_hands_the_looks_volumes_to_the_page(page):

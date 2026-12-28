@@ -737,17 +737,17 @@ def heard_item(item):
 
 def range_text(media, numbers, count):
     """The row's range: *Ep 1–8*, *Ep 1–4, 6*, *#28–34, 36*, *Parts 5–12*, *3 videos*; without numbers for every file,
-    the count (*8 episodes*)."""
+    the count (*8 episodes*, *1 part*)."""
     if media == "youtube":
         return STRINGS["video"] if count == 1 else STRINGS["videos"].format(n=count)
     if media in EPISODIC:
-        one, many, unit = STRINGS["ep"], STRINGS["eps"], STRINGS["unit_eps"]
+        one, many, unit = STRINGS["ep"], STRINGS["eps"], "eps"
     elif media == "podcast":
-        one, many, unit = STRINGS["num"], STRINGS["nums"], STRINGS["unit_eps"]
+        one, many, unit = STRINGS["num"], STRINGS["nums"], "eps"
     else:
-        one, many, unit = STRINGS["part"], STRINGS["parts"], STRINGS["unit_parts"]
+        one, many, unit = STRINGS["part"], STRINGS["parts"], "parts"
     if not numbers or len(numbers) != count:
-        return f"{count} {unit}"
+        return f"{count} {STRINGS['arr_units'][unit][count != 1]}"
     rs = runs(numbers)
     if len(rs) == 1:
         a, b = rs[0]

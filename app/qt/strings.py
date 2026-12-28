@@ -2022,6 +2022,7 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "read_pages": ("Read its pages", "Anki Miner reads the text on each page, on this computer, one volume at a time, and "
                                      "writes it beside the volume (no page is changed). It then comes in as a book does.\n"
                                      "• Can take a long while without an NVIDIA card"),
+    "stop_pages": ("Stop", "Stop here.\n• Pages read so far are kept: the next press goes on from there"),
     # Zh-H (PROVISIONAL): the Chinese library's card — hato 1.3's Chinese sites, on the learner's own keys
     "find_with_hato_zh": ("Find them with hato", "hato looks for their subtitles on assrt.net, then OpenSubtitles, by "
                                                  "each show's title, with your own free keys (hato's Settings), and "
@@ -2312,6 +2313,12 @@ NEEDS_PAGES_MODELS_YES_TIP = "Anki Miner downloads its reading models, then read
 NEEDS_PAGES_JOB = "Reading its pages · {title}"
 NEEDS_PAGES_JOB_COPY = "Copying {title} to this computer first"
 NEEDS_PAGES_JOB_INSTALL = "Installing Anki Miner's page reader"
+# ... its volume's row meanwhile (`needs._read_pages`): {what} one of the three, or that it stops
+NEEDS_PAGES_ROW, NEEDS_PAGES_ROW_PCT = "{title}: {what}", "{title}: {what} · {pct}%"
+NEEDS_PAGES_ROW_READ = "Reading its pages"
+NEEDS_PAGES_ROW_COPY = "Copying it to this computer first"
+NEEDS_PAGES_ROW_INSTALL = NEEDS_PAGES_JOB_INSTALL
+NEEDS_PAGES_ROW_STOPS = "Stopping…"
 NEEDS_PAGES_DONE = "Read {title}'s pages: it comes in in a moment"
 NEEDS_PAGES_DONE_LOST = "Read {title}'s pages, but {lost}: it comes in in a moment"
 NEEDS_PAGES_BUSY = "Another volume's pages are being read: press again once it's done"

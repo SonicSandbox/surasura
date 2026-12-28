@@ -10830,7 +10830,7 @@ def main():
         key = f"{lemma}|{reading}"
         serializable_data = data.copy()
         serializable_data.pop("_near", None)    # (F7: the pick's working list, never an output)
-        serializable_data["sources"] = sorted(data["sources"])
+        serializable_data["sources"] = list(data["sources"])
         # `series` is a set like `sources`; JSON has no set type. Kept as a COUNT rather than the
         # names — nothing reads the names back, and on a large library storing them would inflate
         # word_stats.json for no purpose (the file was deliberately slimmed for exactly this reason).

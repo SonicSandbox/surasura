@@ -34,6 +34,10 @@ def _generate(root, floor, known, step, update, capsys, monkeypatch):
         if name != walk_update.KEPT_FILE and os.path.isfile(os.path.join(results, name)):
             with open(os.path.join(results, name), "rb") as f:
                 out[name] = cases.normalised(root, name, f.read())
+            if name == "word_stats.json":       # (a word's sources are a set: in no order of theirs)
+                out[name] = {k: dict(v, sources=sorted(v["sources"])) for k, v in json.loads(out[name]).items()}
+            elif name == "file_words.json":     # (its files stand in that order)
+                out[name] = json.loads(out[name])
     return out, said
 
 

@@ -210,6 +210,8 @@ def test_page_self_checks_in_headless_edge(tmp_path, lang, n, query, rail):
     res, errs = runner.run(path, query)
     assert res, f"the self-checks gave no result: {errs}"
     assert not errs, errs
+    if res.get("missed"):                              # a run retried for a timing row: which one, said in the summary
+        warnings.warn(f"run {res['attempts']} was kept ({lang} {n} {query}); before it missed: {res['missed']}")
     fails = [(name, detail) for name, good, detail in res["out"] if not good]
     timing = [f for f in fails if TIMING.search(f[0])]
     other = [f for f in fails if f not in timing]

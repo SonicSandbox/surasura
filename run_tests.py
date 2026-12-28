@@ -77,7 +77,7 @@ def _suites(project_root):
 # minute), so --all splits it by file into shards, each its own `python -m pytest <files>` process like a suite. Each
 # shard's files are packed by their last recorded times: this copy's own (debug/test_times.json, written by the shards'
 # own conftest hook, SURASURA_TEST_TIMES) over the tracked ones (tests/test_times.json, a train's green --all's, saved
-# by --save-times: all a fresh copy or GitHub has), the file's size where neither has one. How many shards: as many as
+# by --save-times: all a fresh copy has; GitHub's --shard packs by its own), the file's size where neither has one. How many shards: as many as
 # fit in the memory free now (one unsplit core process peaked at ~4.8 GB; each further shard adds ~0.5 GB; RESERVE_MB
 # is left for the module suites and the machine), at most SHARD_MAX and half the CPUs idle over half a second as it
 # starts (two logical CPUs share a core) — so a quiet machine gets more, one already running other test runs fewer.
@@ -89,6 +89,7 @@ SHARD_MB = 500
 RESERVE_MB = 3000
 TIMES = os.path.join("debug", "test_times.json")
 TRACKED_TIMES = os.path.join("tests", "test_times.json")
+GITHUB_TIMES = os.path.join("tests", "github_times.json")     # GitHub's own, for --shard alone (`_github_weights`)
 
 
 def _core_files(project_root):
@@ -207,6 +208,17 @@ def _shards(project_root, files, count, times=None):
     return [sorted(shard) for shard in shards if shard]
 
 
+def _github_weights(project_root):
+    """The times --shard packs by: GitHub's own (tests/github_times.json); for a file without one there, this repo's
+    tracked --all time, scaled to GitHub's speed by the files both have. From tracked files alone, never this copy's
+    debug/ ones: every job of a run packs the same checkout, so all pack alike."""
+    ours, github = _read_times(project_root, (TRACKED_TIMES,)), _read_times(project_root, (GITHUB_TIMES,))
+    both = [path for path in github if path in ours]
+    here, there = sum(ours[path] for path in both), sum(github[path] for path in both)
+    scale = there / here if here and there else 1.0
+    return {**{path: seconds * scale for path, seconds in ours.items()}, **github}
+
+
 def _save_times(project_root, parts, name=TIMES, times=None):
     """Merge each shard's file times into debug/test_times.json (written whole, then moved in); the guards' into
     theirs (`name`, over `times`)."""
@@ -228,35 +240,49 @@ def _save_times(project_root, parts, name=TIMES, times=None):
         pass
 
 
-# --- --save-times: the times GitHub and a fresh copy pack by ------------------------------------------------------- #
+# --- --save-times: the times a fresh copy packs by, and GitHub for a file it hasn't timed ------------------------------------------------------- #
 # debug/test_times.json is this copy's and git-ignored, so GitHub's PR shards (pr.yml) packed by file size: the slowest
 # of four took 27-38 min against the fastest's 20-26 (2026-11-21). After a train's green --all, `--save-times` writes
 # tests/test_times.json (tracked) from it: only the core test files git tracks (a local-only suite's names never go
 # public), to a tenth of a second, sorted. It writes nothing when this copy has no times or git can't list the files.
 
+def _tracked_tests(project_root):
+    """Every file under tests/ that git tracks; empty when git can't list them."""
+    return set(_git_out(project_root, "-c", "core.quotepath=false", "ls-files", "--", "tests").splitlines())
+
+
+def _write_tracked(project_root, name, times):
+    """`times` into the tracked file `name`, written whole, then moved in: one line a file, sorted, LF. Returns why it
+    couldn't be (the old file stays, nothing left beside it), or ""."""
+    import json
+    path = os.path.join(project_root, name)
+    try:
+        with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+            json.dump(times, f, indent=0, sort_keys=True)
+            f.write("\n")
+        os.replace(path + ".tmp", path)
+    except OSError as e:                                     # (held open by an editor, a scanner)
+        try:
+            os.remove(path + ".tmp")
+        except OSError:
+            pass
+        return str(e)
+    return ""
+
+
 def save_times(project_root):
     """`--save-times`: tests/test_times.json from this copy's times (a file this copy hasn't timed keeps its tracked
     time). Returns 0, or 2 with nothing written."""
-    import json
-    tracked = set(_git_out(project_root, "-c", "core.quotepath=false", "ls-files", "--", "tests").splitlines())
+    tracked = _tracked_tests(project_root)
     if not os.path.isfile(os.path.join(project_root, TIMES)) or not tracked:
         print(f"--save-times: no {TIMES} here (an --all writes it) or git lists no tests/ files: nothing written.")
         return 2
     times = _read_times(project_root)
     core = [path for path in _core_files(project_root) if path in tracked]
     kept = {path: round(times[path], 1) for path in core if path in times}
-    path = os.path.join(project_root, TRACKED_TIMES)
-    try:
-        with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
-            json.dump(kept, f, indent=0, sort_keys=True)
-            f.write("\n")
-        os.replace(path + ".tmp", path)
-    except OSError as e:                                     # (held open by an editor, a scanner): the old file stays
-        print(f"--save-times: {TRACKED_TIMES} could not be written ({e}): nothing written.")
-        try:
-            os.remove(path + ".tmp")
-        except OSError:
-            pass
+    failed = _write_tracked(project_root, TRACKED_TIMES, kept)
+    if failed:
+        print(f"--save-times: {TRACKED_TIMES} could not be written ({failed}): nothing written.")
         return 2
     print(f"--save-times: {TRACKED_TIMES} holds {len(kept)} files' times ({sum(kept.values()) / 60:.0f} min); "
           f"{len(core) - len(kept)} core file(s) without one pack by size; {len(set(times) - set(kept))} name(s) "
@@ -264,16 +290,119 @@ def save_times(project_root):
     if os.path.isfile(os.path.join(project_root, GUARD_TIMES)):        # the guard set's too (`_guard_groups`)
         files = {n.split("::", 1)[0] for n in GUARDS}
         guards = {f: round(s, 1) for f, s in _read_guard_times(project_root).items() if f in files}
-        path = os.path.join(project_root, TRACKED_GUARD_TIMES)
-        try:
-            with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
-                json.dump(guards, f, indent=0, sort_keys=True)
-                f.write("\n")
-            os.replace(path + ".tmp", path)
-        except OSError as e:
-            print(f"--save-times: {TRACKED_GUARD_TIMES} could not be written ({e}): the old one stays.")
+        failed = _write_tracked(project_root, TRACKED_GUARD_TIMES, guards)
+        if failed:
+            print(f"--save-times: {TRACKED_GUARD_TIMES} could not be written ({failed}): the old one stays.")
             return 2
         print(f"--save-times: {TRACKED_GUARD_TIMES} holds {len(guards)} guard files' times.")
+    return 0
+
+
+# --- --save-github-times: the times GitHub's own shards pack by ----------------------------------------------------- #
+# This PC's times are not GitHub's: a file of 762 s in a train's --all took 224 s there, one of 601 s took 453, and the
+# shards packed by them ran 23 to 33 min in one run (2026-12-28). `--save-github-times` reads the logs of the last
+# GITHUB_RUNS green pull request runs into 3.0-dev with `gh` (signed in as whoever runs it; nothing on GitHub changes):
+# in a verbose log each test's line has the time it ended, so a test took from the line before it to its own (a shard's
+# first from "collected N items"). A file's time is the middle one of the runs that ran it. Packed by two runs' times,
+# the third's slowest shard would have been 24.9, 23.5, 24.2 min instead of 33.2, 24.8, 30.2. After a landing, beside
+# --save-times.
+
+GITHUB_RUNS = 3
+_LOG_LINE = re.compile(r"^\ufeff?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\.(\d+)Z (.*)$")
+_LOG_COLLECTED = re.compile(r"\bcollected \d+ items?\b")
+_LOG_TEST = re.compile(r"(tests/\S+?\.py)::.* (?:PASSED|SKIPPED|XFAIL|XPASS)\b")
+
+
+def _log_times(text):
+    """{core test file: seconds} from one shard job's log; {} where it ran no test."""
+    import datetime
+    times, before = {}, None
+    for line in text.splitlines():
+        m = _LOG_LINE.match(line)
+        if not m:
+            continue
+        said = re.sub(r"\x1b\[[0-9;]*m", "", m.group(3))
+        test = _LOG_TEST.match(said)
+        if not test and not _LOG_COLLECTED.search(said):
+            continue
+        at = datetime.datetime.fromisoformat(m.group(1)).timestamp() + float("0." + m.group(2))
+        if test and before is not None:
+            times[test.group(1)] = times.get(test.group(1), 0.0) + max(0.0, at - before)
+        before = at
+    return times
+
+
+def _gh(project_root, *args):
+    """`gh <args>`'s output, asked from this checkout (its GitHub repository). RuntimeError with gh's own words when it
+    fails or isn't installed."""
+    gh = shutil.which("gh") or os.path.join(os.environ.get("ProgramFiles", ""), "GitHub CLI", "gh.exe")
+    try:
+        done = _run([gh, *args], cwd=project_root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE)
+    except OSError as e:
+        raise RuntimeError(f"gh could not be started ({e})")
+    if done.returncode != 0:
+        raise RuntimeError(f"gh {args[0]} failed: {done.stderr.decode('utf-8', 'replace').strip()[:300]}")
+    return done.stdout.decode("utf-8", "replace")
+
+
+def _github_run_times(project_root, run):
+    """{core test file: seconds} of one GitHub run, over all its shards; {} for a run without a whole green set of them
+    (a docs-only one). RuntimeError when a shard's log says no test's time."""
+    import json
+    jobs = json.loads(_gh(project_root, "api", f"repos/{{owner}}/{{repo}}/actions/runs/{run}/jobs?per_page=100"))["jobs"]
+    shards = {job["name"]: job["id"] for job in jobs
+              if re.fullmatch(r"core \d+/\d+", job["name"]) and job["conclusion"] == "success"}
+    counts = {name.split("/")[1] for name in shards}
+    if len(counts) != 1 or len(shards) != int(*counts):
+        return {}
+    with ThreadPoolExecutor(8) as pool:
+        logs = list(pool.map(lambda job: _gh(project_root, "api", "--allow-escape-sequences",
+                                             f"repos/{{owner}}/{{repo}}/actions/jobs/{job}/logs"), shards.values()))
+    times = {}
+    for name, log in zip(shards, logs):
+        part = _log_times(log)
+        if not part:
+            raise RuntimeError(f"the log of run {run}, {name}, says no test's time")
+        times.update(part)
+    return times
+
+
+def save_github_times(project_root):
+    """`--save-github-times`: tests/github_times.json from GitHub's last green runs. Returns 0, or 2 with nothing
+    written (fewer than GITHUB_RUNS such runs, no gh, no git)."""
+    import json
+    import statistics
+    tracked = _tracked_tests(project_root)
+    if not tracked:
+        print("--save-github-times: git lists no tests/ files: nothing written.")
+        return 2
+    runs = {}
+    try:
+        listed = json.loads(_gh(project_root, "run", "list", "--workflow", "pr.yml", "--status", "success", "--limit",
+                                "40", "--json", "databaseId,displayTitle"))
+        for run in listed:
+            if len(runs) < GITHUB_RUNS and run["displayTitle"].endswith("(into 3.0-dev)"):
+                times = _github_run_times(project_root, run["databaseId"])
+                if times:
+                    runs[run["databaseId"]] = times
+    except (RuntimeError, ValueError, KeyError, TypeError) as e:
+        print(f"--save-github-times: {e}: nothing written.")
+        return 2
+    if len(runs) < GITHUB_RUNS:
+        print(f"--save-github-times: {len(runs)} green run(s) with every shard's log, {GITHUB_RUNS} wanted: nothing "
+              f"written.")
+        return 2
+    core = [path for path in _core_files(project_root) if path in tracked]
+    seen = {path: [times[path] for times in runs.values() if path in times] for path in core}
+    kept = {path: round(statistics.median(took), 1) for path, took in seen.items() if took}
+    failed = _write_tracked(project_root, GITHUB_TIMES, kept)
+    if failed:
+        print(f"--save-github-times: {GITHUB_TIMES} could not be written ({failed}): nothing written.")
+        return 2
+    print(f"--save-github-times: {GITHUB_TIMES} holds {len(kept)} files' times ({sum(kept.values()) / 60:.0f} min), the "
+          f"middle of runs {', '.join(map(str, runs))}; {len(core) - len(kept)} core file(s) without one pack by "
+          f"{TRACKED_TIMES}, scaled, or by size.")
     return 0
 
 
@@ -284,7 +413,8 @@ def save_times(project_root):
 # test file that names a private folder (on GitHub such a file takes the module-absent path). The set is derived on
 # every run, never kept by hand: the private folders are the module and test folders the private repo
 # (<top folder>.priv.git, as `git priv` finds it) tracks, and the module folders here that the public repo tracks no
-# file of. A private folder the private repo tracks but this checkout lacks is named, never skipped quietly.
+# file of. A private folder the private repo tracks but this checkout lacks is named, never skipped quietly, and a
+# development copy that lacks any private file runs nothing and fails (`_hollow`).
 # tests/test_run_tests_runner.py proves the two halves hold every file of --all between them (the cover check), and
 # that no tracked core file importing a private module is left out of the set (the import check).
 # A tracked core file that skips on GitHub by its own word is in the set too (TESTKIT-1219, 2026-12-19: GitHub skipped
@@ -414,14 +544,40 @@ def _local_only_summary(part):
     return "\n".join(lines)
 
 
+def _hollow(project_root):
+    """What a development copy lacks of its private half, in words, or "": a green of the rest would read as the whole
+    gate's (2026-12-28: four files ran, the private suites didn't, and it ended green). A development copy has the
+    private repo beside it or the copy tools' mark in its .git; a public checkout has neither, and lacks nothing."""
+    from app.path_utils import LANE_COPY_MARK
+    priv = project_root + ".priv.git"
+    if not os.path.isdir(priv):
+        marked = os.path.isfile(os.path.join(project_root, ".git", LANE_COPY_MARK))
+        return f"the private repo {os.path.basename(priv)} beside it" if marked else ""
+    git = ("-c", "core.quotepath=false", f"--git-dir={priv}", f"--work-tree={project_root}", "ls-files")
+    if not _git_out(project_root, *git, "--", *PRIVATE_TOPS):
+        return f"every private file ({os.path.basename(priv)} was never checked out here)"
+    gone = {}
+    for path in _git_out(project_root, *git, "--deleted", "--", *PRIVATE_TOPS).splitlines():
+        folder = "/".join(path.split("/")[:2])
+        gone[folder] = gone.get(folder, 0) + 1
+    return ", ".join(f"{folder} ({count} file{'s' if count > 1 else ''})" for folder, count in sorted(gone.items()))
+
+
 def run_local_only(project_root, listing=False):
     """`--local-only`: the local-only set (local_only()), run as --all runs its part. 0 when all passed; 2 when git
-    can't list the public repo's files (nothing run)."""
+    can't list the public repo's files, or this development copy lacks some of its private half (nothing run)."""
     part = local_only(project_root)
     if part is None:
         print("--local-only: git can't list the public repo's files here, or the private repo's: nothing was run.")
         return 2
     print(_local_only_summary(part), flush=True)
+    hollow = _hollow(project_root)
+    if hollow:
+        print(f"[FAIL]  --local-only: this copy lacks {hollow}: a green here would be hollow"
+              f"{'' if listing else ', so nothing was run'}. Each file: git priv status; the copy as a whole: "
+              f"make_copy.sh --check \"{project_root}\"", flush=True)
+    if hollow and not listing:
+        return 2
     if listing:
         for path, why in part["core"].items():
             print(f"  {path}  ({why})")
@@ -446,15 +602,16 @@ def _run_shard(project_root, label, files, times_path):
 
 # --- --shard I/N: one shard of the core suite -------------------------------------------------- #
 # GitHub's PR tests (.github/workflows/pr.yml) run the core suite as N jobs side by side, each well under the runner's
-# time cap: job I runs `python run_tests.py --shard I/N`, the core files of shard I, packed as --all packs them. Every
-# job packs the same checkout the same way, so each file runs in exactly one job.
+# time cap: job I runs `python run_tests.py --shard I/N`, the core files of shard I, packed as --all packs them but by
+# GitHub's own times (`_github_weights`). Every job packs the same checkout the same way, so each file runs in exactly
+# one job.
 
 def _shard_of(project_root, spec):
     """The core files of shard `spec` ("I/N", 1 <= I <= N), in path order. ValueError for anything else."""
     i, n = (int(part) for part in spec.split("/"))
     if not 1 <= i <= n:
         raise ValueError(spec)
-    shards = _shards(project_root, _core_files(project_root), n)
+    shards = _shards(project_root, _core_files(project_root), n, _github_weights(project_root))
     return shards[i - 1] if i <= len(shards) else []       # more shards than files: the extra ones are empty
 
 
@@ -1830,7 +1987,7 @@ def run_touched_callers(project_root, base="origin/3.0-dev", listing=False):
 
 
 FLAGS = ("--all", "--shard", "--stress", "--stress-changed", "--guards", "--touched-callers", "--list", "--save-times",
-         "--local-only", "--part", "--help", "-h")                                             # main's (a value follows some)
+         "--save-github-times", "--local-only", "--part", "--help", "-h")                                             # main's (a value follows some)
 
 
 def _value_after(args, flag):
@@ -1862,9 +2019,11 @@ def main():
         files the public repo doesn't track, the private module suites, the tracked core files that name a private
         folder (a train's local gate beside its pull request's GitHub run). Prints the set's size first.
     `--list` with any of the four: prints what it would run, and runs nothing.
-    `python run_tests.py --save-times`  writes tests/test_times.json (the times GitHub's shards pack by) from this
-        copy's last --all, and tests/guard_times.json from its last --guards: a train's, after its green --all. Runs no
-        test.
+    `python run_tests.py --save-times`  writes tests/test_times.json (the times a fresh copy's --all packs by) from
+        this copy's last --all, and tests/guard_times.json from its last --guards: a train's, after its green --all.
+        Runs no test.
+    `python run_tests.py --save-github-times`  writes tests/github_times.json (the times GitHub's shards pack by) from
+        the logs of GitHub's last three green pull request runs, read with `gh`: after a landing. Runs no test.
     `python run_tests.py --help`  prints this and runs nothing; so does a flag it doesn't know (exit 2).
     """
     # 0. --help, or a flag it doesn't know: the usage, nothing run (either used to start the whole core suite — outside
@@ -1884,11 +2043,12 @@ def main():
     from tests.user_bases import keep_user_site, lane_copy_refusal
     keep_user_site(os.environ)
     listing = "--list" in args
-    refusal = None if listing or "--save-times" in args else lane_copy_refusal(project_root)
+    saving = "--save-times" in args or "--save-github-times" in args           # (no test runs)
+    refusal = None if listing or saving else lane_copy_refusal(project_root)
     if refusal:                        # every child pytest would say it: said once, nothing started (TOOLS-1205)
         print(refusal)
         sys.exit(4)
-    if not listing and "--save-times" not in args:      # each pytest process checks its own (tests/harness_guards.py)
+    if not listing and not saving:      # each pytest process checks its own (tests/harness_guards.py)
         from tests.open_guard_site import shipped_sqlite
         try:
             print(shipped_sqlite.check(), flush=True)
@@ -1920,8 +2080,9 @@ def main():
             except KeyboardInterrupt:
                 print("\nTest run cancelled via KeyboardInterrupt.")
                 sys.exit(130)
-    if "--save-times" in args:
-        sys.exit(save_times(project_root))
+    if saving:
+        sys.exit((save_times(project_root) if "--save-times" in args else 0)
+                 or (save_github_times(project_root) if "--save-github-times" in args else 0))
     if "--all" in sys.argv[1:]:
         try:
             sys.exit(run_all(project_root))

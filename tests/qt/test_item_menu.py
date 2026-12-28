@@ -465,6 +465,7 @@ def test_a_join_and_a_split_name_a_books_parts_as_its_row_does_never_episodes(wo
     assert item_menu.range_text(rest._replace(numbers=(12,), ids=(9012,))) == view_rows.range_text(media, [12], 1)
     assert item_menu.range_text(rest._replace(numbers=(None, None), ids=(1, 2))) == strings.ITEM_RANGE_FILES.format(n=2)
     assert item_menu.range_text(rest._replace(media="youtube")) == strings.ITEM_RANGE_FILES.format(n=8)
+    assert item_menu.range_text(rest._replace(numbers=(None,), ids=(1,))) == "1 file"         # (never *1 files*)
     assert rows._rest_of(row, 1) == view_rows.range_text(media, [2, 3, 4], 3)       # *Split here*'s tip and toast
     assert rows._rest_of(row, 3) == view_rows.range_text(media, [4], 1)
 

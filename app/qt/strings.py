@@ -198,6 +198,7 @@ ITEM_JOIN_WHERE = {"now": "#{n} in Current", "soon": "#{n} in Current (Soon)", "
                    "graduated": "in Finished", "arrivals": "in New arrivals"}
 ITEM_JOINED = "Joined {range}"
 ITEM_RANGE_FILES = "{n} files"
+ITEM_RANGE_FILES_ONE = "1 file"
 ITEM_PINNED = "{title}: its cards come first"
 ITEM_UNPINNED = "{title}: done with its cards"
 ITEM_SEEN_ON = "{title}: seen before, its sentences count as watched"          # SPOILER-SAFE (Q4; PROVISIONAL)

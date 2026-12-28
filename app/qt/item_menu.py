@@ -128,7 +128,8 @@ def range_text(*parts):
     nums = [n for p in parts for n in p.numbers]
     if nums and all(n is not None for n in nums) and parts[0].media != "youtube":     # (a channel's row counts videos)
         return view_rows.span_text(parts[0].media, min(nums), max(nums))
-    return strings.ITEM_RANGE_FILES.format(n=sum(len(p.ids) for p in parts))
+    n = sum(len(p.ids) for p in parts)
+    return strings.ITEM_RANGE_FILES_ONE if n == 1 else strings.ITEM_RANGE_FILES.format(n=n)
 
 
 def comes_first(part, target):

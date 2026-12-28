@@ -2348,7 +2348,7 @@ COVER_PASTE_WHY = {
 }
 COVERS_REMOVED = "Downloaded covers removed. Pictures beside your files come back by themselves"
 COVERS_REMOVE_NONE = "There's no library open, so there are no downloaded covers to remove"
-SOUNDS_REMOVED = "The YouTube lines’ sound is removed"                                  # LINE-SOUND (PROVISIONAL words)
+SOUNDS_REMOVED = "The online lines’ sound is removed"                                   # LINE-SOUND (PROVISIONAL words)
 SOUNDS_LEFT = "Some of it couldn’t be removed: close the journey, then press Remove again"
 # --- end W3.2 L3
 # --- round 8 row 45, P3: the shared press helpers and the main window's sweep (press.py)

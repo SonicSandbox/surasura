@@ -182,3 +182,41 @@ def test_the_folder_shown_turns_the_line_playable_with_no_generate_and_adds_no_r
         found = play.door_route(dict(body, ahead=True), app)["found"]
         assert found[0] == f"{show} - 18.mkv" and found[2] == [list(LINE[language][1:])]
         assert store.conn.execute("SELECT COUNT(*) FROM items").fetchone()[0] == 1
+
+
+# --- LINE-SOUND 2: a Netflix or Disney+ title's lines, from what Ukai recorded ---------------------------------------- #
+@pytest.mark.parametrize("language,site", [("ja", "netflix"), ("zh", "disneyplus")])
+def test_a_recorded_line_is_told_to_the_page_and_a_press_makes_it_the_last_to_go(language, site, tmp_path):
+    """The page asks which shown lines have a recording (nothing counts as played by it); the press gets the file and
+    the line's place in it. Off in Settings: none."""
+    import json
+
+    from app import line_sounds, settings_manager
+    store, data_dir = _empty(language)
+    said = {"ja": ["昨日の文化祭、楽しかったね。", "また来年も行こう。"], "zh": ["今天我们去夜市。", "明天见。"]}[language]
+    rel = f"Processed/第3話 [{site}-80000003].txt"
+    path = os.path.join(data_dir, *rel.split("/"))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(said))
+    with open(path[:-4] + path_utils.SIDECAR_SUFFIX, "w", encoding="utf-8") as f:
+        json.dump({"cues": [[said[0], 10.5, 13.0], [said[1], 20.0, 22.0]]}, f, ensure_ascii=False)
+    clip = tmp_path / "clip.webm"
+    clip.write_bytes(b"\x1aE\xdf\xa3")
+    with store:
+        store.register(path, {"schema": 1, "producer": "browser", "language": language, "title": "第3話",
+                              "content_key": f"{site}:80000003", "show": {"title": "番組"}})
+        item = store.item_id(rel)
+        assert item is not None
+        body = {"lang": language, "item": item, "lines": said, "ahead": True}
+        assert play.door_route(body, _app([], language)) == {"recorded": [None, None]}
+        line_sounds.keep_recordings(language, site, "80000003", [(str(clip), 9.5, 14.0)])
+        (kept,) = [os.path.join(line_sounds.root(), n) for n in os.listdir(line_sounds.root())]
+        os.utime(kept, (1000, 1000))
+        (uri, start, end), other = play.door_route(body, _app([], language))["recorded"]
+        assert uri.startswith("file:///") and (start, end) == (0.75, 3.6) and other is None
+        assert os.path.getmtime(kept) == 1000, "asked, not played"
+        assert play.door_route(dict(body, lines=said[:1], play=True), _app([], language))["recorded"][0] == [uri, start, end]
+        assert os.path.getmtime(kept) > 1000
+        with patch.object(settings_manager, "load_settings", lambda *a, **k: {line_sounds.SETTING: False}):
+            assert play.door_route(body, _app([], language)) == {"recorded": [None, None]}

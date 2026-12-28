@@ -87,7 +87,7 @@ SPACE_LIST = "Space"
 # A thing's name and the small words beside it ({n}: the covers counted)
 SPACE_NAMES = {
     "ai_voice": ("AI voice", ""), "covers": ("Covers", "{n}"), "anki_miner": ("Anki Miner", ""),
-    "hato": ("hato", ""), "youtube": ("YouTube", "its helper"), "line_sounds": ("▶ YouTube lines", "{n}"),
+    "hato": ("hato", ""), "youtube": ("YouTube", "its helper"), "line_sounds": ("▶ online lines", "{n}"),
 }
 SPACE_MEASURING = "…"
 SPACE_CANT = "Sizes couldn’t be read. They’re read again next time"
@@ -97,7 +97,7 @@ SPACE_REMOVE = "Remove"
 SPACE_REMOVE_TIPS = {
     "ai_voice": "Deletes the AI voice and its programs\n• Asks first",
     "covers": "Deletes this library’s downloaded covers\n• Asks first",
-    "line_sounds": "Deletes the videos’ sound kept for ▶\n• Asks first",
+    "line_sounds": "Deletes the sound kept for ▶\n• Asks first",
 }
 SPACE_OPEN = "Open ›"                       # a tool with no remove here: its panel
 SPACE_OPEN_TIP = "{name} has no remove in Surasura\n• Opens its panel"
@@ -113,8 +113,8 @@ COVERS_ASK_BODY = ("Deletes the covers downloaded for this library.\nThe picture
 COVERS_ASK_BODY_SIZE = ("Frees about {size}: the covers downloaded for this library.\nThe pictures you chose and "
                         "those from your files and books stay. While Download covers is on, they download again.")
 COVERS_YES, COVERS_YES_TIP = "Remove", "Deletes the downloaded covers now"
-# The YouTube lines' sound (LINE-SOUND; PROVISIONAL words): both languages'
-SOUNDS_ASK = "Remove the YouTube lines’ sound?"
-SOUNDS_ASK_BODY = ("Frees about {size}: the videos’ sound kept for ▶ in the journey.\nYour library and cards stay. "
-                   "While ▶ YouTube lines is on, it downloads again.")
+# The online lines' sound (LINE-SOUND, LINE-SOUND 2; PROVISIONAL words): both languages'
+SOUNDS_ASK = "Remove the online lines’ sound?"
+SOUNDS_ASK_BODY = ("Frees about {size}: the sound kept for ▶ in the journey.\nYour library and cards stay. While "
+                   "▶ online lines is on, YouTube’s downloads again. Lines Ukai recorded don’t come back.")
 SOUNDS_YES, SOUNDS_YES_TIP = "Remove", "Deletes the kept sound now"

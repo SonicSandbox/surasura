@@ -3401,7 +3401,8 @@ def _close_browser_folders(ledger):
     try:
         for jid in browser.folders():
             job = ledger.job_by_id(jid)
-            browser.close(jid, keep=None if job is not None and job.get("state") in OPEN else job is not None)
+            browser.close(jid, keep=None if job is not None and job.get("state") in OPEN else job is not None,
+                          language=(job or {}).get("language"))
     except Exception:
         log.exception("Connect couldn't look at Ukai's folders")
 
@@ -3456,7 +3457,7 @@ def _browser_clips(steps, ledger, lang, job, picked, record=True):
     if not isinstance(got, dict):
         # an earlier job of the episode (dropped when the list was reordered, or failed) may hold some of its clips:
         # taken over at every look while it waits, so only the lines nobody recorded wait for Ukai
-        taken = browser.take_over(jid, _earlier_jobs(ledger, lang, job))
+        taken = browser.take_over(jid, _earlier_jobs(ledger, lang, job), language=lang)
         if taken:
             log.info("Connect: job %s took over %d clip(s) an earlier job of its episode recorded", jid, taken)
         got = browser.state(jid)
@@ -3487,7 +3488,7 @@ def _browser_clips(steps, ledger, lang, job, picked, record=True):
              if w.get("from") is not None or index.get(browser.line_key(w)) in of_line]
     picked = dict(picked, words=words, clips=clips)
     if not words:
-        browser.drop(jid)
+        browser.drop(jid, language=lang)
         _record_made(steps, ledger, lang, job, record)
         ledger.set_state(jid, "skipped", reason=BROWSER_NONE, picked=picked, skipped={"mining": BROWSER_NONE})
         raise _Finished("skipped")
@@ -4799,8 +4800,8 @@ class Steps:
         return online.can_hear(miner, lang, profile, lambda: _speech_ready(self, lang, miner, profile), export)
 
     def drop_browser(self, job):
-        """Netflix / Disney+: the job's folder of Ukai's clips gone (`browser.drop`)."""
-        browser.drop(job["id"])
+        """Netflix / Disney+: the job's folder of Ukai's clips gone, its recordings kept for ▶ (`browser.drop`)."""
+        browser.drop(job["id"], language=job.get("language"))
 
     def drop_online(self, job):
         """Michi-YT: the job's downloaded video gone (`online.drop`), and forgotten."""

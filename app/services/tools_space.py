@@ -3,7 +3,7 @@ this computer — pure, Qt-free, read by `app/qt/settings_tools.py` (the window 
 
 **The things** (`THINGS`): AI voice (its runtime, `modules.irodori.runtime.home`), Covers (what their remove deletes
 for this library: its store's fetched covers in `<local data>/covers` and the YouTube window's pictures there; the
-other library's stay, so are not counted: `_covers_size`), YouTube lines (the videos' sounds kept for the journey's ▶:
+other library's stay, so are not counted: `_covers_size`), online lines (the sounds kept for the journey's ▶:
 `app.line_sounds`), Anki Miner (its program's folder and its home), hato (its
 program's folder, from its tools entry) and YouTube's helper (the managed yt-dlp's folder). Each folder is found by its owner's own code; a folder that
 isn't there, or can't be read, counts 0 — never an error.

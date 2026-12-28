@@ -13,6 +13,7 @@ folders are the test's own (SURASURA_TEST_ROOT). The door's routes are tested in
 """
 import os
 import random
+import time
 
 import pytest
 
@@ -662,3 +663,67 @@ def test_two_posts_of_one_line_at_once_keep_the_one_put_in_place_first():
         assert f.read() == b"landed first"
     assert times == {"start": 704.29, "end": 709.84}
     assert not [n for n in os.listdir(browser.place(412)) if n.endswith((".got", ".part"))], "nothing left beside it"
+
+
+# --- the recordings kept for the journey's ▶ (LINE-SOUND 2) --------------------------------------------------------- #
+def _kept_names():
+    from app import line_sounds
+    return sorted(os.listdir(line_sounds.root())) if os.path.isdir(line_sounds.root()) else []
+
+
+def test_a_jobs_recordings_are_kept_as_its_folder_goes():
+    """The folder must still go (gone, it means the cards are made); each recording it held is kept, under its video
+    and its place in it. A line Ukai couldn't record leaves nothing."""
+    _recorded(501, [_ep8_word("大物", 337.042), _ep8_word("ワシ", 2044.292), _ep8_word("王冠", 2212.917)],
+              clips={0: (336.3, 340.9), 1: (None, None), 2: (2212.2, 2216.4)})
+    runner.Steps.drop_browser(runner.Steps.__new__(runner.Steps), {"id": 501, "language": "ja"})
+    assert not os.path.exists(browser.place(501))
+    assert _kept_names() == ["ja-netflix-81234567.2212200-2216400.webm", "ja-netflix-81234567.336300-340900.webm"]
+    assert browser.drop(501, language="ja") is True, "nothing there: nothing to keep"
+
+
+@pytest.mark.parametrize("why", ["off", "no language", "can't be moved"])
+def test_the_folder_goes_all_the_same_when_nothing_is_kept(monkeypatch, caplog, why):
+    from app import line_sounds, settings_manager
+    _recorded(502, [_ep8_word("大物", 337.042)])
+    if why == "off":
+        monkeypatch.setattr(settings_manager, "load_settings", lambda *a, **k: {line_sounds.SETTING: False})
+    if why == "can't be moved":
+        def refuse(src, dst):
+            raise PermissionError(13, "in use", src, None, dst)         # (as Windows says it: both names)
+        monkeypatch.setattr(line_sounds.os, "replace", refuse)
+    assert browser.drop(502, language=None if why == "no language" else "ja") is True and _kept_names() == []
+    assert "81234567" not in caplog.text and browser.place(502) not in caplog.text, "what was watched is in no log line"
+    assert ("couldn't keep" in caplog.text) == (why == "can't be moved")
+
+
+def test_one_recording_that_cant_be_kept_never_costs_the_others(monkeypatch):
+    """One held open by another program, one whose times are damaged: the third is kept."""
+    from app import line_sounds
+    _recorded(506, [_ep8_word("大物", 337.042), _ep8_word("ワシ", 2044.292), _ep8_word("王冠", 2212.917)])
+    with open(os.path.join(browser.place(506), "clip-1.json"), "w", encoding="utf-8") as f:
+        f.write('{"start": NaN, "end": Infinity}')
+    move = os.replace
+
+    def held(src, dst):
+        if src.endswith("clip-0.webm"):
+            raise PermissionError(13, "in use", src)
+        return move(src, dst)
+    monkeypatch.setattr(line_sounds.os, "replace", held)
+    assert browser.drop(506, language="ja") is True
+    assert _kept_names() == ["ja-netflix-81234567.2212217-2216075.webm"]
+
+
+def test_a_left_jobs_and_a_taken_over_jobs_recordings_are_kept_too():
+    """A dropped job's folder closed for 30 days, then gone: its recordings stay. One a later job took a clip from: the
+    clip is that job's to use, and the line is kept once."""
+    words = [_ep8_word("大物", 337.042), _ep8_word("ワシ", 2044.292)]
+    _recorded(503, words)
+    browser.close(503, keep=True, now=time.time() + (browser.KEEP_DAYS + 1) * 86400, language="ja")
+    assert not os.path.exists(browser.place(503)) and len(_kept_names()) == 2
+    _recorded(504, words)
+    lines, _index = browser.lines_for(words[:1], EP8)
+    browser.hand_off(505, WEB, "t", lines)
+    assert browser.take_over(505, [504], language="ja") == 1 and browser.clip(505, 0) is not None
+    browser.drop(505, language="ja")
+    assert len(_kept_names()) == 2 and browser.folders() == []

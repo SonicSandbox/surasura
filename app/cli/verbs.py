@@ -563,6 +563,9 @@ def known_sync_args(parser):
     parser.add_argument("--full", action="store_true", help="read every studied card again, not just the new ones")
 
 
+ANKI_CLOSED = "Anki isn't open (or AnkiConnect isn't installed). Open Anki, then try again."
+
+
 def known_sync(args):
     """New known words from Anki into KnownWord.json (append-only), and the decks' new cards into the backlog — the
     window's automatic sync, with its gates (`anki_sync.may_sync`), under the `known-words-<lang>` lock. Connect's
@@ -600,13 +603,15 @@ def known_sync(args):
             raise CliError("bad-data", "Your known words (KnownWord.json) can't be read; nothing was changed.",
                            detail=str(e)) from None
         if port is None and not anki_connect.probe(url).get("ok"):
-            raise CliError("anki-closed", "Anki isn't open (or AnkiConnect isn't installed). Open Anki, then try again.")
+            raise CliError("anki-closed", ANKI_CLOSED)
         # the one sync order (`anki_sync.sync_all`): the studied words, the new cards, then Known from Anki (P2.4:
         # only with Connect on)
         with anki_connect.through(port):
             result, signal = anki_sync.sync_all(lang, url, decks, fields, loaded,
                                                 include_suspended=anki_sync.counted_suspended(loaded),
                                                 full=args.full, progress=contract.emit_progress)
+        if result.error and port is not None and torii.stopped(port):
+            raise CliError("anki-closed", ANKI_CLOSED)
         if result.error:
             raise CliError("failed", result.error)
     out = {"language": lang, "added": result.added, "moved": result.moved, "total": result.total_known,

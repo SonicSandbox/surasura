@@ -285,6 +285,27 @@ def test_a_sync_with_anki_open_takes_the_as_of_away(live, started):  # noqa: F81
         auto.close()
 
 
+def test_a_sync_that_read_nothing_takes_the_as_of_away(live, started):  # noqa: F811
+    """Read through it once, then it is taken off the computer: the next sync waits for Anki, so the bar's Anki says the
+    sync waits again (`shell`: by `read_at`), and the words read stay."""
+    _library()
+    entry = _entry()
+    wire = Wire(_collection("ja"))
+    with mock.patch("urllib.request.urlopen", wire):
+        auto, registry, _c, _l = _make(_settings(anki_connect_url=ANKI, anki_auto_generate=False,
+                                                 anki_sync_decks={"ja": ["TheBank"]}, anki_sync_fields={"ja": []}))
+        auto.activated()
+        _settle(auto, registry)
+        assert auto.state().read_at is not None
+        known = auto.state().known
+        os.remove(os.path.join(os.path.dirname(entry["cli"]), "torii.json"))
+        auto.sync_now()
+        _settle(auto, registry)
+        state = auto.state()
+        auto.close()
+    assert (state.sync, state.read_at, state.known) == (A.CLOSED, None, known)
+
+
 def test_a_torii_that_goes_away_midway_is_anki_closed_and_no_failure(live, started, monkeypatch):  # noqa: F811
     _library()
     _entry()
@@ -304,6 +325,35 @@ def test_a_torii_that_goes_away_midway_is_anki_closed_and_no_failure(live, start
     auto.close()
     assert auto.state().sync == A.CLOSED and auto.state().read_at is None and job.state == "done", job
     assert _known() == before
+
+
+def test_a_known_words_file_that_cant_be_written_is_said_and_never_called_a_closed_anki(live, started, monkeypatch):  # noqa: F811
+    """Torii answers, the sync fails on this computer's side: the bar says so, as with Anki open."""
+    _library()
+    _entry()
+
+    def locked(*_a, **_k):
+        raise PermissionError(13, "ファイルは使用中です")
+    monkeypatch.setattr(anki_sync, "_sync", locked)
+    with mock.patch("urllib.request.urlopen", Wire(_collection("ja"))):
+        auto, registry, _c, _l = _make(_settings(anki_connect_url=ANKI, anki_sync_decks={"ja": ["TheBank"]}))
+        auto.activated()
+        _settle(auto, registry)
+    state = auto.state()
+    auto.close()
+    assert state.sync == A.FAILED and "ファイルは使用中です" in state.message and state.read_at is None
+
+
+def test_a_read_for_the_language_just_left_keeps_its_own_as_of(live, started):  # noqa: F811
+    """The language switched while it read: `read_at` names the language it is of, so neither count borrows the other's."""
+    auto, _registry, _c, _l = _make(_settings("zh"), "zh")
+    try:
+        auto.sync.ended(anki_sync.SyncResult(added=1, total_known=4), "ja", port=PORT)
+        assert auto.state().read_at[0] == "ja" and auto.state().sync == A.CLOSED
+        auto.sync.ended(anki_sync.SyncResult(added=0, total_known=4), "ja")
+        assert auto.state().read_at is None and auto.state().sync == A.SYNCED
+    finally:
+        auto.close()
 
 
 def test_generates_own_read_of_the_waiting_cards(live, started):  # noqa: F811
@@ -330,6 +380,21 @@ def test_the_command_lines_sync_and_backlog(live, started):  # noqa: F811
         from app.cli import verbs
         verbs._backlog_read(verbs.settings(), "ja")
     assert anki_sync.count_backlog("ja") == 1
+
+
+def test_the_command_line_says_anki_is_closed_when_it_goes_away_midway(live, started, monkeypatch):  # noqa: F811
+    _library()
+    _entry()
+    wire, find = Wire(_collection("ja")), anki_connect.find_notes
+
+    def gone(url, query):
+        wire.up = False
+        return find(url, query)
+    monkeypatch.setattr(anki_connect, "find_notes", gone)
+    before = _known()
+    with mock.patch("urllib.request.urlopen", wire):
+        code, line = h.call("known-sync")
+    assert code != 0 and line["code"] == "anki-closed" and _known() == before, line
 
 
 def test_connects_own_sync_still_waits_for_anki(live, started):  # noqa: F811
@@ -462,6 +527,19 @@ def test_no_writer_reaches_it(name):
         except anki_connect.AnkiError:
             pass
         assert [a for a in wire.to(18765) if a not in anki_connect.READ_ACTIONS], "the call does write"
+
+
+@pytest.mark.parametrize("changed", [{"cli": "C:/消えた/torii.exe"}, {"protocol": 0}, {"mark": ""}],
+                         ids=["its-program-gone", "an-older-entry", "no-name"])
+def test_its_address_is_known_from_an_entry_that_cant_be_used(changed):
+    """Nothing is read through such an entry, but a service still answering on its port is Torii all the same."""
+    _entry(**changed)
+    assert torii.find() is None and torii.at(TORII) and not torii.at(ANKI)
+    wire = Wire(FakeCollection(), anki=FakeCollection())
+    with mock.patch("urllib.request.urlopen", wire), anki_connect.writer("a test"), \
+            pytest.raises(anki_connect.AnkiError) as said:
+        anki_connect.invoke("addTags", TORII, notes=[1], tags="図書館")
+    assert said.value.kind == "refused" and wire.sent == []
 
 
 def _source(folders=("app", "modules")):

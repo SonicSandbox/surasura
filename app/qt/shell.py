@@ -4628,7 +4628,9 @@ class ShellWindow(QMainWindow):
         words = tip = ""
         if key is not None:
             words, tip = strings.BAR_ANKI[key], strings.BAR_ANKI_TIP[key]
-            if key == "synced" and getattr(state, "moved", None):
+            if key == "anki-closed" and read_at is not None and read_at[0] == state.language:
+                tip = strings.BAR_ANKI_TIP["anki-closed-read"]      # the sync didn't wait: only the re-order does
+            elif key == "synced" and getattr(state, "moved", None):
                 tip = strings.BAR_ANKI_TIP["synced-moved"].format(moved=strings.moved_words(state.moved))
             elif key == "failed":
                 tip = tip.format(message=state.message or "")

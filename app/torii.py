@@ -48,17 +48,24 @@ def _same(a, b):
     return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
 
+def _told():
+    """torii.json as it stands, or None where this run may not look. Raises when there is none or it can't be read."""
+    folder = _folder()
+    if folder is None:
+        return None
+    with open(os.path.join(folder, TOOL + ".json"), "rb") as f:
+        return json.loads(f.read().decode("utf-8"))
+
+
 def find():
     """What torii.json says ({"port", "cli", "mark", "version"}), or None: not on this computer, not for this run, or an
     entry that can't be used. One small file read; never on the window's thread. Never raises."""
     if sys.platform != "win32":
         return None
     try:
-        folder = _folder()
-        if folder is None:
+        told = _told()
+        if told is None:
             return None
-        with open(os.path.join(folder, TOOL + ".json"), "rb") as f:
-            told = json.loads(f.read().decode("utf-8"))
         port, cli, mark = told["port"], told["cli"], told["mark"]
         if (type(told["protocol"]) is not int or told["protocol"] < PROTOCOL or type(port) is not int
                 or not 0 < port < 65536 or not isinstance(mark, str) or not mark or not os.path.isfile(cli)):
@@ -77,14 +84,14 @@ def _url(port):
 
 def at(url):
     """Is `url` (the learner's AnkiConnect address) this computer's Torii? Asked before a write only: it isn't written
-    through. A worker's call."""
+    through. By the port the file names alone: with an entry `find` can't use (its program gone, an older one) a Torii may
+    still answer there. A worker's call. Never raises."""
     import urllib.parse
     try:
         port = urllib.parse.urlsplit(str(url)).port
-    except ValueError:
+        return port is not None and port == _told()["port"]
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
         return False
-    entry = find()
-    return entry is not None and port == entry["port"]
 
 
 def runs(entry):
@@ -128,6 +135,17 @@ def ready(report, language):
     except Exception as e:
         print(f"Torii wasn't read through: {e}")
         return None
+
+
+def stopped(port):
+    """After a read through it that failed: has Torii stopped reading (it ended, or Anki was opened)? Then Anki is
+    closed, as without it; else the failure is this computer's own (a file in use) and is said. Never raises."""
+    from app import anki_connect
+    try:
+        with anki_connect.through(port):
+            return anki_connect.invoke("toriiStatus", _url(port), timeout=5).get("mode") != "shut"
+    except Exception:
+        return True
 
 
 def _ready(entry, language):

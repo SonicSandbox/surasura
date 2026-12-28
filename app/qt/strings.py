@@ -390,6 +390,7 @@ BAR_ANKI_TIP = {
     "synced": "Your known words are up to date with Anki",
     "synced-moved": "Known words are up to date with Anki: {moved}.",
     "anki-closed": "Anki isn't open: the sync and Anki's re-order wait until it is",
+    "anki-closed-read": "Anki isn't open: Anki's re-order waits until it is",      # its cards read all the same (read_at)
     "failed": "The last sync from Anki didn't finish: {message}",
     "off": "Known words aren't read from Anki by itself: automatic sync is off.",
 }

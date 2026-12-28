@@ -354,7 +354,7 @@ class AutoSync:
         except Exception as e:
             problem = str(e)
             print(f"Anki sync skipped: {e}")
-        if port is not None and (result is None or result.error):       # Torii stopped answering: Anki is closed, as
+        if port is not None and (result is None or result.error) and torii.stopped(port):    # Anki is closed, as
             if result is not None:                                      # without it, and never a failure to show
                 print(f"Anki sync through Torii: {result.error}")
             result, closed, problem = None, True, None
@@ -375,11 +375,11 @@ class AutoSync:
         synced, note = (SYNCED, None) if port is None else (CLOSED, "Anki is closed")
         read_at = None if port is None else (language, time.time())
         if closed:
-            o.publish(sync=CLOSED, message="Anki is closed")
+            o.publish(sync=CLOSED, message="Anki is closed", read_at=None)
         elif result is None:
-            o.publish(sync=FAILED, message=problem)
+            o.publish(sync=FAILED, message=problem, read_at=None)
         elif result.error:
-            o.publish(sync=FAILED, message=result.error)
+            o.publish(sync=FAILED, message=result.error, read_at=None)
         elif language == o.language:
             loop = getattr(result, "loop", None)
             if loop:                                # your phone's moves: the toast's line, once (its sync id)
@@ -390,7 +390,7 @@ class AutoSync:
             if language != o.language:          # switched as it was said: the open language's count, read after it
                 o.worker.put(o._read_known)
         else:
-            o.publish(sync=synced, added=result.added, message=note, moved=None)     # its count is another language's (D31)
+            o.publish(sync=synced, added=result.added, message=note, moved=None, read_at=read_at)     # its count is another language's (D31)
         if not closed and result is not None and not result.error and getattr(result, "withdraw_undo", None):
             # the one-time pass, whichever language it read (it is made once): its toast, with its Undo
             o.publish(withdrawn=(language, result.withdraw_undo, result.withdrawn))

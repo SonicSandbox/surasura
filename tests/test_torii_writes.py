@@ -214,3 +214,181 @@ def test_a_tidy_with_anki_closed_asks_for_an_open_anki_before_the_first_card_mov
     with anki_connect.through(PORT, writes=True), pytest.raises(tidy.Refused) as said:
         tidy.run(anki, None, "ja", [1])
     assert said.value.say == tidy.ANKI_CLOSED and anki.mock_calls == []
+
+
+# --- A card swapped (`connect/swap`): the older card of a pair put away, and a swap's Undo ---------------------------- #
+class Cards:
+    """An Anki of notes with one card each (the card's id is the note's plus 1000), and its media. `calls`: each write."""
+
+    def __init__(self, **notes):
+        self.notes, self.media, self.calls = {}, {}, []
+        for i, (word, tags) in enumerate(notes.items(), 1):
+            self.notes[i] = {"fields": {"Expression": word, "Sentence": f"{word}。"}, "tags": set(tags), "queue": 2, "flags": 0}
+
+    def _card(self, card):
+        return self.notes[card - 1000]
+
+    def mind(self):
+        def note(n):
+            got = self.notes[n]
+            return {"noteId": n, "cards": [n + 1000], "tags": sorted(got["tags"]), "modelName": "Lapis",
+                    "fields": {f: {"value": v, "order": i} for i, (f, v) in enumerate(got["fields"].items())}}
+
+        def wrote(name, act):
+            def do(**params):
+                self.calls.append(name)
+                return act(**params)
+            return do
+
+        def multi(actions):
+            return [{"result": mind[a["action"]](**a["params"]), "error": None} for a in actions]
+
+        def tag(notes, tags, on):
+            for n in notes:
+                (self.notes[n]["tags"].add if on else self.notes[n]["tags"].discard)(tags)
+        mind = {
+            "guiReviewActive": False, "multi": multi,
+            "notesInfo": lambda notes: [note(n) if n in self.notes else {} for n in notes],
+            "cardsInfo": lambda cards: [{"cardId": c, "note": c - 1000, "queue": self._card(c)["queue"], "type": 2,
+                                         "flags": self._card(c)["flags"]} for c in cards],
+            "findNotes": lambda query: [n for n, got in self.notes.items() for name in self.media
+                                        if name in query and any(name in v for v in got["fields"].values())],
+            "retrieveMediaFile": lambda filename: self.media.get(filename, False),
+            "suspend": wrote("suspend", lambda cards: [self._card(c).update(queue=-1) for c in cards] and True),
+            "unsuspend": wrote("unsuspend", lambda cards: [self._card(c).update(queue=2) for c in cards] and None),
+            "addTags": wrote("addTags", lambda notes, tags: tag(notes, tags, True)),
+            "removeTags": wrote("removeTags", lambda notes, tags: tag(notes, tags, False)),
+            "updateNoteFields": wrote("updateNoteFields", lambda note: self.notes[note["id"]]["fields"].update(note["fields"])),
+            "setSpecificValueOfCard": wrote("setSpecificValueOfCard", lambda card, keys, newValues: [
+                self._card(card).update(zip(keys, newValues))] and [True]),
+            "storeMediaFile": wrote("storeMediaFile", lambda filename, data, deleteExisting: (
+                self.media.update({filename: data}), filename)[1]),
+            "deleteMediaFile": wrote("deleteMediaFile", lambda filename: self.media.pop(filename, None) and None)}
+        return mind
+
+
+@pytest.fixture
+def swaps(shut, monkeypatch):
+    """`swaps(cards, **row)` -> (the ledger, a made swap's id): the old card is note 1, the new one note 2."""
+    from app.connect import swap
+    from app.connect.ledger import Ledger
+    monkeypatch.delenv("SURASURA_NO_ANKI_SYNC", raising=False)
+    books = []
+
+    def made(**row):
+        book = Ledger()
+        books.append(book)
+        swap.ensure(book)
+        row = {"language": "ja", "word": "借りる", "old_note": 1, "old_card": 1001, "new_note": 2, "by": swap.BY_SWAP, "tagged": 1,
+               "state": swap.MADE, "kind": swap.NEW_CARD, "at": "2026-12-01T10:00:00Z", "updated_at": "2026-12-01T10:00:00Z", **row}
+        with book.transaction():
+            got = book.conn.execute(f"INSERT INTO swaps ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
+        return book, got.lastrowid
+    yield made
+    for book in books:
+        book.close()
+
+
+def _either(shut, cards, state):
+    return shut(cards.mind(), anki=dict(cards.mind(), requestPermission={"permission": "granted", "version": 6})
+                if state == "open" else None)
+
+
+@pytest.mark.parametrize("made, undone", [("shut", "shut"), ("shut", "open"), ("open", "shut")])
+def test_the_older_card_of_a_pair_is_put_away_and_comes_back_with_anki_closed(shut, swaps, made, undone):
+    from app.connect import swap
+    cards = Cards(借りる=["surasura::swapped"], 借りた=["mined"])
+    _book, row = swaps()
+    settings = {"anki_connect_url": ANKI}
+    wire = _either(shut, cards, made)
+    assert swap.act_mend(settings, "ja", [row]) == {"words": 1, "cards": 1}
+    assert [cards.notes[n]["queue"] for n in (1, 2)] == [-1, 2] and cards.calls == ["suspend"]
+    assert [len(wire.writes(p)) for p in (PORT, 18765)] == ([1, 0] if made == "shut" else [0, 1])
+    wire = _either(shut, cards, undone)
+    assert swap.act_mend_undo(settings, "ja") == {"back": 1}
+    assert [cards.notes[n]["queue"] for n in (1, 2)] == [2, 2] and cards.calls == ["suspend", "unsuspend"]
+    assert [len(wire.writes(p)) for p in (PORT, 18765)] == ([1, 0] if undone == "shut" else [0, 1])
+
+
+def test_a_pair_torii_dies_on_is_finished_by_the_next_press(shut, swaps):
+    from app.connect import swap
+    cards = Cards(借りる=["surasura::swapped"], 借りた=["mined"])
+    _book, row = swaps()
+    wire = shut(dict(cards.mind(), suspend=ConnectionResetError(10054, "reset")))
+    said = swap.act_mend({"anki_connect_url": ANKI}, "ja", [row])
+    assert "why" in said and len(wire.writes()) == 1
+    shut(cards.mind())
+    assert swap.act_mend({"anki_connect_url": ANKI}, "ja", [row]) == {"words": 1, "cards": 1}
+    assert cards.notes[1]["queue"] == -1
+
+
+@pytest.mark.parametrize("state", ["shut", "open"])
+def test_a_card_rewritten_in_place_gets_its_old_sentence_back_with_anki_closed(shut, swaps, tmp_path, state):
+    """The swap's own record says what was there: the fields, the tags, the old clip; the new clip goes, no note names it."""
+    from app import anki_connect as ac
+    from app.connect import sentence_audio, swap
+    cards = Cards(借りる=["mined", "surasura::sentence::old"])
+    cards.notes[1]["fields"].update(Sentence="傘を借りる。", SentenceAudio="[sound:old.mp3]")
+    cards.media["old.mp3"] = "b2xk"
+    before = json.dumps(cards.notes, default=sorted), dict(cards.media)
+    book, row = swaps(kind=swap.IN_PLACE, new_note=1)
+    _either(shut, cards, "open")
+    clip = tmp_path / "new.mp3"
+    clip.write_bytes(b"new")
+    new = {"Sentence": "本を借りる。", "SentenceAudio": "[sound:new.mp3]"}
+    got = sentence_audio.replace(sentence_audio.AnkiConnectNotes(ANKI), book, 1, new, dict(cards.notes[1]["fields"]),
+                                 media={"new.mp3": str(clip)}, keep_dir=str(tmp_path), tag=swap.SWAP_TAG,
+                                 drop=("surasura::sentence",))
+    swap._set(book, row, wrote=got["id"], job_id=1)
+    assert set(cards.media) == {"new.mp3"} and cards.notes[1]["fields"]["Sentence"] == "本を借りる。"
+    cards.calls.clear()
+    wire = _either(shut, cards, state)
+    assert swap.act_undo({"anki_connect_url": ANKI}, "ja", row)["undone"] is True
+    assert (json.dumps(cards.notes, default=sorted), cards.media) == before
+    assert cards.calls == ["storeMediaFile", "updateNoteFields", "removeTags", "addTags", "deleteMediaFile"]
+    assert len(wire.writes(18765 if state == "open" else PORT)) == 5 and wire.writes(PORT if state == "open" else 18765) == []
+    assert set(cards.calls) <= ac.SHUT_WRITES
+
+
+def test_undo_of_a_swap_that_made_a_card_asks_for_an_open_anki_before_anything_changes(shut, swaps):
+    """Its new card goes with a backup Anki alone can make (Tidy's export)."""
+    from app.connect import swap, tidy
+    cards = Cards(借りる=["surasura::swapped"], 借りた=["mined"])
+    _book, row = swaps()
+    wire = shut(cards.mind())
+    assert swap.act_undo({"anki_connect_url": ANKI}, "ja", row) == {"why": tidy.ANKI_CLOSED}
+    assert wire.writes() == [] and cards.calls == []
+
+
+def test_undo_whose_new_card_you_deleted_gives_the_old_one_back_with_anki_closed(shut, swaps):
+    """Nothing left to delete, so nothing to back up: the old card out of its suspend, its flag and its tag off."""
+    from app.connect import swap
+    cards = Cards(借りる=["mined", "surasura::swapped"])
+    cards.notes[1].update(queue=-1, flags=swap.GREEN)
+    _book, row = swaps(took="[1001]")
+    wire = shut(cards.mind())
+    assert swap.act_undo({"anki_connect_url": ANKI}, "ja", row)["undone"] is True
+    assert cards.notes[1] == {"fields": cards.notes[1]["fields"], "tags": {"mined"}, "queue": 2, "flags": 0}
+    assert len(wire.writes()) == 3
+
+
+def test_of_a_cards_values_only_its_flag_goes_with_anki_closed(shut):
+    """`setSpecificValueOfCard` reaches a card's whole schedule: here only what a writer opened."""
+    wire = shut({"setSpecificValueOfCard": [True], "multi": [{"result": [True], "error": None}]})
+    _press(action="setSpecificValueOfCard", card=1001, keys=["flags"], newValues=[0])
+    assert len(wire.writes()) == 1
+    for keys in (["ivl"], ["flags", "factor"], [], "flags", None):
+        one = {"card": 1001, "keys": keys, "newValues": [1]}
+        for action, params in (("setSpecificValueOfCard", one), ("multi", {"actions": [{"action": "setSpecificValueOfCard",
+                                                                                      "params": one}]})):
+            with pytest.raises(anki_connect.AnkiError) as said:
+                _press(action=action, **params)
+            assert said.value.kind == "refused"
+    assert len(wire.writes()) == 1
+
+
+def test_a_media_file_is_read_through_torii_as_any_read(shut):
+    wire = shut({"retrieveMediaFile": "b2xk"})
+    with anki_connect.through(PORT):
+        assert anki_connect.invoke("retrieveMediaFile", ANKI, filename="old.mp3") == "b2xk"
+    assert wire.writes() == []

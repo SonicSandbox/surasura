@@ -114,6 +114,7 @@ READ_ACTIONS = frozenset({
     "guiCurrentCard",                       # OPEN 40: the card under review, for the one review check's idle rule
     "modelTemplates",                       # Piyo's translations: which field a card's front shows (card_translations)
     "getReviewsOfCards",                    # KNOWN-AGAIN: a swapped card's answers since its swap (Anki's review log)
+    "retrieveMediaFile",                    # a media file's bytes (Anki's and Torii's own: its name alone, never a path)
     "getDecks",                             # Michi-DK: which deck each of Connect's cards is in (connect/decks.py)
     "toriiStatus",                          # `app/torii.py`: may its collection be read now
     "reloadCollection", "guiDeckBrowser",
@@ -125,7 +126,12 @@ READ_ACTIONS = frozenset({
 # What may be written with Anki closed, through Torii (`through`): each sets a value, so the same press again can't double
 # it, and each is tried on a real collection, Anki closed and open (tests/test_torii_writes.py; TORII-9B's register). An
 # action comes in here with its writer and its test, never before.
-SHUT_WRITES = frozenset({"changeDeck"})
+SHUT_WRITES = frozenset({
+    "changeDeck",                                                       # cards moved to a deck (`connect/decks`)
+    "suspend", "unsuspend", "setSpecificValueOfCard",                   # a pair put away, a swap undone (`connect/swap`)
+    "updateNoteFields", "addTags", "removeTags", "storeMediaFile", "deleteMediaFile",       # ... one made in place
+})
+SHUT_CARD_KEYS = frozenset({"flags"})       # of a card's values (`setSpecificValueOfCard` reaches its whole schedule)
 SHUT_WRITE_S = 60               # a write's time there, at least: Torii may wait 12 s for Anki and 20 s for a sync first
 
 
@@ -196,13 +202,17 @@ def _forbidden_in(action, params):
 
 def _write_in(action, params, but=frozenset()):
     """The first action in `action` (or a `multi`'s sub-actions, nested ones included) that isn't on
-    READ_ACTIONS (nor in `but`), or None when the request only reads."""
+    READ_ACTIONS (nor in `but`: SHUT_WRITES, a card's values by SHUT_CARD_KEYS alone), or None when the request
+    only reads."""
     if action == "multi" and isinstance(params, dict):
         for sub in params.get("actions") or []:
             found = _write_in(sub.get("action"), sub.get("params"), but) if isinstance(sub, dict) else "multi"
             if found:
                 return found
         return None
+    if action == "setSpecificValueOfCard" and action in but:
+        keys = params.get("keys") if isinstance(params, dict) else None
+        return None if isinstance(keys, list) and keys and set(keys) <= SHUT_CARD_KEYS else action
     return None if action in READ_ACTIONS or action in but else str(action)
 
 

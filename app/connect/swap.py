@@ -2294,8 +2294,9 @@ def _old_back(anki, row, keep_tag=False, flag=GREEN, took=None, hold=False, unfl
 
 def act_undo(settings, language, swap_id):
     """*Undo* on a swap (Needs you) -> {"undone": True} or {"why": plain words}; anything else (a disk or ledger error)
-    raises to the window's press, which says it failed."""
-    from app import anki_connect, locks
+    raises to the window's press, which says it failed. With Anki closed too where Torii is there (`app/torii.writing`)
+    — but a swap whose new card is still in Anki asks for an open one, nothing changed (`tidy.ANKI_CLOSED`)."""
+    from app import anki_connect, locks, torii
     from app.connect import fields, library, review_loop
     from app.connect.ledger import Ledger, TooNew, path
     from app.connect.undo import NO_ANKI, NO_LEDGER, Reviewing
@@ -2304,8 +2305,9 @@ def act_undo(settings, language, swap_id):
     if not os.path.exists(path()):
         return {"why": NO_LEDGER}
     try:
-        with Ledger() as ledger:
-            return undo(AnkiSwap(anki_connect.address(settings)), ledger, language, swap_id,
+        url = anki_connect.address(settings)
+        with torii.writing(url, language), Ledger() as ledger:
+            return undo(AnkiSwap(url), ledger, language, swap_id,
                         lambda: library.open_store(language), ours=fields.surasura_deck(settings, language),
                         flag=review_loop.move_flags(settings)[review_loop.SWAP])
     except tidy.Refused as e:
@@ -2502,9 +2504,9 @@ def mend_answer(ledger, language, answer):
 
 
 def _with_anki(settings, language, fn):
-    """`fn(anki, ledger)` on Swap's Anki and Connect's ledger, the window's way (`act_undo`'s): Anki's refusals and
-    waits -> {"why": plain words}."""
-    from app import anki_connect, locks
+    """`fn(anki, ledger)` on Swap's Anki and Connect's ledger, the window's way (`act_undo`'s): Anki closed too
+    where Torii is there, Anki's refusals and waits -> {"why": plain words}."""
+    from app import anki_connect, locks, torii
     from app.connect.ledger import Ledger, TooNew, path
     from app.connect.undo import NO_ANKI, NO_LEDGER, Reviewing
     if os.environ.get("SURASURA_NO_ANKI_SYNC"):
@@ -2512,8 +2514,9 @@ def _with_anki(settings, language, fn):
     if not os.path.exists(path()):
         return {"why": NO_LEDGER}
     try:
-        with Ledger() as ledger:
-            return fn(AnkiSwap(anki_connect.address(settings)), ledger)
+        url = anki_connect.address(settings)
+        with torii.writing(url, language), Ledger() as ledger:
+            return fn(AnkiSwap(url), ledger)
     except tidy.Refused as e:
         return {"why": e.say}
     except Reviewing:

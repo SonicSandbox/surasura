@@ -174,6 +174,36 @@ def test_a_mark_during_any_run_is_said_until_its_list_is_in(monkeypatch):
         keeper.close()
 
 
+@pytest.mark.parametrize("broken", ["settings", "request"])
+def test_a_look_that_fails_leaves_no_line_that_never_ends(broken, monkeypatch):
+    # Why: settings.json unreadable, or the ask refused: nothing comes until the next move, the bar said *in a moment*
+    monkeypatch.setattr(journey, "FIRST_LOOK_S", 0.01)
+
+    def settings():
+        if broken == "settings":
+            raise OSError("in use")
+        return {"journey_settle_s": 0.02}
+    keeper = journey.JourneyKeeper(_Controller(), "ja", settings=settings, battery=lambda: False, enabled=lambda: True,
+                                   pending=lambda: True)      # (_Controller has no `request`: the ask raises)
+    try:
+        keeper.changed("marked")
+        assert wait_until(lambda: keeper.owed() is None, 5), keeper.owed()
+    finally:
+        keeper.close()
+
+
+def test_undo_after_the_language_went_and_came_leaves_no_word_known(main, section):
+    page, cell = main.stats_page, next(c for c in section._made("N5")[0] if c.state == "absent")
+    section._mark(cell, True)
+    section.detail = {"language": "zh", "read": None, "grammar": None}       # another language's read came
+    section.marks.clear()
+    section.beside.panel.show_word(cell, True, None, False, False)
+    section._unknow(cell)
+    assert not section.beside.panel.known
+    section.load()
+    assert cell.key not in section.grid.known_now
+
+
 @pytest.fixture
 def section(main, library, monkeypatch):
     monkeypatch.setattr(grammar_marks, "_UNDO", {})

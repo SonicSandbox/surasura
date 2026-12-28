@@ -584,7 +584,7 @@ class JourneyKeeper:
             print(f"Journey: the settings can't be read now ({e}); the next move asks again")
             with self._lock:
                 if armed == self._armed:
-                    self._wanted = False   # nothing on its way: no reader waits on it
+                    self._wanted = self._marks = False   # nothing on its way: no reader waits on it
             return
         with self._lock:
             if self._closed or armed != self._armed:
@@ -635,7 +635,7 @@ class JourneyKeeper:
             with self._lock:
                 if armed == self._armed:
                     self.reasons = []
-                    self._wanted = False
+                    self._wanted = self._marks = False
                     self._changes = False
             self._released("nothing owed now", armed)
             return
@@ -730,7 +730,7 @@ class JourneyKeeper:
         except Exception:
             with self._lock:
                 self._asking_render = False
-                self._marks, self._marks_run = self._marks_run, False
+                self._marks_run = False         # (said no more: only the next move asks again)
             raise
         self._released("the redraw asked" if redraw else "a Generate asked")
         with self._lock:

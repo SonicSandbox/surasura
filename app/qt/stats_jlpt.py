@@ -1063,6 +1063,7 @@ class JlptSection(parts.Slab):
         if self.detail is not None and self.detail.get("language") != language:
             self.detail = None                            # never another language's grid under this one's read
             self.marks, self.point_marks = {}, {}
+            self.grid.known_now.clear()
             self._unpin()
         if self.detail is None:
             parts.set_text(self.state, strings.JLPT_READING)
@@ -1388,7 +1389,7 @@ class JlptSection(parts.Slab):
         for beside in self._besides():
             shown = beside.panel.cell
             if shown is not None and shown.key == key:
-                beside.panel.show_word(self.marks[key][0], False, self.looks.get(key), beside.panel.mine,
+                beside.panel.show_word(self.marks.get(key, (cell,))[0], False, self.looks.get(key), beside.panel.mine,
                                        key in self.carded)
         self.page.follow()
 

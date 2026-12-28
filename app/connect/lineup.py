@@ -314,7 +314,8 @@ def stop(key):
     return False
 
 
-PACE_GAP_S = 600                # looks further apart than this: the computer slept, its pace is measured anew
+PACE_GAP_S = 600                # looks further apart than this: the computer slept, its pace is measured anew; and not
+#                                 before the run is this old: the files an earlier one heard go by in its first minutes
 PACE_FROM_S, PACE_FROM = 1200, 0.02     # ... and said after this long, and this much of the listening
 
 
@@ -325,13 +326,14 @@ def with_progress(state, progress, now=None):
     stages, stage = progress["stages"], max(1, progress["stage"])
     files, part = max(1, stages // 2), min(1.0, (progress.get("done") or 0) / (progress.get("total") or 100))
     heard = min(1.0, (stage // 2 + (part if stage % 2 else 0)) / files)     # lining up takes little beside listening
-    if state.get("heard_at") is None or now - state["heard_at"] > PACE_GAP_S:
+    if state.get("heard_at") is None or not 0 <= now - state["heard_at"] <= PACE_GAP_S or \
+            now - (state.get("started") or 0) < PACE_GAP_S:
         state = dict(state, pace_at=now, pace_heard=heard)
     return dict(state, file=min(files, (stage + 1) // 2), of=files, share=min(0.99, (stage - 1 + part) / stages),
                 heard=heard, heard_at=now)
 
 
-def how_far(state, now=None):
+def how_far(state):
     """What a running line-up's line says after its file (the one place of these words): how much of all of it is done,
     and how long the rest takes at its own pace so far — nothing while there is too little to go by."""
     if state.get("share") is None:

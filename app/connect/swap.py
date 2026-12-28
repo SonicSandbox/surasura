@@ -734,17 +734,20 @@ def _move(ledger, row, line_id, line, page_line, at=None):
     False, "moved", "after"}. Not started yet: its line is the new one, its tries begin again. Connect has a job for it:
     the line is kept beside it (`next_line`) and Connect, the one writer of its jobs, takes it (`take_next`) before
     anything reaches Anki Miner; past that (`after`) the card is made, then swapped to it (`_finish`). The line it has
-    already, or none (an ask for any line): nothing moves."""
+    already, or none (an ask for any line): nothing moves — but on an ask that waits for good (`_due`: no dictionary
+    entry), any press asks again."""
     def key(at):                            # (a book's lines share one id, an online title's in one second too: its
         return at["line_id"], at.get("line") if line is not None else None      # text, kept with those alone, tells them apart)
     out = {"id": row["id"], "state": row["state"], "why": None, "new": False, "moved": False, "after": False}
-    if line_id is None or at is not None and at < (row["pressed_at"] or 0):     # (two pages at one moment: the newest press)
-        return out
-    _update(ledger.conn, row["id"], pressed_at=at or _now_ms())
-    pressed = {"line_id": line_id, "line": line, "page_line": page_line}
+    again = row["state"] == WAITS and row["why"] == NO_DEFINITION
+    if line_id is None and not again or at is not None and at < (row["pressed_at"] or 0):   # (two pages at one moment:
+        return out                                                                          # the newest press)
+    pressed = {"line_id": line_id, "line": line, "page_line": page_line} if line_id is not None else {}
+    if pressed:
+        _update(ledger.conn, row["id"], pressed_at=at or _now_ms())
     queued = row["state"] == QUEUED
     now = json.loads(row["next_line"]) if queued and row.get("next_line") else row
-    if key(pressed) == key(now):
+    if not again and key(pressed) == key(now):
         if page_line and now is row and page_line != row.get("page_line"):
             _update(ledger.conn, row["id"], page_line=page_line)    # (the same line under a newer page's key)
         return out
@@ -1253,17 +1256,17 @@ def due(ledger, language):
     if not ledger.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'swaps'").fetchone():
         return bool(refs)                   # nothing asked yet: only the queue's entries
     ensure(ledger)
-    rows = ledger.conn.execute("SELECT ref, state, tried_at, tried_files FROM swaps WHERE language = ?",
+    rows = ledger.conn.execute("SELECT ref, state, tried_at, tried_files, why FROM swaps WHERE language = ?",
                                (language,)).fetchall()
-    if refs - {str(ref) for ref, _s, _t, _f in rows if ref is not None}:
+    if refs - {str(ref) for ref, *_rest in rows if ref is not None}:
         return True
-    if any(state == ASKED for _r, state, _t, _f in rows) or _chosen_carded(ledger, language):
+    if any(state == ASKED for _r, state, *_rest in rows) or _chosen_carded(ledger, language):
         return True
     for (job_id,) in ledger.conn.execute("SELECT job_id FROM swaps WHERE language = ? AND state = ? AND next_line IS "
                                          "NOT NULL", (language, QUEUED)).fetchall():
         if not _making(ledger, job_id):     # ASK-MOVE: moved to another line while its job waits (parked: no video)
             return True
-    waits = [{"tried_at": t, "tried_files": f} for _r, state, t, f in rows if state == WAITS]
+    waits = [{"tried_at": t, "tried_files": f, "why": why} for _r, state, t, f, why in rows if state == WAITS]
     if not waits:
         return False
     generated = _generated_at()
@@ -1992,11 +1995,12 @@ def _tried_why(ledger, language, row, tried):
     NOT_FOUND when it couldn't find it in a tried episode's line, else TRIED (the lines were the old card's, sung, unsure;
     a job that failed). Read only when the ask waits: one read of the tried episodes' answers each, one of the
     language's no-definition words."""
-    word = row["word"]
+    def same(word, reading):
+        return _same_word({"word": word, "reading": reading}, row)
     said = set()
     for item in dict.fromkeys(tried):
-        said |= {o for (w, _r), o in ledger.declined_outcomes(language, item).items() if w == word}
-    if NO_DEFINITION in said or any(w == word for w, _r in ledger.uncardable(language)):
+        said |= {o for key, o in ledger.declined_outcomes(language, item).items() if same(*key)}
+    if NO_DEFINITION in said or any(same(*key) for key in ledger.uncardable(language)):
         return NO_DEFINITION
     return NOT_FOUND if NOT_FOUND in said else TRIED
 

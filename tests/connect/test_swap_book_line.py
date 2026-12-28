@@ -400,6 +400,16 @@ def test_a_word_the_dictionary_lacks_is_answered_once_and_never_looked_at_again(
     assert (after["state"], after["why"]) == (state, why)
     if why:
         assert not swap._due(dict(after, tried_at=1.0, tried_files=1), 2, 5.0), "no file, Generate or hour helps it"
+        swap._set(ledger, row["id"], tried_at=1.0)
+        assert not swap.due(ledger, lang), "and no Connect run opens the library for it alone"
+        swap._set(ledger, row["id"], why=swap.TRIED)
+        assert swap.due(ledger, lang), "another reason's wait is over by then"
+        swap._set(ledger, row["id"], why=why)
         from app.services import needs
         [card] = needs._swap_entries({"swaps": {"made": [], "waits": [dict(after, word="春樹")]}}, frozenset())
         assert "dictionary has no entry" in card.lines[0].text and "once a new episode" not in card.say
+        both = [dict(after, word="春樹"), dict(after, id=99, word="図書館", why=swap.NOT_FOUND)]
+        [card] = needs._swap_entries({"swaps": {"made": [], "waits": both}}, frozenset())
+        assert "isn't tried again" in card.say and "once a new episode" in card.say
+        [card] = needs._swap_entries({"swaps": {"made": [], "waits": both[1:]}}, frozenset())
+        assert "isn't tried again" not in card.say and "once a new episode" in card.say

@@ -1211,23 +1211,40 @@ def test_a_poor_line_up_is_never_handed_to_the_pick(paired, fake_miner):
 def test_a_line_up_says_how_far_all_of_it_is(stage, done, shown):
     """Why: *file 1 of 2* stood still for hours on a laptop while it went on."""
     state = lineup.with_progress({}, {"stage": stage, "stages": 4, "done": done, "total": 100}, now=1000.0)
-    assert lineup.how_far(state, now=1000.0) == f" · {shown}" and (state["file"], state["of"]) == ((stage + 1) // 2, 2)
+    assert lineup.how_far(state) == f" · {shown}" and (state["file"], state["of"]) == ((stage + 1) // 2, 2)
 
 
 def test_the_time_left_is_its_own_pace_or_none():
     """Why: *20 to 30 minutes for each hour of audio* was measured on one desktop, and far too short on a laptop."""
     at = lambda done, now, state: lineup.with_progress(state, {"stage": 1, "stages": 4, "done": done, "total": 100},  # noqa: E731
                                                        now=now)
-    state = at(1, 0.0, {})
+    day = 86400.0
+    state = at(1, day, {})
     for minute, done in ((5, 2), (10, 3)):
-        state = at(done, minute * 60.0, state)
-        assert "left" not in lineup.how_far(state, now=minute * 60.0), "too little to go by"
+        state = at(done, day + minute * 60.0, state)
+        assert "left" not in lineup.how_far(state), "too little to go by"
     for minute in range(12, 34, 2):
-        state = at(1 + minute // 5, minute * 60.0, state)
-    assert lineup.how_far(state, now=1920.0).endswith(" · about 17 hours left at this pace")   # 6 % of 200 in 32 min
-    asleep = at(8, 1920.0 + 7200, state)
-    assert "left" not in lineup.how_far(asleep, now=1920.0 + 7200), "the computer slept: its pace is measured anew"
-    assert lineup.how_far({}, now=0.0) == "" and lineup.how_far({"file": 1, "of": 2}, now=0.0) == ""
+        state = at(1 + minute // 5, day + minute * 60.0, state)
+    assert lineup.how_far(state).endswith(" · about 17 hours left at this pace")      # 6 % of 200 in 32 min
+    assert "left" not in lineup.how_far(at(8, day + 1920.0 + 7200, state)), "the computer slept: its pace is measured anew"
+    for minute in range(0, 42, 2):                                                    # its clock set back an hour: anew
+        state = at(8 + minute // 5, day - 3600 + minute * 60.0, state)
+    assert lineup.how_far(state).endswith(" · about 15 hours left at this pace")
+    assert lineup.how_far({}) == "" and lineup.how_far({"file": 1, "of": 2}) == ""
+
+
+def test_files_an_earlier_start_finished_never_count_as_its_pace():
+    """Why: stopped and gone on, Anki Miner keeps the files it finished and passes them in its first minutes: counted as
+    listened to, a line-up with 9 of 14 files to go said *less than an hour left*."""
+    day = 86400.0
+    state = {"started": day}
+    for minute in range(0, 62, 2):
+        stage, done = (1, 0) if minute < 2 else (11, minute)              # (5 of 14 files kept; 1 % of a file a minute)
+        state = lineup.with_progress(state, {"stage": stage, "stages": 28, "done": done, "total": 100},
+                                     now=day + minute * 60.0)
+        said = lineup.how_far(state)
+        assert "an hour" not in said, (minute, said)
+    assert said.endswith(" · about 14 hours left at this pace"), said     # (8.4 files left)
 
 
 def test_another_files_subtitle_running_past_the_audios_end_fails_the_spot_check(tmp_path, fake_miner):

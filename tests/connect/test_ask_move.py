@@ -72,6 +72,35 @@ def test_a_press_on_another_line_moves_the_words_one_ask_and_its_card_is_made_fr
 
 
 @LANGS
+def test_a_press_asks_again_for_a_word_that_waits_for_good_even_on_the_same_line(ledger, lang):
+    """Why: a word Anki Miner's dictionary lacks is never looked at again by itself, so with a new dictionary the
+    learner's ⇄ is all that asks: on its own sentence it was taken for a second press on an open ask, and did nothing."""
+    word, _old, other = CASES[lang]
+    first = _line(lang, _library(lang), other)[0]
+    a = _press("swap/queue", lang, word, first)
+    waits = dict(state=swap.WAITS, tried="[1, 1]", tried_at=1.0)
+    swap._set(ledger, a["id"], why=swap.TRIED, **waits)
+    _press("swap/queue", lang, word, first)
+    assert _row(ledger, a["id"])["state"] == swap.WAITS                         # (it comes up by itself: as before)
+    for press in (lambda: _press("swap/queue", lang, word, first),
+                  lambda: swap.make_card(lang, word, by=swap.BY_ADD_NOW, ledger=ledger, open_ask=True)):    # (no line named)
+        swap._set(ledger, a["id"], why=swap.NO_DEFINITION, **waits)
+        press()
+        row = _row(ledger, a["id"])
+        assert (row["state"], row["why"], row["tried"], row["line_id"]) == (swap.ASKED, None, None, first)
+    assert len(_asks(ledger)) == 1
+
+
+def test_no_dictionary_entry_is_said_of_the_reading_it_was_answered_for():
+    """Why: 生 (せい) without an entry ended an ask for 生 (なま), which has one, for good."""
+    class Said:
+        declined_outcomes = staticmethod(lambda _lang, _item: {("生", "セイ"): "no_definition"})
+        uncardable = staticmethod(lambda _lang: {("生", "セイ")})
+    why = lambda reading: swap._tried_why(Said, "ja", {"word": "生", "reading": reading}, [7])  # noqa: E731
+    assert (why("なま"), why("せい"), why("")) == (swap.TRIED, swap.NO_DEFINITION, swap.NO_DEFINITION)
+
+
+@LANGS
 def test_a_move_after_connect_made_its_job_lets_that_job_go_and_makes_one_card_from_the_new_line(ledger, lang):
     # why: an ask is a job within seconds; until Anki Miner has it nothing is made, so the newest press still wins
     word, _old, other = CASES[lang]

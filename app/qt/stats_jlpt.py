@@ -84,6 +84,7 @@ def _read_detail(language, settings):
     # every level's cells here, once a read: a level switch on the window's thread makes none
     cells = {level: jlpt.cells(level, got.counts, got.known, got.aside, first, got.marked) for level in jlpt.LEVELS} \
         if got is not None else {}
+    jlpt.places()                                     # (what a ✓ looks up: worked out here, not under the first one)
     jlpt_words.warm(language)                         # the panel's first rest finds its modules imported
     return {"read": got, "first": first, "shows": shows, "grammar": grammar, "cells": cells,
             "known_points": set(grammar_marks.known(language))}
@@ -1152,7 +1153,7 @@ class JlptSection(parts.Slab):
     # --- Words -------------------------------------------------------------------------------------------------- #
     def _made(self, level):
         """`level`'s (cells, words counted apart, {chip: (shown, heads)}) as the read and the marks since have them,
-        made once a read: a mark in its kept place is the cell it was, one whose place is let go is what it is now."""
+        made once a read: a mark in its kept place stands as it was, one whose place is let go is what it is now."""
         if self.level_made[0] is not self.detail:         # a new read: every level made again
             self.level_made = (self.detail, {})
         made = self.level_made[1]
@@ -1163,9 +1164,7 @@ class JlptSection(parts.Slab):
             if self.marks:
                 own = {key: known and key not in self.pinned for key, (_c, known) in self.marks.items()
                        if jlpt.is_apart(key) and level in self._levels_of(key)}
-                out = [c if c.key not in self.marks else self.marks[c.key][0]._replace(state="known")
-                       if self.marks[c.key][1] and c.key not in self.pinned else self.marks[c.key][0]
-                       for c in cells if c.key not in own]
+                out = [self._as_marked(c) for c in cells if c.key not in own]
                 out += [self.marks[key][0]._replace(state="known") for key, joined in own.items() if joined]
                 cells = jlpt.in_order(out)
                 if own:
@@ -1174,6 +1173,14 @@ class JlptSection(parts.Slab):
                              and not own.get(jlpt.apart_key(w), jlpt.apart_key(w) not in was)]
             made[level] = (cells, apart, {})
         return made[level]
+
+    def _as_marked(self, cell):
+        """A read's `cell` under its mark, if it has one (each level's own spelling: 後 in one, あと in the other)."""
+        if cell.key not in self.marks:
+            return cell
+        was, known = self.marks[cell.key]
+        return cell._replace(state="known" if known and cell.key not in self.pinned else was.state, uses=was.uses,
+                             first=was.first)
 
     def _counts(self, level):
         """{state: how many} of `level` as it stands now, `apart` too: the one sum its chips, bar and tile read."""
@@ -1193,7 +1200,16 @@ class JlptSection(parts.Slab):
     @staticmethod
     def _levels_of(key):
         """The levels that list `key` (one word can be in two)."""
-        return {w.level for w in jlpt.words() if (jlpt.apart_key(w) if jlpt.is_apart(key) else w.key) == key}
+        return jlpt.places()[0].get(key, ())
+
+    def _known_with(self, cell):
+        """The cells a ✓ on `cell` makes known, as the next read will say: its own, and its spelling's other readings'
+        (明日 あした and あす: `jlpt.places`); one counted apart, that word alone."""
+        if jlpt.is_apart(cell.key):
+            return [cell]
+        others = jlpt.places()[1].get(cell.key[0], set()) - {cell.key}
+        return [cell] + [next(c for c in self._made(next(iter(self._levels_of(key))))[0] if c.key == key)
+                         for key in others]
 
     def _known_again(self):
         """The keys painted known in place (one set, both grids'), and every level made again."""
@@ -1209,21 +1225,34 @@ class JlptSection(parts.Slab):
 
     def _mark(self, cell, known):
         """`cell` marked known, or its ✓ taken back: everything about it on the page moves now, the cell in its place
-        — its levels' bars, the chips, the group's head, the fold's line, the tile and the rail."""
-        key = cell.key
+        — its levels' bars, the chips, the group's head, the fold's line, the tile and the rail. The hundredth ✓ of a
+        burst does what the first did: a level is made again only for an Undo, or a word that had left its place."""
         self.writes += 1
-        self.marks[key] = (self.marks[key][0] if key in self.marks else cell, known)
-        self.pinned.add(key)
-        self._known_again()
         if (self.detail or {}).get("read") is None:
             return
-        for name in self._levels_of(key):
+        moved, names = [c for c in self._known_with(cell) if c.key not in self.marks or
+                        self.marks[c.key][1] != known], set()
+        again = not known or any(c.key in self.marks and c.key not in self.pinned for c in moved)
+        for c in moved:
+            was = self.marks[c.key][0] if c.key in self.marks else c
+            if was.state == "known" and not known:        # (its ✓ was read since: what it is without it)
+                read = self.detail["read"]
+                was = was._replace(state=jlpt.state(c.key, read.counts, lambda _key: False, read.aside))
+            self.marks[c.key] = (was, known)
+            self.pinned.add(c.key)
+            (self.grid.known_now.add if known else self.grid.known_now.discard)(c.key)
+            names.update(self._levels_of(c.key))
+        if again:
+            self.level_made = (None, {})
+        for name in names:
+            self._made(name)[2].clear()                   # (the groups' heads count the marks)
             self._count_level(name)
         self.bars.set_levels(self.levels, self.level)
         if self.view == "words":
             self._draw_words(keep=True)
         for beside in self._besides():
-            beside.grid.update_key(key)
+            for c in moved:
+                beside.grid.update_key(c.key)
         self.page.levels_marked(self.levels)
 
     def _draw_words(self, keep=False):

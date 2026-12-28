@@ -11,10 +11,13 @@ pytest.importorskip("PyQt6")
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 
-from app import path_utils, run_args
+from app import jlpt, path_utils, run_args
 from app.qt import bridge, shell, strings
-from app.services import grammar_marks, journey
+from app.services import grammar_marks, journey, stats, word_marks
 from tests.qt.conftest import wait_until
+from tests.qt.test_stats_page import _settle, main  # noqa: F401  (the main window fixture)
+from tests.qt.test_yardstick_loanwords import library  # noqa: F401  (a real episode in a real token store)
+from tests.qt.test_yardstick_stats import _grammar_table
 from tests.test_journey_stones import _library
 from tests.test_journey_stones_quiet import _argv, _the_childs_token_store  # noqa: F401  (an autouse fixture)
 
@@ -151,3 +154,182 @@ def test_what_holds_the_list_after_a_check_is_said(battery, enabled, rest, want,
     finally:
         keeper.close()
     assert keeper.owed() is None
+
+
+def test_a_mark_during_any_run_is_said_until_its_list_is_in(monkeypatch):
+    # Why: ✓ pressed while a Generate already ran: the bar said nothing until that run's rest was over
+    monkeypatch.setattr(journey, "FIRST_LOOK_S", 0.01)
+    controller = _Controller()
+    keeper = journey.JourneyKeeper(controller, "ja", settings=lambda: {"journey_settle_s": 3}, battery=lambda: False,
+                                   enabled=lambda: True, pending=lambda: True)
+    try:
+        controller.now = "running"
+        keeper.changed("marked")
+        assert keeper.owed() == ("running", 0)
+        controller.now = "queued"
+        assert keeper.owed() is None, "waiting its turn, or for a paused circle: the job's own line says for what"
+        controller.now = "current"
+        assert keeper.owed() == ("soon", 0)
+    finally:
+        keeper.close()
+
+
+@pytest.fixture
+def section(main, library, monkeypatch):
+    monkeypatch.setattr(grammar_marks, "_UNDO", {})
+    toasts = []
+    monkeypatch.setattr(main.toasts, "show", lambda message, undo=None, **_k: toasts.append((message, undo)))
+    _grammar_table(["HighPriority/episode.srt", 3, "明日から毎朝走ることにした。"])
+    main.show_tab("stats")
+    page = main.stats_page
+    assert wait_until(lambda: page.figures is not None and page.figures.get("jlpt"), 15)
+    page.open_section("jlpt")
+    s = page.sections["jlpt"]
+    s.set_level("N5")
+    assert wait_until(lambda: s.detail is not None and s.detail.get("read") and s.grid.cells, 10)
+    _settle(page)
+    s.toasts = toasts
+    return s
+
+
+def _cell(section, level, word, reading):
+    return next(c for c in section._made(level)[0] if (c.word, c.reading) == (word, reading))
+
+
+def _all_words(section, level="N5"):
+    section.set_level(level)
+    if section.filter is not None:
+        section._filtered(section.filter)                   # (the lit chip again: every word)
+    if section.filter is not None:
+        section._filtered(None)
+
+
+def test_a_check_counts_the_spellings_other_reading_as_the_next_read_will(main, section):
+    # Why: 明日 あした marked: its bar moved by one, then a second later あす's level moved too, by itself
+    page, was = main.stats_page, _tile(main.stats_page)
+    _all_words(section)
+    cell = _cell(section, "N5", "明日", "あした")
+    other = _cell(section, "N4", "明日", "あす")
+    _press(section, section.beside, cell)
+    now = _tile(page)
+    assert now["N5"][2] == was["N5"][2] + 1 and now["N4"][2] == was["N4"][2] + 1 and other.key in section.grid.known_now
+    reads = page.reads
+    assert wait_until(lambda: page.reads == reads + 1 and page.landed == page.reads, 15)
+    assert _tile(page) == now, "the read says what the press said"
+    stale = section.detail
+    section.load()                                          # a read with the ✓ in it, the marks let go: then Undo
+    assert wait_until(lambda: section.detail is not stale, 10)
+    section.set_level("N4")
+    stale = section.detail
+    section.load()
+    assert wait_until(lambda: section.detail is not stale and not section.marks, 10)
+    section.toasts[0][1]()
+    assert wait_until(lambda: _tile(page) == was, 10), "both back as they were"
+    assert _cell(section, "N4", "明日", "あす").state == other.state
+    _settle(page)
+    assert wait_until(lambda: not page._follow.isActive() and page.landed == page.reads, 10) and _tile(page) == was
+
+
+def test_the_hundredth_check_makes_no_level_again(section, monkeypatch):
+    # Why: every ✓ made its levels again and looked each earlier one up in the whole table: a burst grew slower
+    _all_words(section, "N1")
+    cells = [c for c in section.grid.cells if c.state != "known"][:100]
+    assert len(cells) == 100
+    made = []
+    monkeypatch.setattr(jlpt, "in_order", lambda c, real=jlpt.in_order: (made.append(1), real(c))[1])
+    monkeypatch.setattr(jlpt, "words", lambda: pytest.fail("the whole table read under a ✓"))
+    was = _level(section)
+    for cell in cells:
+        section._mark(cell, True)
+    assert _level(section)[2] >= was[2] + 100 and len(made) <= len(jlpt.LEVELS), "each once at most"
+
+
+def _level(section):
+    return next(level for level in section.levels if level[0] == section.level)
+
+
+def test_a_failed_write_after_another_view_puts_every_number_back(main, section, monkeypatch):
+    # Why: the ✓'s place was let go by then: the word stood known in its list though nothing was written
+    page, was = main.stats_page, _tile(main.stats_page)
+    _all_words(section)
+    gate = []
+    monkeypatch.setattr(word_marks, "apply", lambda *_a, **_k: (wait_until(lambda: gate, 0) or _held(gate),
+                                                                word_marks.Marked(error="full"))[1])
+    cell = next(c for c in section.grid.cells if c.state == "absent")
+    _press(section, section.beside, cell)
+    assert _tile(page) != was
+    section._filtered("known")
+    assert cell.key in {c.key for c in section.grid.cells}
+    gate.append(1)
+    assert wait_until(lambda: _tile(page) == was, 10)
+    section._filtered("absent")
+    assert cell.key in {c.key for c in section.grid.cells} and not section.toasts
+
+
+def _held(gate):
+    import time
+    end = time.monotonic() + 10
+    while not gate and time.monotonic() < end:
+        time.sleep(0.01)
+
+
+def test_a_generates_figures_during_a_burst_keep_the_levels_as_pressed(main, section, monkeypatch):
+    # Why: a Generate begun before the ✓ lands with its own count: the number just pressed went back for a second
+    page = main.stats_page
+    _all_words(section)
+    old = dict(page.figures, known=dict(page.figures["known"] or {}, total=4321))
+    _press(section, section.beside, next(c for c in section.grid.cells if c.state == "absent"))
+    now = _tile(page)
+    page.follow()
+    monkeypatch.setattr(stats, "banked", lambda _language: dict(old))
+    page._banked("ja")
+    assert _tile(page) == now and page.figures["known"]["total"] == 4321
+    page._banked("zh")
+    assert page.figures["known"]["total"] == 4321
+
+
+def test_a_grammar_check_and_its_undo_read_no_library(main, section, monkeypatch):
+    from app.qt import stats_jlpt
+    monkeypatch.setattr(stats_jlpt, "_detail", lambda *_a, **_k: pytest.fail("the library read for a grammar ✓"))
+    section.set_view("grammar")
+    assert wait_until(lambda: section.g_list.rows_model.items, 5)
+    asked = section.asked
+    section._know("koto-ni-suru")
+    assert not section.g_list.rows_model.items and section.g_folds["met"][1].text().startswith("✓ Met  1"), "at once"
+    assert wait_until(lambda: section.toasts, 5) and grammar_marks.known("ja") == {"koto-ni-suru"}
+    section.toasts[0][1]()
+    assert wait_until(lambda: section.g_list.rows_model.items, 5) and grammar_marks.known("ja") == set()
+    monkeypatch.setattr(grammar_marks, "apply", lambda *_a, **_k: None)      # a write that failed
+    section._know("koto-ni-suru")
+    assert wait_until(lambda: section.g_list.rows_model.items, 5) and section.asked == asked
+
+
+@pytest.mark.parametrize("language, word", [("ja", "学校"), ("zh", "学校")])
+def test_a_word_marked_elsewhere_moves_the_known_total_and_a_paused_circle_is_said(qapp, monkeypatch, language, word):
+    # Why: the word card's ✓ (Chinese has no JLPT page) left an open Stats as it was; ス paused: the list never came
+    monkeypatch.setattr(run_args, "analyzer_args", lambda settings, language=None, **k: _argv(language))
+    monkeypatch.setattr(journey, "on_battery", lambda: False)
+    _library(language)
+    services, win = _open(qapp, {"target_language": language, "onboarding_completed": True, "setup_seen": "3.0",
+                                 "journey_settle_s": 1})
+    try:
+        assert wait_until(lambda: services.has_duties() and win.duties is not None, 20)
+        bridge.run_in_worker(services.generate)
+        assert wait_until(lambda: services.controller.state().state == "current", 180)
+        win.show_tab("stats")
+        page = win.stats_page
+        assert wait_until(lambda: page.figures and page.landed == page.reads and not page._follow.isActive(), 30)
+        assert page.board.tiles["jlpt"].isVisible() == (language == "ja")
+        was = (page.figures["known"] or {}).get("total") or 0
+        win.set_paused(frozenset({"surasura"}))
+        bridge.run_in_worker(services.mark_words, language, [(word, "known")])
+        assert wait_until(lambda: win.bar_line.full().startswith("✓ Your list updates"), 5), win.bar_line.full()
+        assert wait_until(lambda: ((page.figures["known"] or {}).get("total") or 0) == was + 1, 15), "one read after"
+        assert wait_until(lambda: "paused" in win.bar_line.full(), 20), win.bar_line.full()
+        assert wait_until(lambda: "✓" not in win.bar_line.full(), 2), "one of the two says it (the poll's beat)"
+        win.set_paused(frozenset())
+        assert wait_until(lambda: services.controller.state().state == "current" and not win.bar_line.full(), 90), \
+            win.bar_line.full()
+    finally:
+        win.close()
+        services.shutdown(2.0)

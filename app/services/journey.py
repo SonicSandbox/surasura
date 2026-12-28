@@ -439,7 +439,7 @@ class JourneyKeeper:
         with self._lock:
             if self._closed or not (self._marks or self._marks_run):
                 return None
-            mine, now = self._marks_run, time.monotonic()
+            now = time.monotonic()
             since, slow, settle, off = now - self._last_change, self._slow, self._settle, self._off
             rest = self._rest_until - max(now, self._last_change + settle)
         try:
@@ -447,7 +447,7 @@ class JourneyKeeper:
         except Exception:
             return None
         if state in IN_FLIGHT:
-            return ("running", 0) if mine and state == "running" else None
+            return ("running", 0) if state == "running" else None      # (another's run too: this list comes after it)
         if off:
             return ("off", 0) if since < OFF_SAID_S else None
         if rest > 30.0:

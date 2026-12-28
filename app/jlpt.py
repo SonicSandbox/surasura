@@ -47,6 +47,7 @@ Cell = namedtuple("Cell", "word reading key state uses first")
 Figures = namedtuple("Figures", "levels counts known aside marked", defaults=(frozenset(),))
 
 _WORDS = []
+_PLACES = []
 _LOCK = threading.Lock()
 
 
@@ -73,6 +74,21 @@ def apart_key(word):
 
 def is_apart(key):
     return len(key) == 3
+
+
+def places():
+    """({key: the levels that list it}, {spelling: its keys}), a word's own ✓ (`apart_key`) under its own three parts:
+    one word can be in two levels, and a spelling's readings (明日 あした, あす) are known together — the known words'
+    own rule (`_library`'s `known`: by the lemma). Worked out once a process; read it, never change it."""
+    if not _PLACES:
+        levels, keys = {}, {}
+        for word in words():
+            levels.setdefault(apart_key(word), set()).add(word.level)
+            if word.key is not None:
+                levels.setdefault(word.key, set()).add(word.level)
+                keys.setdefault(word.key[0], set()).add(word.key)
+        _PLACES.append((levels, keys))
+    return _PLACES[0]
 
 
 def _own_mark(word, known, marked):

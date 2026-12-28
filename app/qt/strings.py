@@ -879,10 +879,10 @@ PHASE_HOLDS = {
 # Sonic kept it) — the circle as the strip shows it: its mark, or a logo's name
 PAUSED_WAITS = "{what} · {circle} is paused · click it to resume"
 PAUSED_CIRCLE = {"arrivals": "届", "surasura": "ス", "miner": "Anki Miner", "junban": "順", "anki": "Anki"}
-# STATS-FOLLOW (PROVISIONAL words): after a ✓ by hand, the bar's line until the list it changes is new
-LIST_OWED = {"soon": "✓ Your list follows in a moment", "battery": "✓ On battery: your list follows {n} s after your last ✓",
-             "rest": "✓ Your list follows in about {n} min", "running": "✓ Making your list new…",
-             "off": "✓ Automatic Generate is off: press Generate for your new list"}
+# STATS-FOLLOW: after a ✓ by hand, the bar's line until the list it changes is new
+LIST_OWED = {"soon": "✓ Your list updates in a moment", "battery": "✓ On battery: your list updates {n} s after your last ✓",
+             "rest": "✓ Your list updates in about {n} min", "running": "✓ Updating your list…",
+             "off": "✓ Automatic Generate is off: press Generate to update your list"}
 PAUSED_HELD = "paused"                              # a paused circle's job waiting at the gate: *Generating · paused*
 PAUSED_AT_START = "Paused: {names} · click a circle at the bottom left to resume"
 # A job's plain name in the hover, by its kind (else by its label) where the job's own label is a word for us

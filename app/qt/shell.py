@@ -3013,8 +3013,8 @@ class ShellWindow(QMainWindow):
         self._busy = bool(lines)
         self._paint_progress()
         bar = getattr(snap, "bar_lines", None)
-        self._status_line = " · ".join(lines if self._quit == "waiting" else
-                                       (*(lines if bar is None else bar), *([self._owed] if self._owed else ())))
+        self._status_line = " · ".join(lines if self._quit == "waiting" else          # (first: a job's line never cuts it off)
+                                       (*([self._owed] if self._owed else ()), *(lines if bar is None else bar)))
         if not (self._saying() or self._holds) or self._quit == "waiting":     # (a line said keeps the slot: `say`)
             self.bar_line.set_full(self._status_line)
         failure = snap.failure or ""

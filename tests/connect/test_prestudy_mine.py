@@ -241,7 +241,7 @@ def test_a_word_whose_line_another_word_took_is_looked_at_again_and_ends_with_it
     # why: 四肢 took the only line, then waited itself: no card holds that line, yet 台座 said "taken" for ever
     lines, both = {2: JA[2][:1]}, [SHISHI, DAIZA]
     rounds("ja", lines, both, both, [2])
-    assert _left("ja", [2], rounds.path) == {"四肢": L.LEFT_NOT_I1, "台座": pick.REASONS["line-taken"]}
+    assert _left("ja", [2], rounds.path) == {"四肢": L.LEFT_NOT_I1, "台座": L.LEFT_NOT_I1}, "no card has that line"
     with Ledger(rounds.path) as ledger:
         assert _needs(ledger, "ja", 2)[DAIZA] == [sentences.norm_line(JA[2][0])]
         assert _look(ledger, "ja", both, "s1") == [2], "no card is cut from that line"
@@ -251,6 +251,27 @@ def test_a_word_whose_line_another_word_took_is_looked_at_again_and_ends_with_it
         assert _look(ledger, "ja", both, "s2") == []
         assert _look(ledger, "ja", both, "s3", learned={SHISHI}) == [2]
     assert rounds("ja", lines, [DAIZA], both, [2]).anki.words() == ["台座"]
+
+
+@pytest.mark.parametrize("lang, line, words", [("ja", JA[2][0], [SHISHI, DAIZA]), ("zh", ZH[2][0], [DENGLONG, YESHI])])
+def test_a_first_library_with_no_card_never_says_another_word_has_the_lines_card(rounds, lang, line, words):
+    # why: with no card at all, most words of a first episode said *only in lines another word's card already has*:
+    # the line had gone to a word that got no card itself, for the line holds two new words
+    rounds(lang, {2: [line]}, words, words, [2], order="priority", reorder=False)
+    left = _left(lang, [2], rounds.path)
+    assert set(left.values()) <= {L.LEFT_NOT_I1}, left
+
+
+def test_a_line_a_card_of_this_very_job_holds_is_said_to_be_that_cards(rounds):
+    # why: the other side: 台座's card is made from the line and shows the next one, 亀裂's only line
+    lines = {2: ["古い台座がある。"]}
+    with Ledger(rounds.path) as ledger:
+        said = [{"word": "亀裂", "reading": "キレツ", "why": pick.REASONS["line-taken"],
+                 "needs": [sentences.norm_line(lines[2][0])]}]
+        sent = [{"word": "台座", "reading": "ダイザ", "line_text": lines[2][0]}]
+        assert runner._taken_by_none(ledger, "ja", [dict(w) for w in said], sent) == said
+        (told,) = runner._taken_by_none(ledger, "ja", [dict(w) for w in said], [])
+        assert (told["why"], told["needs"]) == (L.LEFT_NOT_I1, said[0]["needs"]), "what it waits for stands"
 
 
 def test_a_line_a_card_still_holds_stays_taken_until_that_card_is_gone(rounds):

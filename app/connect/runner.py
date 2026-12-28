@@ -2169,7 +2169,7 @@ def _pick(steps, ledger, lang, job, record=True):
         picked["sources"] = sources                 # Kantan-SD 6: the other episodes its words' lines are cut from
     if mode != _ALLOWED:
         picked[SPOILERS] = mode                     # SPOILER-FALLBACK s6: the mode it was picked for (`_spoilers_moved`)
-    left = _left_out(got, declined, outcomes, skipped, best)
+    left = _taken_by_none(ledger, lang, _left_out(got, declined, outcomes, skipped, best), words)
     if left:
         picked["left"] = left                       # Kantan-MA: why a word of it gets no card (`ledger.left_of`)
     held = [[w.get("word"), w.get("reading")] for w in got.get("not_offered") or ()
@@ -2639,6 +2639,22 @@ def _left_out(got, declined, outcomes, skipped, elsewhere=()):
                 "why": w.get("why") or (LEFT_WAITS if w.get("waits") else LEFT_ELSEWHERE),
                 **_needs(w)} for w in elsewhere)
     return out
+
+
+def _taken_by_none(ledger, lang, left, words):
+    """TAKEN-WORDS: a word of `left` kept from its lines for another word's card (`line-taken`) where no card holds one
+    of them — none of `words`, the cards this job makes, and none made before: the other word waits itself, its line
+    holding more new words than one. So this one says what is true of it, that each of its lines holds another new word
+    (PROVISIONAL). What it waits for stands: `level.relook` looks at it again. -> `left`"""
+    from app.connect.ledger import LEFT_LINE_TAKEN, LEFT_NOT_I1
+    taken = [w for w in left if w.get("why") == LEFT_LINE_TAKEN and w.get("needs")]
+    if taken:
+        from app.connect import sentences
+        held = {sentences.norm_line(w.get("line_text") or "") for w in words} | ledger.used_lines(lang)
+        for w in taken:
+            if not any(line in held for line in w["needs"] if isinstance(line, str)):
+                w["why"] = LEFT_NOT_I1
+    return left
 
 
 def _online(steps, lang, job):

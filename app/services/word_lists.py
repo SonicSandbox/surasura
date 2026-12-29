@@ -766,16 +766,15 @@ def words_in(text, language, kind="ignore"):
 
 
 def _known(language, user_files, script):
-    """(known (lemma, reading)s, known lemmas): the token store's cached normalization while KnownWord.json is
-    unchanged (read only, never written), else the tokenizer-free approximation the Rarity preview reads."""
+    """(known (lemma, reading)s, known lemmas) as the Rarity preview and Stats read them, tokenizer-free
+    (`token_index.preview_known`: read only, never written); no store, or one that can't be read: its spellings."""
     from app import token_index
-    known_file = os.path.join(user_files, "KnownWord.json")
     store = None
     try:
         store = token_index.open_reader(language)
-        cached = store.get_cached_known(token_index.known_signature(known_file, script)) if store else None
-        if cached is not None:
-            return cached
+        if store:
+            tuples, lemmas = token_index.preview_known(store, language, user_files, script)
+            return tuples or set(), lemmas
     except Exception:
         pass
     finally:

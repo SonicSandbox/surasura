@@ -17,6 +17,8 @@ PCT_ROLE = Qt.ItemDataRole.UserRole + 1
 SUB_ROLE = Qt.ItemDataRole.UserRole + 2
 IN_SIGHT = 6                    # rows in sight; the rest behind the fold
 OPEN_MOST = 14                  # opened, the table's height in rows (more scroll inside it)
+HEADS = tuple("\n".join(name.rsplit(" ", 1)) for name in strings.STATS_COLUMNS)      # each in two lines, so its column
+#                                 is no wider than its figures need: a title is read first and gives way last (KNOWN-KEPT)
 COLUMN_OF = {v: k for k, v in strings.STATS_SORT_BY.items()}      # an order -> its column's head
 FIRST_WAY = {"easiest": Qt.SortOrder.AscendingOrder}              # an order's own way (fewest new words first); the
 #                                                                   rest the most first
@@ -266,7 +268,7 @@ class MediaSection(Slab):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setColumnCount(len(strings.STATS_COLUMNS))
-        self.table.setHeaderLabels(list(strings.STATS_COLUMNS))
+        self.table.setHeaderLabels(list(HEADS))
         self.table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         header = self.table.header()
@@ -310,11 +312,16 @@ class MediaSection(Slab):
             self._fill()
 
     def _widths(self):
-        fm = self.table.header().fontMetrics()
-        self.table.setColumnWidth(1, px(124))
-        for col in (2, 3, 4):                             # each as wide as its heading (its figures are shorter)
-            self.table.setColumnWidth(col, max(fm.horizontalAdvance(strings.STATS_COLUMNS[col]) + px(26),
-                                               fm.horizontalAdvance("00.0 / video") + px(18)))
+        """The figures' columns, each as wide as its heading or its longest figure (*next: 12 to learn* under one); the
+        title takes all the rest."""
+        self.table.ensurePolished()
+        self.table.header().ensurePolished()
+        head, cell = self.table.header().fontMetrics(), self.table.fontMetrics()
+        under = {self.table.topLevelItem(i).data(3, SUB_ROLE) or "" for i in range(self.table.topLevelItemCount())}
+        for col, (figures, room) in enumerate((({"100 %"}, 56), ({"100 %"}, 18), ({"00.0 / video"} | under, 18),
+                                               ({"≈ 000.0"}, 18)), 1):                        # (56: the bar beside it)
+            self.table.setColumnWidth(col, max(max(cell.horizontalAdvance(x) for x in figures) + px(room),
+                                               max(head.horizontalAdvance(x) for x in HEADS[col].split("\n")) + px(26)))
 
     def _build_detail(self):
         w = _Cut(self)
@@ -453,6 +460,7 @@ class MediaSection(Slab):
             items = [self._item(r) for r in rows_]
             self.table.addTopLevelItems(items)
             self.table.blockSignals(False)
+            self._widths()
         self._height(len(rows_))
         show(self.table, self.shown)
         set_text(self.empty, strings.STATS_NOTHING_MATCHES if self.rows else strings.STATS_NO_TITLES)

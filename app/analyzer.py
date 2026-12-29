@@ -4357,6 +4357,22 @@ def _known_term(term):
     cut = _sanitize_term(term)
     return term.strip() if _JA_TARGET_RE.search(term.strip()[len(cut) + 1:]) else cut
 
+
+def known_term(term, said_by, japanese):
+    """A KnownWord.json dictForm as every read of the known words takes it: (the term as it is read, its key in
+    `Store.known_terms`, the term as `said_by` spells it, its studied kana cards' sentences or None). `said_by`:
+    `token_index.kana_sentences` ({} for Chinese). One rule for `load_known_words`, which keeps the readings, and a
+    look without a tokenizer, which finds them again (`token_index.preview_known`)."""
+    if japanese:
+        term = _known_term(term)        # a gloss cut off; a sentence kept whole
+    said_as = unicodedata.normalize("NFKC", term).strip() if said_by and isinstance(term, str) else ""
+    said = said_by.get(said_as) if said_as else None
+    if not said:
+        return term, term, said_as, None
+    from app import anki_match          # (its sentences decide it too: they key it, with the rule's version)
+    return term, "\x00".join((term, f"kana-card-{anki_match.KANA_CARD_RULE}") + said), said_as, said
+
+
 # A speaker's label opening a known sentence (Host:当初は… , Learner：はい…; Connect's dialogue lines): a Latin name of
 # three letters or more and a colon. Its words are read without it (ENGINE_REVISION 74); the row keeps its text.
 # Two letters or fewer stay (Re:ゼロ is a title); so does a label with nothing in the language after it.
@@ -4848,15 +4864,8 @@ def load_known_words(json_path, tokenizer, terms=None, figure=None):
         is_known = (status == "KNOWN") or (has_card == 1)
         
         if is_known:
-            term = entry.get("dictForm", "")
-            if SANITIZE_JA:
-                term = _known_term(term)     # a gloss cut off; a sentence kept whole
-            
-            asked = term                    # (the term as the file gives it: the key, whatever it is read as)
-            said_as = unicodedata.normalize("NFKC", term).strip() if said_by and isinstance(term, str) else ""
-            said = said_by.get(said_as) if said_as else None
-            if said:                        # (its sentences decide it too: they key it, with the rule's version)
-                asked = "\x00".join((term, f"kana-card-{anki_match.KANA_CARD_RULE}") + said)
+            # `asked`: the term as the file gives it, the key, whatever it is read as
+            term, asked, said_as, said = known_term(entry.get("dictForm", ""), said_by, SANITIZE_JA)
             held = (met.get(asked) or before.get(asked)) if asked else None
             if term and held is None:
                 # Normalize using the same tokenizer: what this term gives, apart (the cache's)

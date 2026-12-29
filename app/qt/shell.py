@@ -328,13 +328,7 @@ class Services:
             return
         if getattr(self.gentle, "gentle", False):
             self._wake_connect()          # Haya-LD: its next step waited for this Generate (GENERATE_FIRST)
-        with self._list_lock:
-            owed, self._list_owed = self._list_owed, False
-            self._list_over = self.controller.state() if self.controller is not None else None
-            if outcome == "current":
-                from app.services import library_reader
-                self._list_key = library_reader.list_key()     # its own list: never followed a second time
-        if owed and outcome != "current":
+        if self._list_owed_at(outcome):
             self._follow_list()           # another program's came meanwhile, and this run made none
             return
         numbers = getattr(self.writer, "numbers", None)
@@ -355,6 +349,18 @@ class Services:
             self._coverage_moved(_run, outcome)
         except Exception as e:
             applog.log("shell", f"the moved Coverage % after a Generate: {e!r}")
+
+    def _list_owed_at(self, outcome):
+        """A run of the window's ended: its own list is kept as followed (never a second time). -> Whether another
+        program's came while it went and this run made none of its own: followed now."""
+        with self._list_lock:
+            owed, self._list_owed = self._list_owed, False
+            self._list_over = self.controller.state() if self.controller is not None else None
+            if outcome != "current":
+                return owed
+            from app.services import library_reader
+            self._list_key = library_reader.list_key()
+            return False
 
     def _list_made(self, key):
         """(The library reader's thread.) A finished list is on disk. The window's own runs are followed at their end

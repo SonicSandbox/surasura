@@ -633,7 +633,8 @@ def test_a_generates_end_reads_its_snapshots_again_after_a_move_read_them_too_ea
     def resync():
         raise RuntimeError("the numbers' re-read failed")          # (each step its own: the read still goes)
     numbers.resync = resync
-    services = NS(closing=threading.Event(), gentle=None, writer=NS(numbers=numbers))
+    services = NS(closing=threading.Event(), gentle=None, writer=NS(numbers=numbers),
+                  _list_owed_at=lambda _outcome: False)
     try:
         for ep, outcome in zip(store.ids("now")[:2], ("current", "failed")):
             numbers._read_growth()                              # the move's plan read: no snapshot yet

@@ -164,6 +164,18 @@ def test_a_burst_of_marks_parses_the_file_once_a_mark_and_unpacks_the_readings_o
     assert parsed.count("KnownWord.json") == 3 and len(unpacked) == 1
 
 
+def test_the_readings_a_look_keeps_are_out_of_the_collectors_sight(library, monkeypatch):
+    """Each read of Stats ends with a full collection, the window's thread waiting: 12,000 terms' sets were 9 ms of it."""
+    import gc
+    monkeypatch.setattr(ti, "_TERMS_READ", [None])
+    library.write(**{"雨": "KNOWN"})
+    library.look()
+    for _pass in range(3):                              # (a tuple goes out of sight one pass after what it holds)
+        gc.collect()
+    kept = ti._TERMS_READ[0][2]
+    assert kept and not [term for term, read in kept.items() if gc.is_tracked(read) or any(map(gc.is_tracked, read))]
+
+
 def test_a_jlpt_mark_lowers_no_level_and_undo_gives_every_level_back(tmp_path, monkeypatch):
     """The page of the fault: ✓ on 雨 (N5), automatic Generate off."""
     monkeypatch.setattr(analyzer, "SANITIZE_JA", True)

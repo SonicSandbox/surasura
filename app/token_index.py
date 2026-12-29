@@ -2528,13 +2528,17 @@ class Store:
             key, terms = self._unpacked_terms(raw) if raw else (None, {})
         except Exception:
             return {}
-        return terms if raw and key == self._terms_key(script, suffix) else {}
+        if not raw or key != self._terms_key(script, suffix):
+            return {}
+        return {term: (set(tuples), set(lemmas)) for term, (tuples, lemmas) in terms.items()}
 
     @staticmethod
     def _unpacked_terms(raw):
-        """(its key, the terms) of the per-term cache as `_known_terms_value` packed it."""
+        """(its key, {term: (its (lemma, reading)s, its lemmas)}) of the per-term cache as `_known_terms_value` packed
+        it. Tuples: a look keeps them (`kept_terms`), and Python's collector walks a set at each full collection, the
+        window's thread waiting (12,000 terms' sets: 9 ms), but a tuple of texts only once."""
         key, terms = json.loads(zlib.decompress(raw if isinstance(raw, bytes) else bytes.fromhex(raw)))
-        return key, {term: ({tuple(t) for t in tuples}, set(lemmas)) for term, tuples, lemmas in terms}
+        return key, {term: (tuple(map(tuple, tuples)), tuple(lemmas)) for term, tuples, lemmas in terms}
 
     def kept_terms(self, script="asis", suffix=None):
         """(`known_terms`, the packed value they came from) for a look (`preview_known`), unpacked again only when that

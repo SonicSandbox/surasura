@@ -187,9 +187,18 @@ def test_an_answer_cut_off_while_connect_runs_is_settled_at_its_next_look(led, t
     # why: Connect outlives the window: closed in that wait and opened again, the window finds the same Connect still
     # running, so its start alone would leave the card for another day
     (note,) = _deleted("ja", led)
-    runner.run({}, ["ja"], steps=FakeSteps(str(tmp_path), {"line": {"ja": [1]}, "queue": {"ja": [1]},
-                                                           "blocked": runner.ANKI_CLOSED}),
-               ledger=led, sleep=lambda _s: _cut(led, note, deleted.KNOWN), looks=2)
+    pauses = []
+
+    class Steps(FakeSteps):
+        def pick(self, lang, job, video):
+            raise runner.Wait(runner.ANKI_MINER_OPEN)       # a wait that may end while Connect runs: it pauses and looks
+
+    def pause(_seconds):
+        _cut(led, note, deleted.KNOWN)
+        pauses.append(_notes(_asked("ja", led)))
+    steps = Steps(str(tmp_path), {"line": {"ja": [77]}, "queue": {"ja": [77]}, "absent": ["junban"]})
+    runner.run({}, ["ja"], steps=steps, ledger=led, sleep=pause, looks=2)
+    assert pauses == [[]], "cut off between the two looks, once"
     assert _notes(_asked("ja", led)) == [note]
 
 

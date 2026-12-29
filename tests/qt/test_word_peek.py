@@ -282,13 +282,16 @@ def test_hover_w_r1_a_click_asks_for_the_words_again_even_with_the_rows_card_hel
 
 # --- Kotoba-K: Known / Ignore on the kept card ------------------------------------------------------------------- #
 class Marks:
-    """The window's writer for the card's marks (`PeekHost.mark` / `undo`, a worker's): records each call and answers
-    as `word_marks` would — or with `error`."""
+    """The window's writer for the card's marks (`PeekHost.mark` / `undo`: asked at the click, each answers the write its
+    queue runs): records each write and answers as `word_marks` would — or with `error`."""
 
     def __init__(self, error=None):
         self.calls, self.undos, self.error, self.undo_ids = [], 0, error, []
 
     def mark(self, marks):
+        return lambda: self.write(marks)
+
+    def write(self, marks):
         from app.services.word_marks import Marked
         self.calls.append(list(marks))
         if self.error:
@@ -296,10 +299,12 @@ class Marks:
         return Marked(done=[(w, None, m) for w, m in marks], undo_id=len(self.calls))
 
     def undo(self, undo_id=None):
-        from app.services.word_marks import Marked
-        self.undos += 1
-        self.undo_ids.append(undo_id)
-        return Marked(done=[("x", "known", None)])
+        def write():
+            from app.services.word_marks import Marked
+            self.undos += 1
+            self.undo_ids.append(undo_id)
+            return Marked(done=[("x", "known", None)])
+        return write
 
 
 def _kept_with_marks(peek, error=None):
@@ -405,12 +410,13 @@ def test_kotoba_k_two_quick_clicks_on_one_word_land_in_their_order(peek):
     win, card, marks, _said, _provider = _kept_with_marks(peek)
     import threading
     slow = threading.Event()
-    first = marks.mark
 
     def slow_mark(m):
-        if not marks.calls:
-            slow.wait(1.0)                                              # the first write takes its time
-        return first(m)
+        def write():
+            if not marks.calls:
+                slow.wait(1.0)                                          # the first write takes its time
+            return marks.write(m)
+        return write
     win.words.mark = slow_mark
     card.clicked(_pair(card, _word_item(card, "瓶"), "known"))
     card.clicked(_pair(card, _word_item(card, "瓶"), "known"))         # cleared at once, before the first answers
@@ -432,11 +438,11 @@ def test_kotoba_k_the_marks_follow_the_window_through_its_own_write(peek, monkey
                                     idle=lambda timeout=None: True)
     monkeypatch.setattr(win.services.writer, "numbers", numbers)
     word_lists._BACKED_UP.clear()
-    result = win._card_mark([("鉄砲", "ignore"), ("紳士", "known")])
+    result = win._card_mark([("鉄砲", "ignore"), ("紳士", "known")])()
     assert result.error is None and len(result.done) == 2
     assert word_marks.marks("ja").get("鉄砲") == "ignore" and word_marks.marks("ja").get("紳士") == "known"
     assert left and {"鉄砲", "紳士"} <= left[-1]
-    assert win._card_undo(result.undo_id).done and "紳士" not in word_marks.marks("ja")
+    assert win._card_undo(result.undo_id)().done and "紳士" not in word_marks.marks("ja")
     word_marks._UNDO.clear()
 
 
@@ -480,7 +486,7 @@ def _kept_in_anki(peek, words=ANKI_JA, new=NEW, states=None, error=None):
 
     def read(ws):
         asked.append(list(ws))
-        return dict(states or {})
+        return lambda: dict(states or {})
     win.words.states, win.words.toast = (read if states is not None else None), toasts
     win, card, marks, said, provider = _kept_with_marks(peek, error)
     return win, card, marks, said, toasts, asked

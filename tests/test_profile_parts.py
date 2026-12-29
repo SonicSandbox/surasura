@@ -68,6 +68,7 @@ CALL_SITES = {
     "app/own_dicts.py": 1,            # JOURNEY-SPEED: the page's memo, journey/own-<lang>.json (PARTS: install, moves)
     "app/services/guide.py": 1,       # the feature guide's guide.json (PARTS: install, moves with Start over)
     "app/services/hato_update.py": 1,  # Hato-UP: hato_update.json (PARTS: install, stays)
+    "app/services/hand_marks.py": 1,   # MARKS-HOLD: window_marks_<lang>.json (PARTS: window_pending)
     "app/services/journey.py": 1,
     "app/services/library_reader.py": 1,
     "app/services/moves.py": 1,

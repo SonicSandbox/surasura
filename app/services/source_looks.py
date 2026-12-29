@@ -285,6 +285,7 @@ class SourceLooks:
         self._reachable = {}                          # root id -> the last look's answer (this run)
         self._gone = {}                               # T6: root id -> the last look found it GONE (not away)
         self._moved = 0                               # row 55 IK-1: files a look moved, since the last summary
+        self._books_paired = 0                        # NEEDS-LATE: audiobooks a look laid beside their book, the same
         self._reset_told = False                      # a fresh library a kill left unfinished: said once a run (LF-11)
         self.looks = 0                                # looks run (tests)
         no_subs.open_round(language)                  # SUBS-ASK: what an earlier run didn't finish is looked for
@@ -860,6 +861,7 @@ class SourceLooks:
             self._reachable[row["id"]] = bool(result.get("reachable"))
             self._gone[row["id"]] = not result.get("reachable") and bool(result.get("gone"))
             self._moved += sum(result.get(k) or 0 for k in ("paired", "attached"))     # row 55 IK-1
+            self._books_paired += result.get("books_paired") or 0
         return result
 
     def _rules_now(self):
@@ -1278,6 +1280,7 @@ class SourceLooks:
             return False
         summary = dict(totals, language=self.language)
         summary["moved"], self._moved = self._moved, 0
+        summary["books_paired"], self._books_paired = self._books_paired, 0
         summary["sources"] = [dict(r, reachable=self._reachable.get(r["id"]),
                                    gone=self._reachable.get(r["id"]) is False and self._gone.get(r["id"], False),
                                    looked=r["id"] in self._looked)

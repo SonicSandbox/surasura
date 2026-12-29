@@ -159,7 +159,7 @@ def _empty(lang):
             "shelf": {"on_shelf": 0, "runs": [], "swap_ins": 0}, "made_today": 0, "updating": False, "failed": [],
             "nothing": [], "waits": [], "tidied": None, "tidy_unsaved": None,
             "deleted": {"asked": [], "known": 0, "ignored": 0, "old": []},
-            "swaps": {"made": [], "waits": []}}
+            "swaps": {"made": [], "waits": []}, "gap": None, "spoilers": None}
 
 
 def read(languages=None, words=False, path=None):
@@ -292,6 +292,11 @@ def _language(conn, lang, is_running, words):
     rec["deleted"] = deleted.status_of(conn, lang)  # Kyou-DW: the cards you deleted, asked why; the old deletes, once
     from app.connect import swap
     rec["swaps"] = swap.status_of(conn, lang)   # Kantan-SL: the newest swaps to undo, the ones with no other line
+    # NEEDS-LATE: *Needs you*'s two questions the record didn't hold, by their id (`feed.asks_of`: the page looks again)
+    rec["gap"] = conn.execute("SELECT MAX(id) FROM gaps WHERE language = ?", (lang,)).fetchone()[0] \
+        if _has(conn, "gaps") else None
+    from app.connect import spoiler_offer
+    rec["spoilers"] = (spoiler_offer.offer(lang, conn) or {}).get("id")
     # F9 (P4.1 row 4.1.7): Connect's own Generate under way — only while Connect runs (a mark a crash left says nothing)
     rec["updating"] = bool(is_running and (conn.execute("SELECT value FROM meta WHERE key = ?",
                                                          (f"generating:{lang}",)).fetchone() or [None])[0])

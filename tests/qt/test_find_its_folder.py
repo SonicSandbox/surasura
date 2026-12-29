@@ -150,3 +150,20 @@ def test_an_episode_the_play_look_found_moved_offers_find_its_folder_without_con
     from app.qt import windows                          # folder, never the program's own, "")
     assert win.mine.find_folder(row.episodes[0]._replace(moved=None)) is False
     assert asked == [windows.content_folder()]
+
+
+@pytest.mark.parametrize("reading, started", [(None, 1), ("files", 0)])
+def test_an_audiobook_a_look_laid_beside_its_book_starts_connect(window, monkeypatch, reading, started):
+    """NEEDS-LATE: the pair is no placement and no ask, so nothing started Connect for it, and its question came at the
+    next start. Never for a look that paired none, nor on top of an update's re-read (its end starts Connect)."""
+    from app.services import gentle
+    _seed, win = window(source_looks.SourceLooks(_library()[0], "ja", kind=lambda _p: "network"))
+    called = []
+    monkeypatch.setattr(kick, "kick", lambda settings, videos=False: called.append(videos))
+    monkeypatch.setattr(gentle, "rereading", lambda: reading)
+    win._sources_looked({"sources": [], "books_paired": 0, "language": win.language})
+    win._sources_looked({"sources": [], "books_paired": 2, "language": win.language})
+    if started:
+        assert wait_until(lambda: called, 5)
+    wait_until(lambda: len(called) > started, 0.4)
+    assert called == [False] * started, "a plain kick: the jobs parked on a video stay parked"

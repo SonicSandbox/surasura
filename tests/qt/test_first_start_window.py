@@ -19,6 +19,7 @@ from app.services import jobs as J
 from app.services.jobs import JobRegistry
 from app.services.status import StatusService
 from tests.qt.test_boot_first import _view, wait_until
+from tests.qt.test_current import _settings
 from tests.qt.test_jobs_bar import FakeAutomation, FakeChores, FakeController, FakeUpdates, QuietReader, set_up
 
 
@@ -380,3 +381,54 @@ def test_paused_at_the_last_close_the_slab_says_so_from_its_first_frame(qapp, tm
         assert w.win.ready_screen.resume_button.isVisible()
     finally:
         w.close()
+
+
+# --- NEEDS-LATE: the slab whole at the window's smallest size --------------------------------------------------------- #
+def _cut(slab):
+    """What the slab's height took from its parts: {part: (its height, the height it needs)}."""
+    parts = {"title": slab.title, "stones": slab.stones, "well": slab.bar, "words": slab.words, "resume": slab.resume_button,
+             "help": slab.help, "settings": slab.settings_button, "anyway": slab.anyway_button, "chip": slab.chips[0],
+             "percent": slab.percent}
+    return {k: (w.height(), w.sizeHint().height()) for k, w in parts.items()
+            if w.isVisible() and w.height() < w.sizeHint().height()}
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+@pytest.mark.parametrize("size", ["S", "M", "L"])
+def test_nothing_on_the_slab_is_cut_at_the_smallest_window_whatever_it_shows(qapp, tmp_path, fast, language, size):
+    """Why (WALK-23, R3): with *Resume* shown the title lost its letters' feet and the stones their names. The window at
+    its own minimum, every text size: resting, paused (reading, making the list), and with the two figures."""
+    from app import theme
+    from app.qt import style
+    from app.services import phase as P
+    was = style.current()
+    _settings(target_language=language, text_size=size)
+    w = World(qapp, language, tmp_path)
+    try:
+        assert style.current()[1:3] == (size, language)
+        w.win.resize(*theme.WINDOW_MIN)
+        slab = w.win.ready_screen
+        seen = {}
+
+        def look(name):
+            for _ in range(5):
+                QApplication.processEvents()
+            w.win.grab().save(str(tmp_path / f"slab-{size}-{language}-{name.replace(', ', '-').replace(' ', '-')}.png"))
+            seen[name] = _cut(slab)
+        look("resting")
+        slab.show_stage(getting_ready.FILES, (500, 2000))
+        w.win.set_paused({P.SURASURA})
+        assert slab.resume_button.isVisible()
+        look("paused, reading")
+        slab.show_stage(getting_ready.LIST)
+        look("paused, the list")
+        w.win.set_paused(set())
+        slab.told = 180.0
+        slab.show_stage(getting_ready.FILES, (500, 2000))
+        assert slab.figures.isVisible()
+        look("the figures")
+        print("SLAB", size, slab.height(), slab.minimumSizeHint().height(), w.win.size())
+        assert seen == dict.fromkeys(seen, {})
+    finally:
+        w.close()
+        style.apply(qapp, *was)

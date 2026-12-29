@@ -160,9 +160,12 @@ def _send_heartbeat_thread(status, respect_optout=True):
 
     # Check Opt-Out Setting
     try:
-        settings = settings_manager.load_settings()
+        from app.services import settings as settings_service
+        settings = settings_service._read()     # a file another program holds closed is waited for a moment
         telemetry_on = settings.get("telemetry_enabled", True)
         language = settings.get("target_language", "ja")
+    except settings_manager.SettingsError:
+        telemetry_on = False                    # closed still: the learner's choice isn't known, so it counts as a no
     except Exception:
         pass # proceed if settings fail to load (default is enabled)
 

@@ -650,7 +650,7 @@ class TestSettings(JunbanGuiTestCase):
         with mock.patch("app.settings_manager.load_settings",
                         return_value={"junban_scope": "deck", "junban_deck": "",
                                       "junban_chunk_size": 150, "target_language": "ja"}), \
-             mock.patch("app.settings_manager.save_settings", side_effect=saved.update):
+             mock.patch("app.settings_manager.save_settings", side_effect=lambda s, **_kw: saved.update(s) or True):
             panel = self._panel()
             panel.scope.set("all")
             panel._on_scope_changed()
@@ -706,7 +706,7 @@ class TestCardsNotOnTheList(JunbanGuiTestCase):
         saved = {}
         loaded = dict(_DEFAULTS, junban_chunk_size=150, target_language="ja")
         with mock.patch("app.settings_manager.load_settings", return_value=loaded), \
-             mock.patch("app.settings_manager.save_settings", side_effect=saved.update):
+             mock.patch("app.settings_manager.save_settings", side_effect=lambda s, **_kw: saved.update(s) or True):
             panel = self._panel()
             self._previewed(panel)
             before = panel._scope_key()
@@ -910,7 +910,7 @@ class TestTouchupPanel(JunbanGuiTestCase):
         saved = {}
         loaded = dict(_DEFAULTS, junban_chunk_size=150, target_language="ja")
         with mock.patch("app.settings_manager.load_settings", return_value=loaded), \
-             mock.patch("app.settings_manager.save_settings", side_effect=saved.update):
+             mock.patch("app.settings_manager.save_settings", side_effect=lambda s, **_kw: saved.update(s) or True):
             panel = self._panel()
             panel.freqsort_on.set(True)
             panel.freq_field.set("Frequency")
@@ -1054,7 +1054,7 @@ class TestOrderAndMarkers(JunbanGuiTestCase):
         saved = {}
         loaded = dict(_DEFAULTS, junban_chunk_size=150, target_language="ja")
         with mock.patch("app.settings_manager.load_settings", return_value=loaded), \
-             mock.patch("app.settings_manager.save_settings", side_effect=saved.update):
+             mock.patch("app.settings_manager.save_settings", side_effect=lambda s, **_kw: saved.update(s) or True):
             panel = self._panel()
             panel.order.set("priority")
             panel.only_markers["reading"].set(True)
@@ -1092,7 +1092,7 @@ class TestOrderAndMarkers(JunbanGuiTestCase):
         saved = {}
         loaded = dict(_DEFAULTS, junban_chunk_size=150, target_language="ja")
         with mock.patch("app.settings_manager.load_settings", return_value=loaded), \
-             mock.patch("app.settings_manager.save_settings", side_effect=saved.update):
+             mock.patch("app.settings_manager.save_settings", side_effect=lambda s, **_kw: saved.update(s) or True):
             panel = self._panel()
             self._previewed(panel)
             before = panel._scope_key()
@@ -1110,7 +1110,7 @@ class TestOrderAndMarkers(JunbanGuiTestCase):
         saved = {}
         loaded = dict(_DEFAULTS, junban_chunk_size=150, target_language="ja")
         with mock.patch("app.settings_manager.load_settings", return_value=loaded), \
-             mock.patch("app.settings_manager.save_settings", side_effect=saved.update):
+             mock.patch("app.settings_manager.save_settings", side_effect=lambda s, **_kw: saved.update(s) or True):
             panel = self._panel()
             self._previewed(panel)
             self.assertEqual(self._state(panel.btn_reorder), "normal")
@@ -1529,7 +1529,7 @@ class TestDeselectingARow(JunbanGuiTestCase):
         with mock.patch("app.settings_manager.load_settings",
                         return_value={"junban_scope": "deck", "junban_deck": "TheBank",
                                       "junban_chunk_size": 150, "target_language": "ja"}), \
-             mock.patch("app.settings_manager.save_settings", side_effect=saved.update):
+             mock.patch("app.settings_manager.save_settings", side_effect=lambda s, **_kw: saved.update(s) or True):
             panel = self._panel()
             stats = _real_stats()
             self._previewed(panel, stats)
@@ -1930,7 +1930,7 @@ class TestReadyFirst(JunbanGuiTestCase):
         saved = {}
         loaded = dict(_DEFAULTS, junban_chunk_size=150, target_language="ja")
         with mock.patch("app.settings_manager.load_settings", return_value=loaded), \
-             mock.patch("app.settings_manager.save_settings", side_effect=saved.update):
+             mock.patch("app.settings_manager.save_settings", side_effect=lambda s, **_kw: saved.update(s) or True):
             panel = self._panel()
             self._previewed(panel)
             before = panel._scope_key()
@@ -1972,7 +1972,7 @@ class TestYourCards(JunbanGuiTestCase):
         saved = {}
         loaded = dict(_DEFAULTS, target_language="ja", connect_enabled=True, junban_chunk_size=150)
         with mock.patch("app.settings_manager.load_settings", return_value=loaded), \
-             mock.patch("app.settings_manager.save_settings", side_effect=saved.update):
+             mock.patch("app.settings_manager.save_settings", side_effect=lambda s, **_kw: saved.update(s) or True):
             panel = self._panel()
             self.assertEqual((panel.own_tag.get(), panel.order_all.get()), ("", False))
             self._previewed(panel)

@@ -1982,6 +1982,8 @@ class ShellWindow(QMainWindow):
         self.state_file = state_file or state_path()
         settings = services.settings.get()
         self.language = settings.get("target_language") or "ja"
+        if getattr(services.settings, "started_unread", False) is True:      # (its library's: the file may have opened
+            self.language = getattr(services, "language", None) or self.language     # since; `_follow_late_settings`)
         self._first_painted = False
         from app.qt import stones                             # W3.1a S1: no stones' sheet built before the first frame
         self._stones_hold = object()
@@ -2126,6 +2128,7 @@ class ShellWindow(QMainWindow):
         motion.clock().mode.set_setting(settings.get("app_motion"))
         motion.install_mode_filter(QApplication.instance())
         self.bridge.settings_written.connect(self._settings_written)
+        self.bridge.settings_held.connect(self._settings_held)
         self.piyo_phone = None                        # Piyo on the phone (`start_phone`), once the window has painted
         self.toasts = toast.ToastHost(central)
         self.toasts.why_asked = self._why_asked           # help cards: a toast's *Why?* opens its card, the cause on top
@@ -2296,6 +2299,7 @@ class ShellWindow(QMainWindow):
 
         # --- W3.5: the dashboard's duties: their controls arrive with them (given: now; else `start_duties`) ------- #
         self._duties_asked = False
+        self._waits_for_settings = False              # settings.json closed since the start: the duties wait for it
         # Haya-LD: the boot's watch (`_arm_boot`): the duties start, and background work goes, only once it booted
         self.boot_gate = not os.environ.get("SURASURA_NO_UI_TIMERS")
         self._after_boot, self._boot_armed, self._boot_view_seen, self._framed = [], False, False, False
@@ -3650,6 +3654,34 @@ class ShellWindow(QMainWindow):
         if listed == 0 and needs.isChecked():
             self.show_tab("current")
 
+    def _settings_held(self, held):
+        """The changes can't be written (as while another program holds settings.json): said until they are."""
+        if held:
+            unread = getattr(self.services.settings, "unread", False) is True
+            self.say(strings.SETTINGS_UNREAD if unread else strings.SETTINGS_HELD, hold="settings")
+        else:
+            self.unsay("settings")
+
+    def _settings_read_at_last(self):
+        """settings.json, closed since the start, is read: what waited for it starts (`start_duties`)."""
+        self._waits_for_settings = False
+        self.start_duties()
+        self._start_looks()
+
+    def _follow_late_settings(self):
+        """SETTINGS-KEEP: settings.json was closed as Surasura started and is read now: what the window and its services
+        made from the defaults follows it — the circles paused, the text size, the score, *Spoilers*, the library."""
+        from app import settings_manager
+        s = self.services.settings.get()
+        self.services.paused = settings_manager.paused(s)
+        self.phase.set_paused(self.services.paused)
+        if s.get("text_size") in theme.TEXT_SIZES and s.get("text_size") != style.current()[1]:
+            self._apply_look(s.get("text_size"))
+        self.score_changed(s.get("known_score"))
+        self.spoilers_changed(s)
+        self.services.language = s.get("target_language") or "ja"      # (the duties, made next, are for it)
+        self._ask_language(self.services.language, self._library_switched)                 # (nothing when it is open)
+
     def _settings_written(self, keys):
         if "app_motion" in keys:
             motion.clock().mode.set_setting(self.services.settings.get().get("app_motion"))
@@ -3680,6 +3712,8 @@ class ShellWindow(QMainWindow):
                 self._read_d29()                        # the dot's tooltip follows D29
         elif "target_language" in keys:                 # --- W3.2 P0: before the duties, the library follows alone
             self._ask_language(self.services.settings.get().get("target_language") or "ja", self._library_switched)
+        if self._waits_for_settings and not self.services.settings.unread:
+            self._settings_read_at_last()
 
     def _read_d29(self):
         """D29 for the dot, read on a worker (the settings service's lock and copy stay off this thread); the dot
@@ -3742,7 +3776,14 @@ class ShellWindow(QMainWindow):
         controls attached, then started on a worker. Once."""
         if self._duties_asked:
             return
+        settings = self.services.settings
+        if getattr(settings, "unread", False) is True:         # SETTINGS-KEEP: no setup over a finished profile, nothing
+            self._waits_for_settings = True                    # by itself on the defaults: once the file is read
+            self._settings_held(True)
+            return
         self._duties_asked = True
+        if getattr(settings, "started_unread", False) is True:
+            self._follow_late_settings()
         if not os.environ.get("SURASURA_NO_UI_TIMERS"):
             self.held.start()                              # FREEZE-MEASURE: holds counted from the first frame on
         self._words_anki()                                 # Hover-W: Anki's standing read once, after the first paint
@@ -5195,12 +5236,16 @@ class ShellWindow(QMainWindow):
         """Settings › App › Text size (W3.3 calls it): saved through the settings service, and applied at once
         (LIVE_LOOK) — else *Restart to apply* in the bar. One theme in 3.0 (RS-1): no theme to pick (themes, 3.1).
         -> the milliseconds the switch took, or None."""
-        theme_name, current_size, language = style.current()
+        current_size = style.current()[1]
         text_size = text_size if text_size in theme.TEXT_SIZES else current_size
         self.services.settings.set({"text_size": text_size})
         if not LIVE_LOOK:
             self.say(strings.RESTART_TO_APPLY)
             return None
+        return self._apply_look(text_size)
+
+    def _apply_look(self, text_size):
+        theme_name, _size, language = style.current()
         ms = style.apply(QApplication.instance(), theme_name, text_size, language)
         titlebar.apply(self, theme_name)
         self._apply_sizes()
@@ -5261,7 +5306,8 @@ class ShellWindow(QMainWindow):
             if opener is not None:
                 from app.services.source_looks import SourceLooks
                 settings = self.services.settings
-                looks = SourceLooks(opener, self.language, rules=lambda: settings.get().get("placing_rules"))
+                language = getattr(writer, "language", None) or self.language     # (a switch on its way: the library's)
+                looks = SourceLooks(opener, language, rules=lambda: settings.get().get("placing_rules"))
         old, self.looks = self.looks, looks
         if old is not None and old is not looks:
             old.close()
@@ -5524,7 +5570,8 @@ class ShellWindow(QMainWindow):
         # need goes ahead of it). The boot's watch is armed by the duties' start (`start_duties`, main's first slot on
         # `first_frame`, emitted above); a window opened without it scans at once, as before
         qcovers.release(self._stones_hold)
-        if self._framed:
+        framed = self._framed or self._waits_for_settings       # (closed settings: both wait for the duties' start)
+        if framed:
             self._when_booted(self.scan_covers)
             if self.boot_gate:
                 self._when_booted(self._warm_settings)         # SETTINGS-OPEN 2: Settings' first open made lighter
@@ -5533,11 +5580,12 @@ class ShellWindow(QMainWindow):
         # YT-DOOR: the doors' modules looked for (+ Add's *YouTube or bilibili…* reads them). Only Settings, the Anki
         # window and setup asked before: a start on another tab left the entry out until one of them was opened.
         from app.qt import windows
-        if self._framed:
+        if framed:
             self._when_booted(windows.look)
         else:
             windows.look()
-        self._start_looks()                                    # --- SRC W1b: the first look after start (full)
+        if not self._waits_for_settings:                       # (closed settings: never by the defaults' placing rules)
+            self._start_looks()                                # --- SRC W1b: the first look after start (full)
 
     def _warm_settings(self):
         """SETTINGS-OPEN 2: Settings' first open made lighter once the window has booted — its modules imported on a
@@ -6000,6 +6048,7 @@ def open_services(settings=None, freeze_gc=False, **kw):
     reader, writer = library_for(language, settings, freeze_gc)
     services = Services(settings=settings, library=reader, writer=writer,
                         library_for=lambda other: library_for(other, settings, freeze_gc), **kw)
+    services.language = language             # (its library's, though settings.json opened since: SETTINGS-KEEP)
     services.library_after_frame = True      # its first-screen cache read and first feed read never in the first frame
     if not os.environ.get("SURASURA_NO_UI_TIMERS"):
         try:                                 # Haya-LD: the scheduler's gate on before any job can be asked for
@@ -6022,7 +6071,11 @@ def reread_check(gentle, language, settings):
     try:
         from app import token_index
         from app.zh_script import effective
+        while getattr(settings, "unread", False) is True:         # (never by the defaults: SETTINGS-KEEP)
+            time.sleep(0.25)
         now = settings_service.thaw(settings.get())
+        if getattr(settings, "started_unread", False) is True:
+            language = now.get("target_language") or language
         script = effective(language, now.get("zh_script", "asis"))
         if token_index.whole_read_needed(language, token_index.build_signature(language, script=script, settings=now)):
             gentle.reread(language)

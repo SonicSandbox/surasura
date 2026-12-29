@@ -75,6 +75,7 @@ class Bridge(QObject):
     """Make one per window, on the GUI thread, with the window's services. Connect widgets to its signals."""
 
     settings_written = pyqtSignal(object)        # tuple of the keys a landed write carried
+    settings_held = pyqtSignal(object)           # True: the changes can't be written just now; False: they are
     jobs_changed = pyqtSignal(object)            # tuple of job views (the registry's snapshot)
     status_changed = pyqtSignal(object)          # the status service's Snapshot
     library_changed = pyqtSignal(object)         # the library reader's View (W2.2)
@@ -100,6 +101,9 @@ class Bridge(QObject):
         self._gate = Gate(self)
         if settings is not None:
             settings.subscribe(lambda keys: self._emit("settings_written", tuple(keys)))
+            on_held = getattr(settings, "on_held", None)             # (a test's stand-in may have none)
+            if on_held is not None:
+                on_held(lambda held: self._emit("settings_held", held))
         if registry is not None:
             registry.subscribe(lambda views: self._emit("jobs_changed", tuple(views)))
         if status is not None:

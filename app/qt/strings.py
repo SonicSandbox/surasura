@@ -894,6 +894,10 @@ PHASE_JOB_NAMES = {
     "Journey: updating sentences…": "Updating your journey's sentences",
 }
 
+# SETTINGS-KEEP: the bar's lines while the settings can't be written, or couldn't be read since the start
+SETTINGS_HELD = "Your last change isn't saved yet: Surasura's settings file can't be written just now. Trying again…"
+SETTINGS_UNREAD = "Your settings can't be read just now: another program may be using them. Nothing is changed. Trying again…"
+
 # --- W3.1a drag: the window's writer (app/services/moves.py `Writer(words=MOVE_WORDS)`, its notes: moves.WORDS's keys)
 MOVE_WORDS = {
     "saving": "Saving your moves…",

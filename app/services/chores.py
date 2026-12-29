@@ -202,7 +202,10 @@ def indexer_command(language):
 def hand_over(settings, left=()):
     """CLOSED-1: (the quit's last step, the window's claim let go) the indexing the quit cut (`left`: `Chores.left`),
     and what a drop asked for or a windowless run left as the window opened, go on in a windowless run that leaves when
-    done (`indexer.wake`). Never raises."""
+    done (`indexer.wake`). Not while the settings couldn't be read (SETTINGS-KEEP: which circles are paused isn't
+    known): the next window's. Never raises."""
+    if getattr(settings, "unread", False) is True:
+        return
     try:
         from app import indexer
         for language in ("ja", "zh"):

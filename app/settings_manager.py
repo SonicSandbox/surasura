@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import copy
 import importlib
 import threading
@@ -664,10 +665,13 @@ def loaded(settings=None) -> Dict[str, Any]:
 # another program holds it only for one write.
 LOCK_WAIT = 2.0
 _REPLACE_TRIES = 5
+_REPLACE_PAUSE = 0.1         # s between two tries (a worker's)
+_REPLACE_PAUSE_WINDOW = 0.005  # ... on a window's own thread, whose change is then queued (`save_keys`)
 
 
-def _write_atomically(path: str, to_save: Dict[str, Any]):
-    """Temp file + `os.replace` (retried 5 x 100 ms while a reader holds the file open): old or new, never half."""
+def _write_atomically(path: str, to_save: Dict[str, Any], pause: float = _REPLACE_PAUSE):
+    """Temp file + `os.replace` (tried 5 times, `pause` apart, while a reader holds the file open): old or new, never
+    half."""
     temp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
         with open(temp, "w", encoding="utf-8") as f:
@@ -681,7 +685,7 @@ def _write_atomically(path: str, to_save: Dict[str, Any]):
             except PermissionError:
                 if attempt == _REPLACE_TRIES - 1:
                     raise
-                time.sleep(0.1)
+                time.sleep(pause)
     finally:
         if os.path.exists(temp):
             try:
@@ -709,9 +713,11 @@ def _settings_lock(wait: float):
         return None
 
 
-def save_settings(settings: Dict[str, Any], clean_for_build: bool = False, wait: float = LOCK_WAIT) -> bool:
+def save_settings(settings: Dict[str, Any], clean_for_build: bool = False, wait: float = LOCK_WAIT,
+                  pause: float = _REPLACE_PAUSE) -> bool:
     """
-    Saves settings to disk, atomically, under the `settings` lock (waiting up to `wait` seconds for it).
+    Saves settings to disk, atomically, under the `settings` lock (waiting up to `wait` seconds for it; a replace
+    refused is tried again `pause` seconds on).
     If clean_for_build is True, or if the module is missing, 'hide_satoru' is stripped.
     Returns True once written; False when it could not be (the reason printed), the file untouched.
     """
@@ -742,7 +748,7 @@ def save_settings(settings: Dict[str, Any], clean_for_build: bool = False, wait:
     try:
         held = _settings_lock(wait)
         try:
-            _write_atomically(settings_path, to_save)
+            _write_atomically(settings_path, to_save, pause)
         finally:
             if held is not None:
                 held.release()
@@ -752,14 +758,37 @@ def save_settings(settings: Dict[str, Any], clean_for_build: bool = False, wait:
         return False
 
 
-def _read_file_as_is() -> Dict[str, Any]:
+def file_as_is() -> Optional[Dict[str, Any]]:
+    """What settings.json holds, for a save to write onto: its dict, or None when a save starts it afresh — no file
+    yet, or contents that can't be read as settings, kept beside it first (`settings.json.unreadable`). A file that is
+    there and can't be opened (another program holds it closed a moment: a backup, a virus scanner), or one whose copy
+    can't be made, raises OSError: it was not read, so nothing may be written over it (SETTINGS-KEEP)."""
+    path = get_settings_path()
     try:
-        settings = json.loads(read_text(get_settings_path()))   # a BOM too, as load_settings
-        if not isinstance(settings, dict):
-            raise ValueError("settings.json is not an object")
-    except (OSError, ValueError):
-        settings = load_settings()
-    return settings
+        text = read_text(path)                  # a BOM too, as load_settings
+    except FileNotFoundError:
+        return None
+    try:
+        settings = json.loads(text)
+        if isinstance(settings, dict):
+            return settings
+    except ValueError:
+        pass
+    shutil.copy2(path, path + ".unreadable")
+    return None
+
+
+def _read_file_as_is(until: float = 0.0) -> Dict[str, Any]:
+    """`file_as_is`, the loaded defaults where it starts afresh. A file that can't be opened is tried again until
+    `until` (`time.monotonic`), then raises its OSError."""
+    while True:
+        try:
+            settings = file_as_is()
+            return load_settings() if settings is None else settings
+        except OSError:
+            if time.monotonic() >= until:
+                raise
+        time.sleep(0.05)
 
 
 def save_keys(changes: Optional[Dict[str, Any]] = None, update: Optional[Callable] = None,
@@ -767,40 +796,55 @@ def save_keys(changes: Optional[Dict[str, Any]] = None, update: Optional[Callabl
     """Saves a window's own keys (`changes`) onto settings.json AS IT IS ON DISK, every other key as the file holds it,
     and returns what was saved. Not onto `load_settings()`: that carries every default and every installed module's,
     so a window saving it put back a retired key the dashboard had dropped (a full Generate after each click) and wrote
-    Speech's hidden keys for users who never turned Speech on. A file that can't be read falls back to the loaded
-    settings. `update(settings)`, when given, changes the file's dict in place after `changes` (a window whose keys
-    merge into what the file holds: the Anki window's per-language decks).
+    Speech's hidden keys for users who never turned Speech on. No file, or one whose contents can't be read, falls back
+    to the loaded settings; one that can't be opened just now is never written over: the change is queued until it can
+    be (`strict`: raises OSError, nothing queued). `update(settings)`, when given, changes the file's dict in place
+    after `changes` (a window whose keys merge into what the file holds: the Anki window's per-language decks).
 
     The read and the write hold the `settings` lock together, so no other program's save lands between them. Never
     waits on the caller's thread (every window calls this from its own): the lock free, the file is written now; held
     by another program, the change is queued and written by a worker once it is free — retried, never dropped, in the
-    order the windows saved (`flush_keys` waits for them; the process writes them before it ends). `strict`: a write
-    that failed raises OSError (a control that must not show an unsaved value: Connect's, P3.1); a queued one doesn't.
+    order the windows saved (`flush_keys` waits for them; the process writes them before it ends): while one waits, the
+    next joins it, so the newest choice lands last. `strict`: a write that failed raises OSError (a control that must
+    not show an unsaved value: Connect's, P3.1); a queued one doesn't.
     `wait` (a worker only, never a window's thread): up to `wait` seconds for the lock; with `strict`, a lock still held
     then raises OSError and nothing is queued — what follows the save reads the file (Connect's switch: its back-fill,
     its session look), so it must hold the keys when this returns."""
     entry = (dict(changes or {}), update)
+    until = time.monotonic() + wait
+    if _QUEUED and not (wait and flush_keys(wait)):         # an older change still waits: never written before it
+        if strict and wait:
+            raise OSError("your settings file is being saved by another window or program just now")
+        return _queue(entry)
     try:
-        held = locks.take("settings", "saving settings", wait=wait) if not locks.held_here("settings") else None
+        held = (locks.take("settings", "saving settings", wait=max(0.0, until - time.monotonic()))
+                if not locks.held_here("settings") else None)
     except locks.Busy:
         if strict and wait:
             raise OSError("your settings file is being saved by another window or program just now")
-        with _QUEUED_LOCK:
-            _QUEUED.append(entry)
-        _queued_writer().submit(_build_queued)
-        return _apply([entry], _read_file_as_is())
+        return _queue(entry)
     except Exception as e:
         print(f"Warning: the settings lock can't be used ({e}); saving without it.")
         held = None
     try:
-        settings = _apply([entry], _read_file_as_is())
-        written = save_settings(settings)
+        try:
+            settings = _read_file_as_is(until)
+        except OSError as e:
+            if strict:
+                raise OSError("another program is using your settings file just now") from e
+            settings = None
+        written = False
+        if settings is not None:
+            _apply([entry], settings)
+            written = save_settings(settings, pause=_REPLACE_PAUSE if strict or wait else _REPLACE_PAUSE_WINDOW)
     finally:
         if held is not None:
             held.release()
-    if strict and not written:
+    if written:
+        return settings
+    if strict:
         raise OSError("your settings file couldn't be written just now")
-    return settings
+    return _queue(entry)        # not read, or its replace refused (another program has it open): once the lock is let go
 
 
 def _apply(entries, settings):
@@ -816,6 +860,28 @@ _QUEUED = []
 _QUEUED_LOCK = threading.Lock()
 _QUEUED_WRITER = None
 _WRITTEN_UPTO = [0]
+
+
+def _queue(entry):
+    """A window's save that can't be written now, after those already waiting -> the settings with all of them. Laid
+    over the settings first: an `update` that fails raises here, as a save written at once does, and is not queued,
+    nor is a value JSON can't hold (the writer would try either for ever, and hold back every save after it)."""
+    with _QUEUED_LOCK:
+        waiting = list(_QUEUED)                 # (before the read: one that lands meanwhile is in the file, or here)
+    try:
+        settings = _read_file_as_is()
+    except OSError:
+        settings = load_settings()              # (the file closed now: an answer to show, never written)
+    settings = _apply([*waiting, entry], settings)
+    try:
+        json.dumps(settings)
+    except (TypeError, ValueError) as e:
+        print(f"Error: Could not save settings: {e}")
+        return settings
+    with _QUEUED_LOCK:
+        _QUEUED.append(entry)
+    _queued_writer().submit(_build_queued)
+    return settings
 
 
 def _build_queued():

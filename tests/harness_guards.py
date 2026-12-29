@@ -868,7 +868,7 @@ def _guard_tree_settings():
     if getattr(real, "_tree_settings_guard", False):
         return
 
-    def write(path, to_save):
+    def write(path, to_save, *args, **kw):
         if os.path.normcase(os.path.abspath(path)) == os.path.normcase(_TREE_SETTINGS):
             thread = threading.current_thread()
             if thread not in _SETTINGS_REFUSED:
@@ -877,7 +877,7 @@ def _guard_tree_settings():
                                          getattr(thread, _STARTED_IN, None), _where(), False])
             raise PermissionError(f"the test harness refused a write of this checkout's own settings.json "
                                   f"({_TREE_SETTINGS}): a test writes only its test root's (tests/harness_guards.py)")
-        return real(path, to_save)
+        return real(path, to_save, *args, **kw)
     write._tree_settings_guard = True
     settings_manager._write_atomically = write
     global _WRITERS, _SETTINGS_REFUSED

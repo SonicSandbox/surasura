@@ -18,13 +18,11 @@ what is at its key. `kind(key, language)` says whether a change is `analysis` (t
 re-render) or `neither` (`app/settings_placement.py`).
 """
 import copy
-import json
-import os
-import shutil
 import threading
 import time
 from app import settings_manager
 from app import settings_placement
+from app.services import window_idle
 
 
 def _refuse(self, *_args, **_kwargs):
@@ -97,37 +95,97 @@ def put(settings, key, value):
     node[parts[-1]] = _copy(value)
 
 
+_GONE = object()                # nothing at that key
+_READ = object()                # a change made on the learner's own settings, not on stand-ins (`_onto`)
+
+
+def _at(settings, key):
+    """What `settings` holds at `key` (as `put`'s), or `_GONE`."""
+    node = settings
+    for part in key.split(".") if key.startswith("logic.") else [key]:
+        node = node.get(part, _GONE) if isinstance(node, dict) else _GONE
+    return node
+
+
+def _onto(held, seen, value):
+    """`value`, picked while `seen` (a default) was shown because the file couldn't be read, laid on what the file
+    turns out to hold: only what the pick changed — a circle paused then joins those the file holds paused, a folder
+    added joins the learner's own."""
+    if isinstance(held, dict) and isinstance(value, dict):
+        seen = seen if isinstance(seen, dict) else {}
+        out = {k: v for k, v in held.items() if k in value or k not in seen}
+        for k, v in value.items():
+            if k not in seen or seen[k] != v:
+                out[k] = _onto(held.get(k, _GONE), seen.get(k, _GONE), v)
+        return out
+    if isinstance(held, list) and isinstance(value, list):
+        seen = seen if isinstance(seen, list) else []
+        return ([v for v in held if v in value or v not in seen]
+                + [v for v in value if v not in seen and v not in held])
+    return value
+
+
+def _lay(settings, key, value, seen):
+    put(settings, key, value if seen is _READ else _onto(_at(settings, key), seen, value))
+
+
+def _update_onto(update, seen):
+    """`update`, given while `seen` (the defaults) stood in for the file: what it changes in the file (it carries over
+    what the file holds for the other language), with a list it replaces laid on the learner's own."""
+    def later(settings):
+        changed = copy.deepcopy(settings)
+        update(changed)
+        changed = _onto(settings, seen, changed)
+        settings.clear()
+        settings.update(changed)
+    return later
+
+
 def file_as_is():
     """settings.json as the file holds it — never the defaults: no file yet is `{}` (a first save writes only the keys
     it is given, never every default and every module's), and a file that can't be read as an object is kept beside
-    it (`settings.json.unreadable`) before the save starts it again from `{}`, as the 2.x dashboard's save did."""
-    from app.path_utils import get_settings_path, read_text
-    path = get_settings_path()
-    if not os.path.exists(path):
-        return {}
-    try:
-        settings = json.loads(read_text(path))
-        if isinstance(settings, dict):
-            return settings
-    except (OSError, ValueError):
-        pass
-    try:
-        shutil.copy2(path, path + ".unreadable")
-    except OSError:
-        pass
-    return {}
+    it (`settings.json.unreadable`) before the save starts it again from `{}`, as the 2.x dashboard's save did. One that
+    can't be opened, or whose copy can't be made, raises OSError (`settings_manager.file_as_is`): the writer tries
+    again, the change still pending."""
+    settings = settings_manager.file_as_is()
+    return {} if settings is None else settings
+
+
+READ_WAIT = 2.0         # s: a settings.json another program holds closed is tried again this long before a read gives up
+SAY_AFTER = 3.0         # s: changes that can't be written for this long are said (`on_held`)
+
+
+def _read(every=0.05):
+    """`load_settings()`, a file that can't be opened tried again `every` s for READ_WAIT; still closed:
+    `SettingsError`, never the defaults (a window's next change is built on what it reads). Contents that can't be read
+    are the defaults."""
+    until = time.monotonic() + READ_WAIT
+    while True:
+        try:
+            return settings_manager.load_settings(strict=True)
+        except settings_manager.SettingsError as e:
+            if not isinstance(e.__cause__, OSError):
+                return settings_manager.load_settings()
+            if time.monotonic() >= until:
+                raise
+        time.sleep(every)
 
 
 class SettingsService:
     """One per process (a window makes one at start). `on_error(e)` runs on the writer's worker when a write meets a
     held lock or a refused file (it is retried); `delay` is the writer's debounce. `writer`: a window's own
     `SettingsWriter` to write through (its `on_saved` still runs, after the service's). `load`: read the file now (a
-    window that makes the service on its own thread passes False and calls `reload()` from a worker)."""
+    window that makes the service on its own thread passes False and calls `reload()` from a worker); a file another
+    program holds closed as the window starts is waited for up to READ_WAIT, before the first paint. Closed still, the
+    window opens on the defaults and knows it (`unread`, said at once by `held`): the file is read again until it
+    opens, and the listeners then hear every key that differs. A change made meanwhile is laid on what the file holds
+    (`_onto`), never the defaults' lists over the learner's."""
 
     def __init__(self, delay=0.25, on_error=None, wait=settings_manager.LOCK_WAIT, load=True, writer=None):
         self._lock = threading.Lock()
         self._landed_cond = threading.Condition(self._lock)
         self._pending = {}              # key -> (value, seq): the changes not yet written
+        self._seen = {}                 # ... of those made while `unread`: key -> what stood there then (`_onto`)
         self._updates = []              # (seq, update(settings), the keys it names) not yet written
         self._seq = 0
         self._landed_upto = 0           # every change up to this seq is written and read back
@@ -136,6 +194,11 @@ class SettingsService:
         self._base = None               # load_settings() as of the last load or landed write
         self._frozen = None             # get()'s answer, rebuilt after a change
         self._subscribers = []
+        self._held_subscribers = []
+        self._failing_since = None      # when the first write that failed since the last landed one did
+        self._held_said = False
+        self._started_on = None         # the defaults held because the file couldn't be read yet (`unread`)
+        self.started_unread = False     # ... they were, at the start: what was made from them then is asked again
         if writer is None:
             writer = settings_manager.SettingsWriter(delay=delay, on_saved=self._landed, on_error=on_error, wait=wait)
         else:
@@ -146,9 +209,60 @@ class SettingsService:
                 if theirs is not None:
                     theirs(written)
             writer.on_saved = landed
+        said = getattr(writer, "on_error", None)
+
+        def failed(error):
+            self._not_written()
+            if said is not None:
+                said(error)
+        writer.on_error = failed
         self.writer = writer
         if load:
-            self._base = settings_manager.load_settings()
+            try:
+                self._base = _read()
+            except settings_manager.SettingsError as e:
+                print(f"Settings: {e}; starting with the defaults, the file left as it is")
+                self._start_unread()
+
+    def _start_unread(self):
+        """The file is closed still: the defaults held until it is read, on a thread that only reads (a file that can
+        be read again but not written is read all the same)."""
+        with self._lock:
+            if self._base is not None:
+                return
+            self._base = self._started_on = settings_manager.load_settings()
+            self._failing_since, self._held_said, self.started_unread = time.monotonic(), True, True
+        window_idle.thread(self._read_late, name="settings-read", tier=window_idle.T1).start()
+
+    def _read_late(self):
+        while self.unread:
+            with self._lock:
+                upto = self._landed_upto
+            try:
+                base = _read(every=0.25)
+            except settings_manager.SettingsError:
+                continue                                          # (closed still: READ_WAIT went by)
+            with self._lock:
+                started_on = self._started_on
+                if started_on is None or self._landed_upto != upto:      # (a write landed meanwhile: it is newer)
+                    continue
+                self._base, self._started_on, self._frozen = base, None, None
+            self._tell(self._differing(started_on, base))
+
+    @staticmethod
+    def _differing(started_on, base):
+        return {k for k in {*started_on, *base} if started_on.get(k, _GONE) != base.get(k, _GONE)}
+
+    @property
+    def unread(self):
+        """True while the settings held are the defaults only because settings.json couldn't be read since the start:
+        nothing may be decided from them (whether setup is finished, what runs by itself)."""
+        return self._started_on is not None
+
+    @property
+    def held(self):
+        """True while `on_held`'s listeners were last told True (a listener that came later asks)."""
+        return self._held_said
 
     # --- reading ------------------------------------------------------------------------------------------------ #
     def get(self):
@@ -162,16 +276,24 @@ class SettingsService:
         if self._frozen is None:
             base = copy.deepcopy(self._base) if self._base is not None else settings_manager.load_settings()
             for key, (value, _seq) in self._pending.items():
-                put(base, key, value)
+                _lay(base, key, value, self._seen.get(key, _READ))
             self._frozen = freeze(base)
         return self._frozen
 
     def reload(self):
-        """Read settings.json again (at start, or after another program changed it). Reads the file: a worker's."""
-        base = settings_manager.load_settings()
+        """Read settings.json again (at start, or after another program changed it). Reads the file: a worker's. One
+        that stays closed changes nothing: the settings already held are the learner's, the defaults are not."""
+        try:
+            base = _read()
+        except settings_manager.SettingsError:
+            base = None
         with self._lock:
-            self._base = base
-            self._frozen = None
+            if base is not None:
+                self._base = base
+                self._frozen = None
+            nothing_yet = self._base is None
+        if nothing_yet:
+            self._start_unread()
         return self.get()
 
     def fresh(self):
@@ -179,11 +301,14 @@ class SettingsService:
         memory, so another program's save (順's `save_keys`) is seen at once. Reads the file: a worker's. The copy
         `get()` gives is left as it is."""
         with self._lock:
-            pending = {key: _copy(value) for key, (value, _seq) in self._pending.items()}
+            pending = {key: (_copy(value), self._seen.get(key, _READ)) for key, (value, _seq) in self._pending.items()}
         # Taken before the read: a change that lands meanwhile is in the file read after it, or still pending here.
-        settings = settings_manager.load_settings()
-        for key, value in pending.items():
-            put(settings, key, value)
+        try:
+            settings = _read()
+        except settings_manager.SettingsError:
+            return thaw(self.get())
+        for key, (value, seen) in pending.items():
+            _lay(settings, key, value, seen)
         return settings
 
     def automation(self):
@@ -216,12 +341,11 @@ class SettingsService:
             if not isinstance(key, str) or not key or (("." in key) and not key.startswith("logic.")):
                 raise ValueError(f"not a settings key: {key!r}")
         with self._lock:
-            self._seq += 1
-            for key, value in changes.items():
-                self._pending[key] = (_copy(value), self._seq)
+            if update is not None and self.unread:
+                update = _update_onto(update, self._now())
+            self._pend(changes)
             if update is not None:
                 self._updates.append((self._seq, update, keys))
-            self._frozen = None
         if now:
             held = settings_manager._settings_lock(settings_manager.LOCK_WAIT)
             try:
@@ -234,6 +358,19 @@ class SettingsService:
             return
         self.writer.submit(self._build)
 
+    def _pend(self, changes):
+        """(Holding `_lock`.) `changes` joined to those not yet written, each with what stood at its key while the file
+        is unread (the first's, for one set again)."""
+        shown = self._now() if self.unread else None
+        self._seq += 1
+        for key, value in changes.items():
+            if shown is None:
+                self._seen.pop(key, None)
+            elif key not in self._pending:
+                self._seen[key] = _at(shown, key)
+            self._pending[key] = (_copy(value), self._seq)
+        self._frozen = None
+
     def set_if(self, decide):
         """Compare and set in one step (UKAI-SYNC-2WAY: Ukai's change kept only when newer than the one held):
         `decide(settings)` gets the settings now (frozen, pending changes included) and returns the changes to queue
@@ -245,10 +382,7 @@ class SettingsService:
                 if not isinstance(key, str) or not key or (("." in key) and not key.startswith("logic.")):
                     raise ValueError(f"not a settings key: {key!r}")
             if changes:
-                self._seq += 1
-                for key, value in changes.items():
-                    self._pending[key] = (_copy(value), self._seq)
-                self._frozen = None
+                self._pend(changes)
         if changes:
             self.writer.submit(self._build)
         return changes
@@ -278,40 +412,95 @@ class SettingsService:
         with self._lock:
             self._subscribers.append(callback)
 
+    def on_held(self, callback):
+        """`callback(True)` once the changes couldn't be written for SAY_AFTER (settings.json closed or its lock held
+        by another program), `callback(False)` once they are — on the writer's worker."""
+        with self._lock:
+            self._held_subscribers.append(callback)
+
+    def _tell_held(self, held):
+        for callback in list(self._held_subscribers):
+            try:
+                callback(held)
+            except Exception as e:                                # (as `_landed`'s listeners)
+                print(f"Settings: a listener failed: {e}")
+
     # --- the writer's side (its worker, inside the `settings` lock) --------------------------------------------- #
+    def _not_written(self):
+        """A write failed; the writer tries it again."""
+        now = time.monotonic()
+        if self._failing_since is None:
+            self._failing_since = now
+        elif not self._held_said and now - self._failing_since >= SAY_AFTER:
+            self._held_said = True
+            self._tell_held(True)
+
+    def _as_written(self, written):
+        """(load_settings() after a write, True); the file closed again since: (the settings held, the keys that write
+        carried laid over them, False)."""
+        try:
+            return _read(), True
+        except settings_manager.SettingsError:
+            pass
+        with self._lock:
+            carried, _upto, named = self._carried.get(id(written), ({}, None, ()))
+            base = copy.deepcopy(self._base)
+        if base is None:
+            base = settings_manager.load_settings()
+        for key in (*carried, *named):
+            value = _at(written, key)
+            if value is not _GONE:
+                put(base, key, value)
+        return base, False
+
     def _build(self):
         with self._lock:
-            entries = {key: (_copy(value), seq) for key, (value, seq) in self._pending.items()}
+            entries = {key: (_copy(value), seq, self._seen.get(key, _READ))
+                       for key, (value, seq) in self._pending.items()}
             updates = list(self._updates)
             upto = self._seq
         settings = file_as_is()
-        for key, (value, _seq) in entries.items():
-            put(settings, key, value)
+        for key, (value, _seq, seen) in entries.items():
+            _lay(settings, key, value, seen)
         for _seq, update, _keys in updates:
             update(settings)
         with self._lock:
-            self._carried[id(settings)] = ({key: seq for key, (_v, seq) in entries.items()}, upto,
+            self._carried[id(settings)] = ({key: seq for key, (_v, seq, _seen) in entries.items()}, upto,
                                            {key for _s, _u, named in updates for key in named})
         return settings
 
     def _landed(self, written):
-        base = settings_manager.load_settings()                   # the file as written, the defaults filled in
+        base, read = self._as_written(written)                    # the file as written, the defaults filled in
         with self._lock:
             carried, upto, named = self._carried.pop(id(written), ({}, None, ()))
             for key, seq in carried.items():
                 if key in self._pending and self._pending[key][1] == seq:
                     del self._pending[key]
+                    self._seen.pop(key, None)
             if upto is not None:
                 self._updates = [entry for entry in self._updates if entry[0] > upto]
                 self._landed_upto = max(self._landed_upto, upto)
                 # Builds never written (a write retried builds again) carry nothing newer: let them go.
                 self._carried = {k: v for k, v in self._carried.items() if v[1] > self._landed_upto}
+            started_on = self._started_on
+            if read:
+                self._started_on = None
             self._base = base
             self._frozen = None
             self._landed_cond.notify_all()
-            subscribers = list(self._subscribers)
-        keys = sorted(set(carried) | set(named))
-        for callback in subscribers:
+        keys = set(carried) | set(named)
+        if read and started_on is not None:                       # the learner's settings, read at last
+            keys |= self._differing(started_on, base)
+        self._tell(keys)
+
+    def _tell(self, keys):
+        """The file was written, or read at last: the line taken back, then the listeners told `keys`."""
+        self._failing_since = None
+        if self._held_said and not self.unread:
+            self._held_said = False
+            self._tell_held(False)
+        keys = sorted(keys)
+        for callback in list(self._subscribers):
             try:
                 callback(keys)
             except Exception as e:                                # a subscriber's fault never stops the writer

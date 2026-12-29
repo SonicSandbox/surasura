@@ -634,13 +634,21 @@ def send_again(language, need_id, path=None):
     return True
 
 
+def _ended_at_once(ledger, language, row):
+    """NEEDS-TRUE: *Try again* on a failed ⇄ that came to no job (its word is known now, its sentence is gone): its
+    failed line is over too, never beside the ask's own; one that just failed keeps its line (`tried`)."""
+    now = _rows(ledger, "id = ?", (row["id"],))
+    if now and (now[0]["state"] in (MADE, DROPPED) or now[0]["state"] == WAITS and not json.loads(now[0]["tried"] or "[]")):
+        _failed_lines_over(ledger, language, now[0])
+
+
 def _failed_lines_over(ledger, language, row):
     """NEEDS-TRUE: a job of `row`'s word ended: the *Needs you* lines of its earlier jobs that failed are over (its card
     is made, or its own line says why not): one line a word."""
     from app.connect import ledger as ledger_mod
     over = [need for need, words in ledger.conn.execute(      # (another reading's ⇄ keeps its own)
         "SELECT n.id, j.words FROM needs n JOIN jobs j ON j.id = n.job_id WHERE n.language = ? AND n.kind = 'mine-failed' "
-        "AND n.fixed_at IS NULL AND j.kind = ? AND j.id != ?", (language, ledger_mod.SWAP, row["job_id"])).fetchall()
+        "AND n.fixed_at IS NULL AND j.kind = ? AND j.id IS NOT ?", (language, ledger_mod.SWAP, row["job_id"])).fetchall()
         if _same_word(dict(zip(("word", "reading"), (ledger_mod._words(words) or [("", "")])[0])), row)]
     if over:
         with ledger.transaction():
@@ -1182,6 +1190,7 @@ def look(steps, ledger, language, store_id=None, anki=None, files=None):
         try:
             state_of = state_of or states(language)
             _start(steps, ledger, language, row, store_id, anki, out, count, state_of)
+            _ended_at_once(ledger, language, row)
         except Exception:
             log.warning("Swap: swap %s wasn't started this look", row["id"], exc_info=True)
     if out["made"]:

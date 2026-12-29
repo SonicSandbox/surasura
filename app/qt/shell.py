@@ -583,6 +583,17 @@ class Services:
             return
         self._opening_look(session)
 
+    def reread_again(self, stage):
+        """(The scheduler's watcher; NEEDS-TRUE.) ス's pause is over in the middle of the whole re-read and its job isn't
+        there: asked for — every file's read, or the list. Returns at once."""
+        from app.services import gentle as gentle_module
+        if self.closing.is_set():
+            return
+        if stage == gentle_module.FILES:
+            self.chores.index(force=True)
+        elif self.replan is not None:
+            self.replan.list_wanted()
+
     def reread_changed(self, stage):
         """(The scheduler's watcher; FIRST-START.) The whole re-read ended (`stage` None): the start's look it held —
         Anki's look and sync, Connect's kick (B-10's and Kantan-G's way, on the settings as they are now) — then
@@ -1084,9 +1095,6 @@ class Services:
                 kick.kick(settings_service.thaw(self.settings.get()))
             except Exception as e:
                 applog.log("connect", f"not started after its resume: {e!r}")
-        from app.services import gentle as gentle_module
-        if phase_service.SURASURA in circles and gentle_module.rereading() is not None:     # NEEDS-TRUE: the read of
-            self.chores.index(force=True)             # every file goes on, though the one the pause stopped still ends
         self.activated()                              # (Anki resumed: the focus's look runs the start's look it held)
 
     def replan_settling(self):
@@ -5821,7 +5829,7 @@ def open_services(settings=None, freeze_gc=False, **kw):
             from app.services import gentle as gentle_module
             services.gentle = gentle_module.Gentle(services.registry,
                                                    lambda: settings_service.thaw(settings.get())).attach()
-            services.gentle.on_reread(services.reread_changed)
+            services.gentle.on_reread(services.reread_changed, services.reread_again)
             threading.Thread(target=reread_check, args=(services.gentle, language, settings), name="reread-check",
                              daemon=True).start()
         except Exception as e:

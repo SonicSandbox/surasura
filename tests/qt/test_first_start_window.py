@@ -43,7 +43,7 @@ class World:
         set_up(self.services)
         self.gentle = G.Gentle(self.registry, machine=lambda: (False, None), load=_Quiet()).attach()
         self.services.gentle = self.gentle
-        self.gentle.on_reread(self.services.reread_changed)
+        self.gentle.on_reread(self.services.reread_changed, self.services.reread_again)
         if reread:
             self.gentle.reread(language)
         state = str(tmp_path / shell.STATE_FILE)
@@ -343,7 +343,14 @@ def test_paused_while_the_list_is_made_it_says_so_too(qapp, tmp_path, fast):
         _looks(w)
         assert _slab_on(w.win) and slab.words.text() == strings.READY_PAUSED.format(what=strings.READY_LIST)
         assert slab.resume_button.isVisible()
+        asked = []
+        w.services.replan = type("Replan", (), {"list_wanted": lambda self: asked.append("list"),
+                                                "__getattr__": lambda self, name: lambda *a, **k: None})()
+        QTest.mouseClick(slab.resume_button, Qt.MouseButton.LeftButton)
+        assert wait_until(lambda: asked == ["list"], 10), "the list is asked for again"
+        assert _slab_on(w.win) and slab.words.text() == strings.READY_LIST
     finally:
+        w.services.replan = None
         w.close()
 
 

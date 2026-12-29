@@ -340,6 +340,24 @@ def test_try_again_on_a_failed_swap_sends_that_swap_again_and_its_line_goes_with
     assert swap.send_again(lang, need) is False, "its card is made: nothing to ask for"
 
 
+@LANGS
+@pytest.mark.parametrize("over", ["skipped", "its line is gone"])
+def test_try_again_that_comes_to_no_job_takes_the_failed_line_with_it(ledger, tmp_path, monkeypatch, lang, over):  # noqa: F811
+    """Why: *Asked again: its new sentence comes next*, nothing came, and the failed line stood there for good."""
+    steps, _item, _word, ask, need = _failed(ledger, tmp_path, lang)
+    asked = len(steps.sent)
+    assert swap.send_again(lang, need) is True
+    if over == "skipped":
+        monkeypatch.setattr(swap, "states", lambda language: lambda word, reading: "ignored")
+    else:
+        monkeypatch.setattr(swap, "_resolve_line_id", lambda *a, **k: None)
+        monkeypatch.setattr(swap, "_read_now", lambda *a, **k: None)
+    _run(steps, ledger, lang)
+    row = _row(ledger, ask)
+    assert (row["state"], row["why"]) == ((swap.DROPPED, "ignored") if over == "skipped" else (swap.WAITS, swap.LINE_GONE))
+    assert _lines(ledger, lang) == [] and len(steps.sent) == asked
+
+
 @pytest.mark.parametrize("reading, stays", [("ナマ", False), ("なま", False), ("", False), ("セイ", True)])
 def test_a_swaps_end_takes_the_failed_line_of_its_own_reading_alone(ledger, tmp_path, reading, stays):  # noqa: F811
     """Why: 生 (せい)'s card made took away *Try again* of 生 (なま), whose sentence is still to make."""

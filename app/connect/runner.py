@@ -130,7 +130,7 @@ LINING_UP_STOPPING = LINING_UP + " stopping"
 LINING_UP_AFTER = LINING_UP + " after another book's (one at a time)"
 # NEEDS-TRUE (WALK-23's F10): what Anki Miner keeps of a line-up a stop, a pause or a close cut (PROVISIONAL words)
 LINING_UP_KEPT = "Each audio file it finished stays, the one it was at begins again."
-LINING_UP_STOPPED = "Lining up its audiobook stopped: Mine now goes on. " + LINING_UP_KEPT
+LINING_UP_STOPPED = "Lining up its audiobook stopped: press Mine now to go on. " + LINING_UP_KEPT
 LINING_UP_STOPS = (LINING_UP_STOPPED, "Lining up its audiobook stopped: Mine now goes on from where it was.")   # (kept
 #                                                                            in a ledger from before: a parked part's)
 CHECKING_MODEL = "Checking its timing… downloading Anki Miner's speech model first"

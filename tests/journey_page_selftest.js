@@ -823,8 +823,8 @@
         const lids = ks.map((x) => J.lineId(w[9][x], J.srcOf(id, w[9][x][1])));
         ok("…its line has ▶ (the page asks the cut)", !!$(`#stage [data-play="${k}"]:not(.none)`));
         const sids = lids.filter((l) => l[0] !== "p");                       // store ids: a line the store doesn't hold (p<hash>) is never asked
-        for (let t = 0; t < 50 && !(sids.length && CALLS.some(([, rt, b]) => rt === "clip/cut" && b.ahead && b.line_ids.includes(sids[0]))); t++)
-          await new Promise((r) => setTimeout(r, 100));                       // AHEAD_MS (1.2 s) idle on the word; 5 s at most (20k, a loaded PC)
+        for (let t = 0; t < (sids.length ? 50 : 15) && !(sids.length && CALLS.some(([, rt, b]) => rt === "clip/cut" && b.ahead && b.line_ids.includes(sids[0]))); t++)
+          await new Promise((r) => setTimeout(r, 100));                       // AHEAD_MS (1.2 s) idle on the word; 5 s at most (20k, a loaded PC), or, with no store id to ask for, 1.5 s as every wait here for nothing asked
         const asked = CALLS.filter(([, rt, b]) => rt === "clip/cut" && b.ahead), flat = asked.flatMap(([, , b]) => b.line_ids);
         ok("idle on a word: its shown lines from the open episode asked ahead, in one ask, each line once ever — never another episode's", !flat.some((x) => x[0] === "p") && sids.every((l) => flat.filter((x) => x === l).length === 1) && flat.length === new Set(flat).size && asked.every(([, , b, ep]) => b.line_ids.length && ep != null && b.line_ids.every((x) => x.startsWith(`${page.ep(ep).id}:`))), JSON.stringify(asked.map(([, , b, ep]) => [ep, b.line_ids])).slice(0, 200));
         let release, held = new Promise((r) => (release = r));
@@ -2118,8 +2118,8 @@
       ok("your journey's words come first, by themselves, before Surasura answers", heads()[0] === "In your journey" && $(".res .ri b") !== null);
       await until(() => heads().includes("✓ Words you know"));
       ok("the groups: your journey · ✓ words you know · sentences", heads().join("|") === "In your journey|✓ Words you know|Sentences", heads().join("|"));
-      await until(() => $("#res").textContent.includes(KL[0].t.slice(0, 5)));
-      ok("…then the library's sentences, after the page's own", $$(".res .rs").length >= 2 || J.FOUND().F.ls.length === KL.length, $$(".res .rs").length);
+      await until(() => J.FOUND().F.ls.length === KL.length);            // (its text may stand under "+N more", never on the screen)
+      ok("…then the library's sentences, after the page's own", $$(".res .rs").length >= 1 && J.FOUND().F.ls.length === KL.length, `${$$(".res .rs").length} ${J.FOUND().F.ls.length}`);
       const more = $$(".res .ri").find((r) => /^\+\d+ more$/.test(r.textContent));
       if (more) { const n0 = $$(".res .ri").length; more.click(); await settle(); ok("+N more opens its group in place", $$(".res .ri").length > n0 && !$("#res").classList.contains("hide")); }
       // a known word: a sheet over the page, the place untouched, back in the results after

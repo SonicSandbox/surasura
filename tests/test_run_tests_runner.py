@@ -160,7 +160,7 @@ def test_help_prints_the_usage_and_starts_nothing(monkeypatch, capsys, argv):
         run_tests.main()
     assert exit_info.value.code == 0
     out = capsys.readouterr().out
-    for flag in ("--all", "--shard I/N", "--stress [N]", "--stress-changed [BASE]", "--help"):
+    for flag in ("--all", "--shard I/N", "--stress [N]", "--stress-changed [BASE]", "--save-github-times", "--help"):
         assert flag in out, f"the usage names {flag}"
 
 
@@ -490,11 +490,12 @@ def test_main_with_save_times_saves_them_and_runs_no_test(monkeypatch):
     assert exit_.value.code == 0 and seen == [os.path.dirname(os.path.abspath(run_tests.__file__))]
 
 
-def test_the_tracked_times_file_names_only_test_files_git_would_track():
-    """tests/test_times.json is public: a name git ignores (tests/parsing/ is local only) must never be in it. A file
-    deleted since the last save may linger (it packs nothing); --save-times drops it at the next train."""
+@pytest.mark.parametrize("name", ["test_times.json", "github_times.json"])
+def test_the_tracked_times_file_names_only_test_files_git_would_track(name):
+    """Both times files are public: a name git ignores (tests/parsing/ is local only) must never be in one. A file
+    deleted since the last save may linger (it packs nothing); the next save drops it."""
     root = os.path.dirname(os.path.abspath(run_tests.__file__))
-    with open(os.path.join(root, "tests", "test_times.json"), encoding="utf-8") as f:
+    with open(os.path.join(root, "tests", name), encoding="utf-8") as f:
         times = json.load(f)
     assert times and all(isinstance(v, (int, float)) and v >= 0 for v in times.values())
     assert all(k.startswith("tests/") and os.path.basename(k).startswith("test_") and k.endswith(".py") for k in times)
@@ -504,6 +505,185 @@ def test_the_tracked_times_file_names_only_test_files_git_would_track():
     assert ignored.returncode in (0, 1), "git check-ignore itself failed"
     assert ignored.stdout.split() == []
     assert not any(k.startswith("tests/parsing/") for k in times)
+
+
+# --- GitHub's own times (tests/github_times.json, --shard's; --save-github-times) -------------------------------------
+def _split(root, count):
+    return [run_tests._shard_of(root, f"{i}/{count}") for i in range(1, count + 1)]
+
+
+def test_githubs_shards_pack_by_githubs_own_times_never_this_pcs(tmp_path):
+    """A file slow here and quick there (762 s against 224 s, 2026-12-28) must not hold a GitHub shard alone; --all here
+    keeps packing by this PC's times. This copy's own debug/ times, which another run may rewrite between two shards,
+    never move a file from one GitHub shard to another (a file run twice, or never)."""
+    root = str(tmp_path)
+    _core(root, {"test_moves.py": 10, "test_page.py": 10, "test_kana.py": 10, "test_plan.py": 10})
+    _write_json(os.path.join(root, "tests", "test_times.json"),
+                {"tests/test_moves.py": 700, "tests/test_page.py": 300, "tests/test_kana.py": 200, "tests/test_plan.py": 150})
+    _write_json(os.path.join(root, "tests", "github_times.json"),
+                {"tests/test_moves.py": 100, "tests/test_page.py": 400, "tests/test_kana.py": 90, "tests/test_plan.py": 80})
+    github = [["tests/test_page.py"], ["tests/test_kana.py", "tests/test_moves.py", "tests/test_plan.py"]]
+    assert _split(root, 2) == github
+    assert ["tests/test_moves.py"] in run_tests._shards(root, run_tests._core_files(root), 2)
+    _write_json(os.path.join(root, "debug", "test_times.json"), {"tests/test_kana.py": 9000})
+    assert _split(root, 2) == github
+
+
+def test_a_file_github_has_no_time_for_weighs_this_pcs_time_at_githubs_speed(tmp_path):
+    """GitHub took half of this PC's time over the files both have, so a file of 200 s here weighs 100 s there; one with
+    a time in neither weighs its size, as ever."""
+    root = str(tmp_path)
+    _core(root, {"test_a.py": 10, "test_b.py": 10, "test_new.py": 10, "test_newest.py": 50000})
+    _write_json(os.path.join(root, "tests", "test_times.json"),
+                {"tests/test_a.py": 300, "tests/test_b.py": 100, "tests/test_new.py": 200})
+    _write_json(os.path.join(root, "tests", "github_times.json"), {"tests/test_a.py": 120, "tests/test_b.py": 80})
+    _write_json(os.path.join(root, "debug", "test_times.json"), {"tests/test_new.py": 9000})      # never read for GitHub
+    assert run_tests._github_weights(root) == {"tests/test_a.py": 120, "tests/test_b.py": 80, "tests/test_new.py": 100}
+    assert _split(root, 3) == [["tests/test_a.py"], ["tests/test_new.py"], ["tests/test_b.py", "tests/test_newest.py"]]
+
+
+@pytest.mark.parametrize("github", [None, "", "{not json", "[1, 2]", '{"tests/test_store.py": "slow", "tests/test_kana.py": NaN}',
+                                    '{"tests/test_store.py": 0, "tests/test_gone.py": 50}',
+                                    '{"tests/test_store.py": 60, "tests/connect/test_inbox.py": 9}'])
+@pytest.mark.parametrize("ours", [None, "{not json", '{"tests/test_store.py": 0}', '{"tests/test_plan.py": 5, "tests/test_store.py": 80}'])
+def test_every_core_file_is_in_exactly_one_github_shard_whatever_the_times_files_hold(tmp_path, github, ours):
+    """No file of times, a broken one, one with bad or zero entries or a deleted file's: the split still holds every
+    core file exactly once, and every job of the run, asked again, packs it alike."""
+    root = str(tmp_path)
+    _core(root, {"test_store.py": 9000, "test_plan.py": 4000, "connect/test_inbox.py": 3000, "qt/test_window.py": 500,
+                 "test_kana.py": 200, "helpers.py": 50000})
+    for name, text in (("github_times.json", github), ("test_times.json", ours)):
+        if text is not None:
+            with open(os.path.join(root, "tests", name), "w", encoding="utf-8") as f:
+                f.write(text)
+    shards = _split(root, 3)
+    assert sorted(sum(shards, [])) == run_tests._core_files(root) and len(run_tests._core_files(root)) == 5
+    assert shards == _split(root, 3) and all(shards)
+
+
+_LOG = """\ufeff2026-12-28T22:23:30.3802951Z Current runner version: '2.338.2'
+2026-12-28T22:25:09.2306072Z Core suite, shard 2/8: 176 files
+2026-12-28T22:26:04.5000000Z collecting ... collected 6 items
+2026-12-28T22:26:04.6000000Z
+2026-12-28T22:26:06.5000000Z tests/test_page.py::test_checks[ja-2000-door-on] \x1b[32mPASSED\x1b[0m [ 16%]
+2026-12-28T22:26:07.0000000Z tests/connect/test_inbox.py::TestRows::test_row SKIPPED (no Edge) [ 33%]
+2026-12-28T22:26:07.1000000Z some line a test's child printed
+2026-12-28T22:26:10.0000000Z tests/test_page.py::test_names[a long name, 上層部 PASSED by] XFAIL (known) [ 50%]
+a line with no time
+2026-12-28T22:59:59.7500000Z tests/connect/test_inbox.py::test_last PASSED [ 66%]
+2026-12-28T23:00:00.2500000Z tests/test_page.py::test_again XPASS [100%]
+2026-12-28T23:00:09.0000000Z SKIPPED [1] tests/test_page.py:9: no Edge
+"""
+
+
+def test_a_shards_log_says_each_files_seconds():
+    """The time from the line before a test's to its own, summed by file: the first from the end of the collection, the
+    others from the test before; colours, a test's own output, a name holding PASSED and an hour's turn change nothing."""
+    times = run_tests._log_times(_LOG)
+    assert {path: round(took, 3) for path, took in times.items()} == {
+        "tests/test_page.py": 5.5, "tests/connect/test_inbox.py": 2030.25}
+    assert run_tests._log_times("2026-12-28T22:23:30.3802951Z nothing was run\n") == {}
+    # the log's times are UTC: this PC's clock going back an hour in between (2026-11-01, 02:00) adds none
+    assert run_tests._log_times("2026-11-01T01:59:59.0Z collected 1 item\n"
+                                "2026-11-01T02:00:01.0Z tests/test_a.py::test_x PASSED [100%]\n") == {"tests/test_a.py": 2.0}
+
+
+def _github(monkeypatch, root, runs, base="3.0-dev"):
+    """A made GitHub: `runs` = [({shard: {file: seconds}} or None for a docs-only run, the base it went into)]."""
+    jobs = {}
+
+    def gh(project_root, *args):
+        assert project_root == root
+        if args[:2] == ("run", "list"):
+            assert "success" in args and "pr.yml" in args
+            return json.dumps([{"databaseId": n, "displayTitle": f"PR #{n} tests (into {into})"}
+                               for n, (_, into) in enumerate(runs, 1)])
+        where = args[-1].split("/")
+        if where[-1].startswith("jobs?"):
+            n = int(where[-2])
+            shards = runs[n - 1][0] or {}
+            for name in shards:
+                jobs[f"{n}{name[5]}"] = shards[name]
+            return json.dumps({"jobs": [{"name": "changes", "id": 1, "conclusion": "success"}] + [
+                {"name": name, "id": int(f"{n}{name[5]}"), "conclusion": "success"} for name in shards]})
+        lines, at = ["2026-12-28T22:00:00.0000000Z collected 2 items"], 0
+        for path, seconds in jobs[where[-2]].items():
+            at += seconds
+            lines.append(f"2026-12-28T22:{at // 60:02}:{at % 60:02}.0000000Z {path}::test_x PASSED [ 50%]")
+        return "\n".join(lines)
+    monkeypatch.setattr(run_tests, "_gh", gh)
+
+
+def _tracked_core(root):
+    _git(root, "init", "-q", "-b", "base")
+    _core(root, {"test_store.py": 10, "test_kana.py": 10, "test_new.py": 10})
+    _git(root, "add", "tests")
+    _git(root, "commit", "-q", "-m", "base")
+    _write_json(os.path.join(root, "tests", "github_times.json"), {"tests/test_store.py": 7.0})
+
+
+def _github_file(root):
+    with open(os.path.join(root, "tests", "github_times.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _run(store, kana, **more):
+    return {"core 1/2": {"tests/test_store.py": store, **more}, "core 2/2": {"tests/test_kana.py": kana}}
+
+
+def test_save_github_times_keeps_the_middle_of_the_last_three_whole_green_runs(tmp_path, monkeypatch, capsys):
+    """A docs-only run, a run into another line and a run with a shard's result missing are passed over; a fourth whole
+    one isn't read; a file of one run alone keeps that run's time; one no longer in the tree isn't written."""
+    root = str(tmp_path)
+    _tracked_core(root)
+    _github(monkeypatch, root, [(None, "3.0-dev"), (_run(900, 900), "2.x-dev"), (_run(10, 50), "3.0-dev"),
+                                ({"core 1/2": {"tests/test_store.py": 900}}, "3.0-dev"), (_run(30, 40), "3.0-dev"),
+                                (_run(20, 90, **{"tests/test_new.py": 5, "tests/test_gone.py": 9}), "3.0-dev"),
+                                (_run(900, 900), "3.0-dev")])
+    assert run_tests.save_github_times(root) == 0
+    assert _github_file(root) == {"tests/test_store.py": 20.0, "tests/test_kana.py": 50.0, "tests/test_new.py": 5.0}
+    assert "3 files' times" in capsys.readouterr().out
+
+
+def _empty_log(root, monkeypatch):
+    _github(monkeypatch, root, [(_run(10, 50), "3.0-dev"), ({**_run(10, 50), "core 2/2": {}}, "3.0-dev")] * 3)
+
+
+def _two_runs(root, monkeypatch):
+    _github(monkeypatch, root, [(_run(10, 50), "3.0-dev")] * 2)
+
+
+def _no_gh(root, monkeypatch):
+    monkeypatch.setattr(run_tests.shutil, "which", lambda name: os.path.join(root, "no-gh.exe"))
+
+
+def _gh_answers_no_json(root, monkeypatch):
+    monkeypatch.setattr(run_tests, "_gh", lambda *a: "")
+
+
+@pytest.mark.parametrize("fault, said", [(_empty_log, "says no test's time"), (_two_runs, "2 green run(s)"),
+                                         (_no_gh, "gh could not be started"), (_gh_answers_no_json, "Expecting value")])
+def test_save_github_times_that_cannot_read_three_runs_keeps_the_old_file_and_fails(tmp_path, monkeypatch, capsys, fault,
+                                                                                    said):
+    root = str(tmp_path)
+    _tracked_core(root)
+    fault(root, monkeypatch)
+    assert run_tests.save_github_times(root) == 2
+    out = capsys.readouterr().out
+    assert said in out and "nothing written" in out and _github_file(root) == {"tests/test_store.py": 7.0}
+
+
+def test_main_with_save_github_times_saves_them_and_runs_no_test(monkeypatch):
+    seen = []
+    monkeypatch.setattr(run_tests, "save_github_times", lambda root: seen.append("github") or 0)
+    monkeypatch.setattr(run_tests, "save_times", lambda root: seen.append("here") or 0)
+    monkeypatch.setattr(run_tests.subprocess, "run", lambda *a, **k: pytest.fail("no test run for --save-github-times"))
+    for argv, want in ((["--save-github-times"], ["github"]), (["--save-times", "--save-github-times"], ["here", "github"])):
+        seen.clear()
+        monkeypatch.setattr(sys, "argv", ["run_tests.py", *argv])
+        with pytest.raises(SystemExit) as exit_:
+            run_tests.main()
+        assert not exit_.value.code and seen == want
 
 
 def test_the_core_suite_runs_in_shards_beside_the_module_suites(tmp_path, monkeypatch, capsys):
@@ -2154,6 +2334,53 @@ def test_local_only_list_names_each_file_and_why_and_runs_nothing(tmp_path, monk
     out = capsys.readouterr().out
     assert "  tests/test_join.py  (names modules/kaminari)" in out
     assert "  modules/kaminari/tests  (a private module's suite)" in out
+
+
+def _hollow_run(root, monkeypatch, capsys, listing=False):
+    """(exit code, whether the set was run, what was said) of a --local-only there."""
+    ran = []
+    monkeypatch.setattr(run_tests, "run_all", lambda *a, **k: ran.append(1) or 0)
+    code = run_tests.run_local_only(root, listing=listing)
+    return code, bool(ran), capsys.readouterr().out
+
+
+def _mark(root):
+    with open(os.path.join(root, ".git", "surasura-lane-copy"), "w", encoding="utf-8") as f:
+        f.write("a lane copy")
+
+
+def test_local_only_in_a_copy_lacking_private_files_runs_nothing_and_fails(tmp_path, monkeypatch, capsys):
+    """2026-12-28: a copy without its private half ran four files, not the private suites, said NOT HERE and ended
+    green. It names what is gone and the copy's own check now, and fails: a whole folder, or one file of a suite that
+    still runs. Whole again, it runs."""
+    root = _local_repo(tmp_path)                             # modules/hoshi: tracked privately, not here
+    code, ran, out = _hollow_run(root, monkeypatch, capsys)
+    assert (code, ran) == (2, False) and "lacks modules/hoshi (1 file)" in out
+    assert f'make_copy.sh --check "{root}"' in out and "nothing was run" in out
+    _git(root, f"--git-dir={root}.priv.git", f"--work-tree={root}", "checkout", "-q", "--", "modules/hoshi")
+    assert _hollow_run(root, monkeypatch, capsys)[:2] == (0, True)
+    os.remove(os.path.join(root, "modules", "kaminari", "tests", "test_k.py"))
+    code, ran, out = _hollow_run(root, monkeypatch, capsys)
+    assert (code, ran) == (2, False) and "lacks modules/kaminari (1 file)" in out
+
+
+def test_local_only_in_a_copy_whose_private_repo_was_never_checked_out_fails(tmp_path, monkeypatch, capsys):
+    """A fresh bare clone beside the copy: git lists no private file at all, so nothing could be named as missing."""
+    root = _local_repo(tmp_path, private_repo=False)
+    _git(root, "init", "-q", "--bare", root + ".priv.git")
+    code, ran, out = _hollow_run(root, monkeypatch, capsys)
+    assert (code, ran) == (2, False) and "never checked out here" in out
+
+
+def test_local_only_without_a_private_repo_fails_in_a_marked_copy_and_runs_in_a_public_checkout(tmp_path, monkeypatch,
+                                                                                                capsys):
+    root = _local_repo(tmp_path, private_repo=False)
+    assert _hollow_run(root, monkeypatch, capsys)[:2] == (0, True), "a public checkout, on purpose without one"
+    _mark(root)
+    code, ran, out = _hollow_run(root, monkeypatch, capsys)
+    assert (code, ran) == (2, False) and "lacks the private repo repo.priv.git beside it" in out
+    code, ran, out = _hollow_run(root, monkeypatch, capsys, listing=True)
+    assert (code, ran) == (0, False) and "would be hollow" in out and "nothing was run" not in out
 
 
 # The two guards on the real tree (run_tests.py GUARDS: before every push, and in every train's --guards).

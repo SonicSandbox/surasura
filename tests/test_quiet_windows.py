@@ -83,8 +83,13 @@ def test_a_gone_windows_complaint_never_lands_in_a_library_that_took_stderrs_num
     library, said = tmp_path / "library_ja.db-wal", str(tmp_path / "said")
     held = "第1話 文化祭の準備".encode("utf-8") * 200
     library.write_bytes(held)
-    done = subprocess.run([sys.executable, "-c", SWAPPED, str(library), said], capture_output=True, text=True, timeout=60,
-                          cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    for _ in range(8):          # another handle of the process can take the freed number first: a new process, then
+        done = subprocess.run([sys.executable, "-c", SWAPPED, str(library), said], capture_output=True, text=True,
+                              timeout=60, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        assert done.returncode == 0, done.stderr
+        if "old number: True" in done.stdout:
+            break
+        assert library.read_bytes() == held, "Tcl wrote into the library"
     assert "old number: True" in done.stdout, (done.stdout, done.stderr)      # else nothing was put to the test
     assert library.read_bytes() == held, "Tcl wrote into the library"
     with open(said + ".1", "rb") as f:

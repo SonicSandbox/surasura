@@ -371,7 +371,10 @@ def test_a_swap_that_just_failed_with_no_other_line_left_keeps_its_failed_line(l
 @LANGS
 def test_try_again_asks_anki_miner_though_the_episodes_own_job_was_told_no_meanwhile(ledger, tmp_path, lang):  # noqa: F811
     steps, item, word, ask, need = _failed(ledger, tmp_path, lang)
-    _refused(ledger, lang, item, word)
+    job = ledger.queue_level(lang, item, [(word, "")], store_id="store-1")      # (a top-up's own job, since the press)
+    ledger.start_batch(job, 1, "run")
+    ledger.end_batch(job, 1, "done", [{"word": word, "reading": "", "outcome": NO}], "3.7.0")
+    ledger.set_state(job, "done")
     asked = len(steps.sent)
     steps.plan["crash_mid_batch"] = None
     assert swap.send_again(lang, need) is True

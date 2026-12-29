@@ -168,17 +168,28 @@ def test_a_new_card_already_asked_for_is_never_asked_for_twice(lang, why, led, s
     assert led.conn.execute("SELECT id FROM swaps WHERE old_note = ?", (notes[0],)).fetchall() == [(ask,)]
 
 
-@pytest.mark.parametrize("state", [swap.UNDONE, swap.DROPPED])
-def test_an_ask_taken_back_or_dropped_is_no_answer(state, led, swap_world, tmp_path):  # noqa: F811
+@pytest.mark.parametrize("by, state", [(swap.BY_BAD_CARD, swap.UNDONE), (swap.BY_BAD_CARD, swap.DROPPED),
+                                       (swap.BY_SWAP, swap.MADE)])
+def test_an_ask_taken_back_dropped_or_not_this_answers_is_no_answer(by, state, led, swap_world, tmp_path):  # noqa: F811
     # why: *Bad card*, undone, pressed again and cut off: the ask on record is the one taken back, so no card is on its
-    # way and the deleted card must ask again
+    # way and the deleted card must ask again; so too beside a ⇄ the same card had before it was deleted
     swap_world[1]("ja")
     (note,), (word, reading, _s) = _deleted("ja", led), LINES["ja"][0]
-    ask = swap.make_card("ja", word, reading, old_note=note, by=swap.BY_BAD_CARD, ledger=led, wake=False)["id"]
+    ask = swap.make_card("ja", word, reading, old_note=note, by=by, ledger=led, wake=False)["id"]
     with led.transaction():
         led.conn.execute("UPDATE swaps SET state = ? WHERE id = ?", (state, ask))
     _cut(led, note, deleted.BAD)
     _start("ja", led, tmp_path)
+    assert _notes(_asked("ja", led)) == [note]
+
+
+def test_an_answer_cut_off_while_connect_runs_is_settled_at_its_next_look(led, tmp_path):
+    # why: Connect outlives the window: closed in that wait and opened again, the window finds the same Connect still
+    # running, so its start alone would leave the card for another day
+    (note,) = _deleted("ja", led)
+    runner.run({}, ["ja"], steps=FakeSteps(str(tmp_path), {"line": {"ja": [1]}, "queue": {"ja": [1]},
+                                                           "blocked": runner.ANKI_CLOSED}),
+               ledger=led, sleep=lambda _s: _cut(led, note, deleted.KNOWN), looks=2)
     assert _notes(_asked("ja", led)) == [note]
 
 

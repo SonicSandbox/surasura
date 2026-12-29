@@ -27,7 +27,8 @@ that asks why — **Known · Ignore · Parsing mistake · Bad card**, one line a
   meanings, the learner's own) that the last Generate kept sentences of in `SEVERAL` other files → `LINE` first, else
   `PARSING`; the learner always picks. A word Known or Ignored since is skipped, said. **Undo** (`undo`): each answer
   taken back while its word is as the answer left it (the mark as it was before, the line off the list, the new card
-  through Swap's own Undo).
+  through Swap's own Undo). **An answer the program's end cut off** (`cut_off`, Connect's every look): recorded, but
+  not what it did — one that landed stands, the others are asked again; one still being given holds `_hold`'s lock.
 - **The old deletes, once** (the Discord promise: cards deleted as parsing mistakes before the loop could ask): at the
   look's first run in this version the words already deleted (`Store.unmined_words`) are kept as one list (ledger meta
   `old-deletes:<lang>`), never grown; *Needs you* shows it once, and *Forget* frees a word through the store's
@@ -51,6 +52,7 @@ KEPT_OLD = "kept-old"           # `state`: never asked — a Swap's new card who
 ASK_DAYS = 14                   # WL-31 (PROVISIONAL): an unanswered card goes after this long, never asked again
 OLD_KEY = "old-deletes:{lang}"  # ledger meta: the one-time list of deletes from before the loop asked
 FLAG_KEY = "note:{note}"        # Send report's line key for a card's line (`flags.add`'s `key`)
+ANSWER_WAIT = 30.0              # s: an answer waits this long for the one before it (that one: 10 s for the known words)
 REFUSED = {
     "changed": "it changed since",
     "known": "already known",
@@ -447,11 +449,79 @@ def _default_store(language):
     return library.open_store(language, role="reader")
 
 
+def _hold(language, wait):
+    """The language's answers' lock, held from the claim until what it did is recorded; the OS lets go of it with the
+    program, so a claim no one holds it for was cut off (`cut_off`) -> (the hold, or None where no lock can be used;
+    whether another answer still held it after `wait` seconds)."""
+    from app import locks
+    try:
+        return locks.take(f"deleted-answer-{language}", "answering a deleted card", wait=wait), False
+    except locks.Busy:
+        return None, True
+    except OSError:
+        log.warning("Kyou-DW: the answers' lock can't be used", exc_info=True)
+        return None, False
+
+
+def cut_off(language, ledger, state_of=None, open_store=_default_store):
+    """The answers the program's end cut off (claimed, nothing recorded of what they did) settled -> how many. One that
+    landed stands, once: the word is as it marks it, or Swap has its ask (never a second card); its line is put in
+    Send report's list (again: the same entry). Any other is given back: asked again, or never when its word is Known or
+    Ignored by now. None while an answer is being given, here or in another program, or the words' states can't be
+    read: the next look asks."""
+    if not _has(ledger.conn, "deleted"):
+        return 0
+    sql = "SELECT note_id FROM deleted WHERE language = ? AND why IS NOT NULL AND undo IS NULL"
+    if ledger.conn.execute(sql, (language,)).fetchone() is None:
+        return 0
+    held, _busy = _hold(language, 0.0)
+    if held is None:
+        return 0
+    with held:
+        rows = _rows(ledger.conn, language, [n for (n,) in ledger.conn.execute(sql, (language,))], answered=True)
+        state_of = state_of or _states(language)
+        if not rows or state_of is None:
+            return 0
+        settled = []
+        for r in rows:
+            state, undo = state_of(r["word"], r["reading"] or ""), None
+            if r["why"] in (BAD, LINE):
+                ask = _swap_ask(ledger.conn, language, r["note_id"])
+                undo = None if ask is None else {"swap": ask}
+            elif state == (WAS_KNOWN if r["why"] == KNOWN else WAS_IGNORED):
+                mark = "known" if r["why"] == KNOWN else "ignore"
+                undo = {"mark": mark, "before": mark, "wrote": False}
+            if undo is not None and r["why"] in (PARSING, LINE):
+                undo["flag"] = _flag(language, r, {}, open_store)
+            settled.append((r["note_id"], undo, state if state in (WAS_KNOWN, WAS_IGNORED) else None))
+        with ledger.transaction():
+            for note, undo, state in settled:
+                if undo is not None:
+                    ledger.conn.execute("UPDATE deleted SET undo = ? WHERE language = ? AND note_id = ?",
+                                        (json.dumps(undo, ensure_ascii=False), language, note))
+                else:
+                    ledger.conn.execute("UPDATE deleted SET why = NULL, why_at = NULL, state = ? WHERE language = ? "
+                                        "AND note_id = ?", (state, language, note))
+        log.info("Kyou-DW: %d answers cut off by the program's end settled (%d asked again)", len(settled),
+                 sum(1 for _n, undo, state in settled if undo is None and state is None))
+        return len(settled)
+
+
+def _swap_ask(conn, language, note):
+    """The ask of Swap's a Bad card (or *Only in this sentence*) on `note` left, dropped or undone ones apart -> its id,
+    or None."""
+    from app.connect import swap
+    if not _has(conn, "swaps"):
+        return None
+    return conn.execute("SELECT MAX(id) FROM swaps WHERE language = ? AND old_note = ? AND by = ? AND state NOT IN "
+                        "(?, ?)", (language, note, swap.BY_BAD_CARD, swap.DROPPED, swap.UNDONE)).fetchone()[0]
+
+
 def answer(language, note_ids, why, ledger=None, state_of=None, open_store=_default_store, now=None):
     """The learner's answer for these deleted cards (one, or *Same for all*) -> {"done": [(note_id, word)],
     "skipped": [(note_id, word, why)], "error": text or None}. Each card is claimed first (its `why` written: a second
     press, or a second window, finds none), then answered; a card its answer couldn't do is given back (asked again).
-    A word Known or Ignored since the look is never asked again (its `state` set, counted)."""
+    One at a time (`_hold`). A word Known or Ignored since the look is never asked again (its `state` set, counted)."""
     if why not in WHYS:
         raise ValueError(f"unknown answer {why!r}")
     if why in (BAD, LINE):
@@ -459,9 +529,13 @@ def answer(language, note_ids, why, ledger=None, state_of=None, open_store=_defa
     from app.connect import ledger as ledger_mod
     own = ledger is None
     ledger = ledger or ledger_mod.Ledger()
-    out = {"done": [], "skipped": [], "error": None}
+    out, held = {"done": [], "skipped": [], "error": None}, None
     try:
         ensure(ledger)
+        held, busy = _hold(language, ANSWER_WAIT)
+        if busy:
+            out["error"] = REFUSED["busy"]
+            return out
         if state_of is None:
             state_of = _states(language) or (lambda _w, _r="": None)
         at = now or _now()
@@ -496,6 +570,8 @@ def answer(language, note_ids, why, ledger=None, state_of=None, open_store=_defa
                                                 (swap_state[r["word"]], language, r["note_id"]))
         return out
     finally:
+        if held is not None:
+            held.release()
         if own:
             ledger.close()
 

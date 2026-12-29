@@ -485,6 +485,7 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
                 if lang not in undos_looked:    # an undo a kill left half-way: finished whatever else runs (#5)
                     undos_looked.add(lang)
                     _finish_undos(steps, ledger, lang)
+                _answers_cut_off(ledger, lang)
                 if (summary["looks"] - 1) % OFFER_EVERY == 0:     # Kura-AB3 A2 r2 B1: whatever the queue
                     _add_audio_offers(steps, ledger, lang)          # (a book mined out has no job)
                 if not _open_jobs(ledger, lang, parked) and not _swap_due(ledger, lang):
@@ -1400,6 +1401,16 @@ def _finish_undos(steps, ledger, lang):
             pass
         except Exception as e:
             log.warning("Connect couldn't rename the cards' older tags; it tries again next run: %s", e)
+
+
+def _answers_cut_off(ledger, lang):
+    """Kyou-DW: a deleted card's answer the window's end cut off (`deleted.cut_off`), at every look: the window may close
+    and open again within one run. No Anki; one ledger read when there is none. Logged, never a reason to stop."""
+    try:
+        from app.connect import deleted
+        deleted.cut_off(lang, ledger)
+    except Exception:
+        log.exception("Connect couldn't settle an answer cut off half-way; it tries again at its next look")
 
 
 def _gone_look(steps, lang):

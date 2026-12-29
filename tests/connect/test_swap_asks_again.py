@@ -481,3 +481,28 @@ def test_another_words_wait_keeps_its_own_card_beside_the_failed_one(ledger, tmp
                         "(?, '学生', '', 'flag', ?, ?, ?, ?)", (lang, swap.WAITS, swap.TRIED, now, now))
     failed, waiting = sorted(_cards(lang), key=lambda c: c.kind)
     assert failed.data["need_id"] == need and waiting.kind == needs.SWAP_WAITS and waiting.data["words"] == ["学生"]
+
+
+@LANGS
+def test_a_waiting_word_stands_on_its_newest_failure_and_never_behind_a_refusal_that_says_another_thing(ledger, tmp_path, lang):  # noqa: F811,E501
+    """Anki's refusal of the word, from before, still stands: this ask's failure is the newer one, and a wait with a
+    reason the refusal doesn't give keeps its own card."""
+    from app.connect import sentences
+    _steps_, _item, _word, ask, need = _failed(ledger, tmp_path, lang)
+    ledger.conn.execute("UPDATE needs SET kind = ? WHERE id = ?", (runner.MINE_REFUSED, need))
+    swap._set(ledger, ask, why=swap.TRIED)
+    assert status_wait(ledger, lang)["failed"] == need and len(_cards(lang)) == 1       # it says it: one card
+    swap._set(ledger, ask, why=sentences.ONE_LINE)
+    assert "failed" not in status_wait(ledger, lang)
+    assert sorted(c.kind for c in _cards(lang)) == sorted([runner.MINE_REFUSED, needs.SWAP_WAITS])
+    cols = [r[1] for r in ledger.conn.execute("PRAGMA table_info(needs)") if r[1] != "id"]
+    ledger.conn.execute(f"INSERT INTO needs ({', '.join(cols)}) SELECT "
+                        f"{', '.join(chr(39) + 'mine-failed' + chr(39) if c == 'kind' else c for c in cols)} FROM needs WHERE id = ?",
+                        (need,))
+    newer = ledger.conn.execute("SELECT MAX(id) FROM needs").fetchone()[0]
+    assert status_wait(ledger, lang)["failed"] == newer
+
+
+def status_wait(ledger, lang):
+    [wait] = swap.status_of(ledger.conn, lang)["waits"]
+    return wait

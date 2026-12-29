@@ -299,6 +299,7 @@ class GettingReady(QWidget):
         self.timer = QTimer(self)
         self.timer.setInterval(LOOK_MS)
         self.timer.timeout.connect(self.look)
+        self._fitted = None             # (its height, its slab's least) as the last fit left them
         self._gaps(GAPS[0])
         self.show_stage(FILES)
 
@@ -321,7 +322,10 @@ class GettingReady(QWidget):
 
     def _fit(self):
         """NEEDS-LATE: in a window too low for all of it (the smallest one, *Resume* or the figures shown) the empty
-        space gives way, never its letters and stones: Qt would take the height from them."""
+        space gives way, never its letters and stones: Qt would take the height from them. Its own fitting lays the
+        slab out again: that one finds the height and the parts it fitted, and ends there."""
+        if (self.height(), self.box.minimumSize().height()) == self._fitted:
+            return
         was = self.gaps
         for share in GAPS:
             if share != self.gaps:
@@ -329,6 +333,7 @@ class GettingReady(QWidget):
             margins = self.layout().contentsMargins()
             if self.box.minimumSize().height() + 2 + margins.top() + margins.bottom() <= self.height():
                 break
+        self._fitted = (self.height(), self.box.minimumSize().height())
         if self.gaps != was:
             self.layout().invalidate()
 

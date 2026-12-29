@@ -429,6 +429,12 @@ def test_nothing_on_the_slab_is_cut_at_the_smallest_window_whatever_it_shows(qap
         look("the figures")
         print("SLAB", size, slab.height(), slab.minimumSizeHint().height(), w.win.size())
         assert seen == dict.fromkeys(seen, {})
+        worked, gaps = [], slab._gaps               # settled: its own fitting never asks for another one
+        slab._gaps = lambda share: (worked.append(share), gaps(share))
+        slab.layout().invalidate()
+        for _ in range(20):
+            QApplication.processEvents()
+        assert worked == []
     finally:
         w.close()
         style.apply(qapp, *was)

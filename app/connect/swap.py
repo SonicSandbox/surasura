@@ -2741,11 +2741,12 @@ def status_of(conn, language, newest=5):
         page = "page_line" if "page_line" in have else "NULL"
         rows = conn.execute(f"SELECT id, {shown}, why, tried_at, line_id, by, {page}, word, reading FROM swaps WHERE "
                             "language = ? AND state = ? ORDER BY id", (language, WAITS)).fetchall()
-        failed = _failed_words(conn, language) if rows else []
+        failed = _failed_words(conn, language)[::-1] if rows else []        # the newest failure of the word says it
         waits = [{"id": r[0], "word": r[1], "why": r[2], **({"no_at": int(r[3])} if r[2] == NO_DEFINITION and r[3] else {}),
                   **({"picked": True} if pressed({"line_id": r[4], "by": r[5], "page_line": r[6]}) else {}),
-                  **next(({"failed": need} for need, _k, _j, word in failed
-                          if _same_word(word, {"word": r[7], "reading": r[8]})), {})} for r in rows]
+                  **next(({"failed": need} for need, kind, _j, word in failed
+                          if (kind == "mine-failed" or r[2] in (TRIED, LINE_FAILED))    # (a refusal's card gives no other why)
+                          and _same_word(word, {"word": r[7], "reading": r[8]})), {})} for r in rows]
         pairs = pairs_of(conn, language)
     except Exception:
         return {"made": [], "waits": [], "pairs": []}

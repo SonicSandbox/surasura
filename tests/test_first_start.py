@@ -45,10 +45,10 @@ class _World:
         self.registry = jobs.JobRegistry()
         self.clock = _Clock()
         self.lines = []
-        self.stages = []
+        self.stages, self.asked = [], []
         self.g = G.Gentle(self.registry, machine=lambda: (gentle, "8 logical CPUs" if gentle else None),
                           load=_Load(), clock=self.clock, log=self.lines.append).attach(watch=False)
-        self.g.on_reread(self.stages.append)
+        self.g.on_reread(self.stages.append, self.asked.append)
 
     def later(self, seconds):
         self.clock.now += seconds
@@ -330,3 +330,144 @@ def test_an_indexer_that_ends_between_two_looks_still_ends_the_files_stage():
     indexer.finish(ok=True)                       # no look between its start and its end
     w.later(1)
     assert G.rereading() == G.LIST and generate.state == jobs.RUNNING
+
+
+# --- NEEDS-TRUE: paused in the middle ------------------------------------------------------------------------------- #
+class _Paused:
+    """ス's pause at the registry, as `Services` holds it: what runs by itself waits at the gate; what runs is stopped."""
+
+    def __init__(self, world):
+        self.w, self.on = world, False
+        world.registry.gate(lambda kind: "ス is paused" if self.on and kind in ("indexer", "generate") else None,
+                            automatic=True, pause=True)
+
+    def pause(self, *jobs_running):
+        self.on = True
+        for job in jobs_running:
+            assert self.w.registry.cancel(job.id)
+
+    def resume(self):
+        self.on = False
+        self.w.registry.reschedule()
+
+
+def _reading():
+    w = _World()
+    p = _Paused(w)
+    w.g.reread("ja")
+    w.g.ready()
+    w.later(1)
+    indexer, _ = w.submit("indexer")
+    generate, _ = w.submit("generate")
+    w.later(1)
+    return w, p, indexer, generate
+
+
+def test_a_read_the_pause_stopped_is_not_the_files_read():
+    # why: the pause ends the indexer half-way; the list was then made from half the files, and the screen said
+    # *Making your list* while nothing ran
+    w, p, indexer, generate = _reading()
+    p.pause(indexer)
+    w.later(1)
+    indexer.finish(ok=True, cancelled=True)
+    for _ in range(3):
+        w.later(G.REREAD_ASK_MAX_S)
+    assert G.rereading() == G.FILES and w.stages == [G.FILES], "it stands for as long as the pause"
+    assert w.asked == [], "nothing asked while paused"
+    p.resume()
+    w.later(1)
+    w.later(1)
+    assert w.asked == [G.FILES], "its read asked for again, once"
+    again, _ = w.submit("indexer")
+    assert again.state == jobs.RUNNING and generate.state == jobs.WAITING
+    w.later(1)
+    again.finish(ok=True)
+    w.later(1)
+    assert G.rereading() == G.LIST and generate.state == jobs.RUNNING
+
+
+def test_a_pause_and_its_resume_between_two_looks_still_read_nothing_to_the_end():
+    w, p, indexer, generate = _reading()
+    p.pause(indexer)
+    p.resume()
+    w.later(1)
+    assert w.asked == [], "(the stopped one still ends)"
+    indexer.finish(ok=True, cancelled=True)
+    w.later(1)
+    assert G.rereading() == G.FILES and generate.state == jobs.WAITING
+    w.later(1)
+    assert w.asked == [G.FILES], "the resume's own ask found the stopped one still there"
+
+
+def test_the_list_the_pause_took_back_while_the_files_were_read_is_asked_for_after_them():
+    # why: a pause takes the waiting Generate back too; on a battery the next was asked 30 s later, and the screen had
+    # said *Your list is up to date* by then
+    w, p, indexer, generate = _reading()
+    p.pause(indexer, generate)
+    indexer.finish(ok=True, cancelled=True)
+    w.later(1)
+    p.resume()
+    again, _ = w.submit("indexer")
+    w.later(1)
+    again.finish(ok=True)
+    w.later(1)
+    assert G.rereading() == G.LIST
+    w.later(1)
+    assert w.asked == [G.LIST]
+    w.later(G.REREAD_ASK_MAX_S - 5)
+    assert G.rereading() == G.LIST, "waited for"
+    w.later(10)
+    assert G.rereading() is None, "(the switch off: none comes)"
+
+
+def test_after_the_resume_no_indexer_asked_still_lets_the_hold_go():
+    w, p, indexer, generate = _reading()
+    p.pause(indexer)
+    indexer.finish(ok=True, cancelled=True)
+    w.later(1)
+    p.resume()
+    w.later(G.REREAD_ASK_MAX_S - 1)
+    assert G.rereading() == G.FILES, "as long for the next one as at the start"
+    w.later(2)
+    assert G.rereading() == G.LIST and generate.state == jobs.RUNNING
+
+
+def test_paused_from_the_start_the_hold_waits_for_the_resume():
+    # why: 3.0.28 to this one with ス paused: after a minute the stage went on though no file was read
+    w = _World()
+    p = _Paused(w)
+    p.on = True
+    w.g.reread("ja")
+    w.g.ready()
+    w.later(3 * G.REREAD_ASK_MAX_S)
+    assert G.rereading() == G.FILES
+
+
+def test_paused_while_the_list_is_made_the_stage_stands_too():
+    w, p, indexer, generate = _reading()
+    indexer.finish(ok=True)
+    w.later(1)
+    assert G.rereading() == G.LIST and generate.state == jobs.RUNNING
+    p.pause(generate)
+    generate.finish(ok=True, cancelled=True)
+    w.later(3 * G.REREAD_GENERATE_ASK_S)
+    assert G.rereading() == G.LIST
+    p.resume()
+    w.later(1)
+    assert w.asked == [G.LIST], "nobody else asks for the list before the stopped run's rest is over"
+    w.later(G.REREAD_GENERATE_ASK_S + 20)
+    assert G.rereading() == G.LIST and w.stages == [G.FILES, G.LIST], "never *up to date* before it is made"
+    again, _ = w.submit("generate")
+    w.later(1)
+    again.finish(ok=True)
+    w.later(1)
+    assert G.rereading() is None
+
+
+def test_your_own_stop_still_ends_the_stage():
+    # (as before: *Stop* on the read drops it, so the screen gives way; only a pause goes on)
+    w, _p, indexer, _generate = _reading()
+    assert w.registry.cancel(indexer.id)
+    indexer.finish(ok=True, cancelled=True)
+    w.later(1)
+    assert G.rereading() == G.LIST

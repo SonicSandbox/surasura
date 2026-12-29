@@ -29,6 +29,7 @@ import sys
 import threading
 import time
 import traceback
+from types import SimpleNamespace
 
 # Run as `python -m app.qt.shell`, the window is the ONE imported module's: this file's body run as `__main__` was a
 # second copy beside the `app.qt.shell` that needs.py, settings_sources.py and the wizard import, with a Connect feed
@@ -169,6 +170,11 @@ class Services:
         #                                         with some
         self.whole_words_heard = []             # told (language, words) by `_whole_words_known` (services.new_words)
         self.coverage_heard = []                # COVERAGE-SENT: told (language, words %, sentences %) by `_coverage_moved`
+        self.lists_heard = []                   # told () once the window follows a list it didn't make (`_list_made`)
+        self._list_key = None                   # ... the last list followed, its own runs' too (`library_reader.list_key`)
+        self._list_owed = False                 # ... one came while a run of the window's was on its way: its end's
+        self._list_over = None                  # ... the state of a run whose end was told: nothing waits for it
+        self._list_lock = threading.Lock()      # ... the three together (the reader's thread, a run's)
         self.stats_heard = []                   # told (language, when their read began) once a Generate's or a sync's
         #                                         Stats figures are banked
         self.words_heard = []                   # BRIDGE-2: told (language) each time a word list's write lands (any
@@ -322,6 +328,9 @@ class Services:
             return
         if getattr(self.gentle, "gentle", False):
             self._wake_connect()          # Haya-LD: its next step waited for this Generate (GENERATE_FIRST)
+        if self._list_owed_at(outcome):
+            self._follow_list()           # another program's came meanwhile, and this run made none
+            return
         numbers = getattr(self.writer, "numbers", None)
         steps = (getattr(numbers, "resync", None),) if outcome == "current" else ()
         # Kura-GS2: its snapshots are written after its plan (a move between read them early), by a run whose report
@@ -340,6 +349,51 @@ class Services:
             self._coverage_moved(_run, outcome)
         except Exception as e:
             applog.log("shell", f"the moved Coverage % after a Generate: {e!r}")
+
+    def _list_owed_at(self, outcome):
+        """A run of the window's ended: its own list is kept as followed (never a second time). -> Whether another
+        program's came while it went and this run made none of its own: followed now."""
+        with self._list_lock:
+            owed, self._list_owed = self._list_owed, False
+            self._list_over = self.controller.state() if self.controller is not None else None
+            if outcome != "current":
+                return owed
+            from app.services import library_reader
+            self._list_key = library_reader.list_key()
+            return False
+
+    def _list_made(self, key):
+        """(The library reader's thread.) A finished list is on disk. The window's own runs are followed at their end
+        (`_generate_ended`); any other — Connect's, the command line's — here, once. While a run of the window's is
+        under way the stamp may be its own: left to its end (one that only waits its turn hasn't begun: followed now)."""
+        if self.closing.is_set():
+            return
+        with self._list_lock:
+            if key == self._list_key:
+                return
+            now = self.controller.state() if self.controller is not None else None
+            if now is not None and now.state in ("running", "cancelling") and now is not self._list_over:
+                self._list_owed = True
+                return
+            self._list_key = key
+        self._follow_list()
+
+    def _follow_list(self):
+        """(Any worker.) What a Generate of the window's own has read again at its end, for a list it didn't make: the
+        numbers, the ✓'s known words and Stats, the known count and Generate's mark, a Coverage % moved, the grammar
+        step; then the window (`lists_heard`). Never Anki's order: who made the list places its cards."""
+        run = SimpleNamespace(language=self.language)
+        numbers = getattr(self.writer, "numbers", None)
+        steps = [getattr(numbers, "resync", None), getattr(numbers, "read_growth", None),
+                 lambda: self._known_moved(self.language), lambda: self._coverage_moved(run, "current"),
+                 getattr(self.automation, "known_changed", None),
+                 lambda: self.chores is not None and self.chores.after_generate(run, "current"), *self.lists_heard]
+        for step in steps:
+            if step is not None:
+                try:
+                    step()
+                except Exception as e:
+                    applog.log("shell", f"following a list made elsewhere: {e!r}")
 
     def _whole_words_known(self, language):
         """(The indexer's thread; a worker, at the start.) The indexer marked the words made whole that were known by
@@ -400,9 +454,14 @@ class Services:
         subscribe = getattr(self.updates, "subscribe", None)
         if subscribe is not None:
             subscribe(self._update_state)
-        moves = getattr(self.library, "subscribe_moves", None)
-        if moves is not None:
-            moves(self._store_moved)
+        self._follow_library(self.library)
+
+    def _follow_library(self, reader):
+        """The library reader's moves and lists, heard by the duties."""
+        for name, heard in (("subscribe_moves", self._store_moved), ("subscribe_lists", self._list_made)):
+            subscribe = getattr(reader, name, None)
+            if subscribe is not None:
+                subscribe(heard)
 
     def _provide_lines(self, language):
         """Worker B's providers (W3.5 row 7): the host's line, Connect's line, the AnkiWeb mark, the journey dot — and
@@ -582,6 +641,17 @@ class Services:
             threading.Thread(target=self._kick_connect, name="connect-kick", daemon=True).start()
             return
         self._opening_look(session)
+
+    def reread_again(self, stage):
+        """(The scheduler's watcher; NEEDS-TRUE.) ス's pause is over in the middle of the whole re-read and its job isn't
+        there: asked for — every file's read, or the list. Returns at once."""
+        from app.services import gentle as gentle_module
+        if self.closing.is_set():
+            return
+        if stage == gentle_module.FILES:
+            self.chores.index(force=True)
+        elif self.replan is not None:
+            self.replan.list_wanted()
 
     def reread_changed(self, stage):
         """(The scheduler's watcher; FIRST-START.) The whole re-read ended (`stage` None): the start's look it held —
@@ -1161,7 +1231,7 @@ class Services:
                 applog.log("shell", f"the {language} library couldn't be opened: {e!r}")
                 return None, None
             if self._replan_wired:
-                reader.subscribe_moves(self._store_moved)
+                self._follow_library(reader)
             self._wire_writer(writer)
             self.library, self.writer = reader, writer
             self.load_numbers()
@@ -1444,20 +1514,51 @@ class SubLine(QLabel):
     in the header's layout, with no layout of its own): Qt asks a label's parent to lay out again at each new text, so
     Goal's count at each move laid the header, the central widget and the window out again (6 ms at 20,000 files) and
     repainted it whole. The holder takes the label's size; new words at the same size ask the header nothing — a new
-    size (a digit more, the text size, the look) asks it once."""
+    size (a digit more, the text size, the look) asks it once.
+
+    In a header without the room it drops whole parts from its end, never a part of a word (`HeaderFit`); `text()` is
+    the whole line, `shown()` what is drawn, and the hover and screen readers have the whole line."""
+
+    PART = " · "
 
     def __init__(self, parent):
+        self._full, self.dropped = "", 0                  # the whole line; how many parts of it are left out
         self.holder = _LineHolder(parent)
         super().__init__(self.holder)
         self.holder.line = self
 
+    def text(self):
+        return self._full
+
+    def shown(self):
+        return super().text()
+
     def setText(self, text):
-        if text == self.text():
+        if text == self._full:
             return
-        before = self.sizeHint()
-        super().setText(text)
-        if self.sizeHint() != before:
+        before = self.sizeHint(), self.widths()
+        self._full = text
+        self._say()
+        if (self.sizeHint(), self.widths()) != before:
             self.holder.updateGeometry()
+
+    def widths(self):
+        """The line's width whole, then with one part fewer each time, down to its first part."""
+        parts, fm = self._full.split(self.PART), self.fontMetrics()
+        return [fm.horizontalAdvance(self.PART.join(parts[:n])) + 1 for n in range(len(parts), 0, -1)]
+
+    def drop(self, parts):
+        if parts != self.dropped:
+            self.dropped = parts
+            self._say()
+            self.holder.updateGeometry()
+
+    def _say(self):
+        parts = self._full.split(self.PART)
+        super().setText(self.PART.join(parts[:max(1, len(parts) - self.dropped)]))
+        whole = self._full if self.dropped else ""
+        self.setToolTip(whole)
+        self.setAccessibleName(whole)                     # ("": its text)
 
     def changeEvent(self, event):
         super().changeEvent(event)
@@ -1482,6 +1583,47 @@ class _LineHolder(QWidget):
         super().resizeEvent(event)
         if self.line is not None:
             self.line.setGeometry(self.rect())
+
+
+class HeaderFit(QObject):
+    """The header in a window without room for all of it (New arrivals beside a long level, a large text size, 1000
+    px): Qt cut the line under the name in the middle of a word and laid New arrivals over the search box. What gives
+    way, in this order: the search box, to where its words still read; the last part of the line under the name; New
+    arrivals' small covers; the line's other parts, whole, its first kept; the search box again, to its least. Looked
+    at when the header is laid out, at nothing else."""
+
+    def __init__(self, header, names, line, search):
+        super().__init__(header)
+        self.header, self.names, self.line, self.search = header, names, line, search
+        self.arrivals = None                              # New arrivals (with a library)
+        header.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest):       # (Qt's layout has had it already)
+            self.fit()
+        return False
+
+    def fit(self):
+        search, inset = self.search, self.arrivals
+        if search.isHidden():
+            return
+        row, now = self.header.layout(), self.names.sizeHint().width()
+        room = self.header.width() - (row.sizeHint().width() - now - search.width())     # for the names and the search
+        covers = inset.covers_room() if inset is not None and not inset.isHidden() else 0
+        if covers and inset.bare:
+            room -= covers                                # (as if they showed)
+        beside = self.names.itemAt(0).sizeHint().width()                                 # the name (its gem)
+        lines = [max(beside, w) for w in self.line.widths()]
+        last = len(lines) - 1
+        ways = [(0, False), (min(1, last), False)] + [(n, True) for n in range(min(1, last), last + 1)]
+        full, reads, least = search.widths()
+        left = {way: room + (covers if way[1] else 0) - lines[way[0]] for way in ways}   # ... for the search alone
+        parts, bare = way = next((w for w in ways if left[w] >= reads), ways[-1])
+        self.line.drop(parts)
+        if covers:
+            inset.set_bare(bare)
+        search.give(max(least, min(full, left[way])))
+        row.activate()                                    # at once (nothing to do when nothing moved): no cut frame
 
 
 class TabButton(QToolButton):
@@ -1896,6 +2038,9 @@ class ShellWindow(QMainWindow):
         self.bridge.jobs_changed.connect(self._jobs_changed)
         self.bridge.jobs_changed.connect(self.phase.set_jobs)
         self.bridge.jobs_changed.connect(self.hints.jobs)    # HC-3: the first card wait, the first background Generate
+        lists_heard = getattr(services, "lists_heard", None)
+        if lists_heard is not None:
+            lists_heard.append(self.bridge.tell_list)
         coverage_heard = getattr(services, "coverage_heard", None)      # COVERAGE-SENT: the move's one-time note
         if coverage_heard is not None:
             self._coverage_relay = bridge.Relay(self)
@@ -2187,6 +2332,7 @@ class ShellWindow(QMainWindow):
         self.search = search_ui.SearchCut(self, header)
         self.search.setVisible(self.services.library is not None)
         row.addWidget(self.search)
+        self.header_fit = HeaderFit(header, names, self.subline, self.search)
         # --- end W3.2 Q3
         row.addStretch(1)                                  # the header's controls arrive with their features (G-2):
         # --- W3.2 Q1: New arrivals, an inset in the band before the level ▾ (with a library; absent until something
@@ -2197,6 +2343,7 @@ class ShellWindow(QMainWindow):
             self.arrivals_inset = arrivals_view.ArrivalsInset(header)
             self.arrivals_inset.clicked.connect(lambda _checked=False: self.open_arrivals())
             row.addWidget(self.arrivals_inset)
+            self.header_fit.arrivals = self.arrivals_inset
         # --- end W3.2 Q1
         # --- W3.2 Q3
         self.adder = add_menu.Adder(self)
@@ -2935,6 +3082,9 @@ class ShellWindow(QMainWindow):
         self.ready_screen.settings.connect(lambda: self._reread_to_side("settings"))
         self.ready_screen.tools.connect(lambda: self._reread_to_side("tools"))
         self.ready_screen.anyway.connect(self._reread_open_anyway)
+        self.ready_screen.resume.connect(lambda: self.set_paused(
+            getattr(self.services, "paused", frozenset()) - {phase_service.SURASURA}))
+        self.ready_screen.set_paused(getattr(self.services, "paused", frozenset()))
         self.pages.addWidget(self.ready_screen)
 
     def _reread_to_side(self, side):
@@ -3308,6 +3458,8 @@ class ShellWindow(QMainWindow):
         if circles == before:
             return
         self.phase.set_paused(circles)
+        if getattr(self, "ready_screen", None) is not None:
+            self.ready_screen.set_paused(circles)   # NEEDS-TRUE: *Getting your library ready* says it waits, or goes on
         resumed = self.services.set_paused(circles)
         for circle in phase_service.CIRCLES:
             if circle in circles - before:
@@ -3821,6 +3973,8 @@ class ShellWindow(QMainWindow):
         self.bridge.generate_changed.connect(self._show_generate)
         self.bridge.automation_changed.connect(self._show_automation)
         self.bridge.chores_changed.connect(self._show_chores)
+        self.bridge.list_landed.connect(self._list_landed)
+        self.bridge.list_landed.connect(lambda _made: self.services.status.refresh_soon())
         self.bridge.repaired.connect(lambda told: self._say_repaired(*told))
         self.bridge.indexed.connect(lambda _language: self._read_level())
         self.bridge.indexed.connect(lambda _language: self._previews_moved())
@@ -4438,10 +4592,15 @@ class ShellWindow(QMainWindow):
         if (state.state == "failed") != (before is not None and before.state == "failed") or ended:
             self.services.status.refresh_soon()            # its failure on, or off, the bar and Needs you (E10, HR-23)
         if ended:
-            self._check_journey()                          # a run ended: a journey on disk now, the level again
-            self._read_level()
-            if self.needs_you is not None:
-                self.needs_you.generated()                 # AUTO-SAY: Automatic may have moved it: said on Needs you
+            self._list_landed()
+
+    def _list_landed(self, _made=None):
+        """A run of the window's ended, or a list another program made was followed: a journey on disk now, the level
+        again."""
+        self._check_journey()
+        self._read_level()
+        if self.needs_you is not None:
+            self.needs_you.generated()                     # AUTO-SAY: Automatic may have moved it: said on Needs you
 
     def _generate_pressed(self):
         """A click runs Generate — or, while one the user asked for is asked for or running, cancels it (before
@@ -4571,6 +4730,8 @@ class ShellWindow(QMainWindow):
                              strings.by_itself(self, strings.JOURNEY_NONE_TIP, strings.JOURNEY_NONE_TIP_AUTO))
                 if self._status_snap is not None:
                     self._paint_journey_dot()          # Fresh-U row 16: the dot only beside a journey
+                if getattr(self, "_guide_asked", 0):   # (looked already: with no journey then)
+                    self._guide_soon.start()           # the path's first step: there is a journey to open now
         if self.duties.pop.isVisible():
             self.duties.pop.place()
 
@@ -5813,7 +5974,7 @@ def open_services(settings=None, freeze_gc=False, **kw):
             from app.services import gentle as gentle_module
             services.gentle = gentle_module.Gentle(services.registry,
                                                    lambda: settings_service.thaw(settings.get())).attach()
-            services.gentle.on_reread(services.reread_changed)
+            services.gentle.on_reread(services.reread_changed, services.reread_again)
             threading.Thread(target=reread_check, args=(services.gentle, language, settings), name="reread-check",
                              daemon=True).start()
         except Exception as e:

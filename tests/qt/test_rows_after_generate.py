@@ -33,6 +33,9 @@ class _Controller:
     def on_end(self, callback):
         self.ends.append(callback)
 
+    def state(self):
+        return SimpleNamespace(state="idle")
+
     def end(self, outcome):
         for callback in self.ends:
             callback(SimpleNamespace(language="ja"), outcome)

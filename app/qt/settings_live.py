@@ -972,7 +972,7 @@ class Live(QObject):
             door = sc.Door(S.VERSION_COPY, tooltip=row.tip, name=f"{S.VERSION_COPY}: {_version()}")
             door.clicked.connect(lambda _c=False: self.copy_version())
             # UPDATE-SAYS: the last update check couldn't check — its words, its ? and *Check again* (hidden otherwise)
-            failed = sc.StatusMark(False, S.UPDATE_CHECK_FAILED, name=row.label)
+            failed = sc.StatusMark(False, S.UPDATE_CHECK_FAILED, name=row.label.format(version=_version()))
             why = AboutMark(S.HELP_MARK)
             again = qpress.room(sc.Door(S.UPDATE_CHECK_AGAIN, tooltip=S.UPDATE_CHECK_AGAIN_TIP))
             again.clicked.connect(lambda _c=False: self.check_updates_again())

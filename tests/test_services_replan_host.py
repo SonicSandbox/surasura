@@ -279,6 +279,17 @@ def test_automation_off_makes_no_host_asks_no_generate_and_writes_nothing_but_st
     replan.finish(time.monotonic() + 1)
 
 
+def test_the_list_a_pause_stopped_is_asked_for_at_once_never_after_the_stopped_runs_rest(gate, plans, fired):
+    """NEEDS-TRUE: the first start after an update, ス resumed: a rest as long as the stopped run (5 minutes at most)
+    left the screen saying the list was up to date before it was made."""
+    replan, _registry, _controller, launches, _opener = _replan()
+    replan.keeper._rest_until = time.monotonic() + 300
+    replan.list_wanted()
+    assert h.until(lambda: launches.count() == 1, seconds=5)
+    launches.runs[0].ended(0)
+    replan.finish(time.monotonic() + 1)
+
+
 def test_the_switch_is_read_every_time_and_turning_it_off_lets_the_host_go(gate):
     """Never cached: on, a host opens; switched off (D29) the next call lets it go and opens nothing; on again, a new
     one opens."""

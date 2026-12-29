@@ -1,6 +1,7 @@
 # Every pull request's tests: the core suite on Windows, once per push (opened, a new push, reopened, ready for review),
-# never on a label or an edit, as eight shards side by side (`run_tests.py --shard I/N`, packed by the tracked
-# tests/test_times.json: four packed by file size took 27-38 min, 2026-11-21) and the public module suites beside them;
+# never on a label or an edit, as eight shards side by side (`run_tests.py --shard I/N`, packed by GitHub's own times,
+# the tracked tests/github_times.json, which `run_tests.py --save-github-times` writes from the last green runs' logs)
+# and the public module suites beside them;
 # the one `tests` job passes only if every shard and the module suites passed, and it is the check the branch requires
 # and the job pr-merge.yml reads. A pull request that changes only docs (docs/, any *.md) runs no Windows job.
 # Merging is pr-merge.yml's: a pull request into 3.0-dev or 2.x-dev merges itself when the session adds the `reviewed`
@@ -56,7 +57,7 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}     # a failed check of the files runs them
     name: core ${{ matrix.shard }}/${{ strategy.job-total }}
     runs-on: windows-latest
-    timeout-minutes: 45     # a backstop: a shard takes about an eighth of the suite's time (~14 of ~114 min)
+    timeout-minutes: 45     # a backstop: a shard takes about an eighth of the suite's time (~24 of ~190 min)
     strategy:
       fail-fast: false      # every shard runs to the end: one red shard still shows the others' results
       # Eight: a Free account runs 20 jobs at once, so two pull requests' runs (8 shards + the module suites each) fit

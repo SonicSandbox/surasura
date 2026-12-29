@@ -741,9 +741,14 @@ def test_r1_the_sub_lines_new_count_asks_the_header_nothing_and_a_longer_line_ta
         assert w.layouts_of(header) == 0 and w.layouts_of(win) == 0, w.report()
         width = line.holder.width()
         with wc.measure(win) as w:
-            line.setText("日本語 · 13 in Current · 58 files · 進撃の巨人 · 鬼灭之刃 第三季")
+            line.setText("日本語 · 1300 in Current · 5800 files")
         assert w.layouts_of(header) == 1, w.report()
         assert line.holder.width() > width and line.geometry() == line.holder.rect()
+        # a line past the room it has: the search box gives way (`shell.HeaderFit`), one layout more, never a loop
+        with wc.measure(win) as w:
+            line.setText("日本語 · 13 in Current · 58 files · 進撃の巨人 · 鬼灭之刃 第三季 · 進撃の巨人 · 鬼灭之刃 第三季")
+        assert w.layouts_of(header) <= 2, w.report()
+        assert line.geometry() == line.holder.rect()
     finally:
         line.setText(before)
         settle(30)

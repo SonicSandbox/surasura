@@ -459,8 +459,15 @@ STRINGS = {
                        "is read again."),
     "swap_waits_say_never": ("No other sentence can help. Once Anki Miner has a dictionary with it, press ⇄ in the "
                              "journey again."),      # (every word: no dictionary entry)
-    "swap_waits_say_some": ("A word with no entry isn't tried again by itself. Another's card is made once a new episode or book says "
-                            "it again, or once your library is read again."),
+    # NEEDS-TRUE (PROVISIONAL): a sentence the learner picked is the card's or none is (CARD-SENT): no new episode helps
+    "swap_waits_say_line": ("Each new card is made from the sentence you picked, no other. To change it, press ⇄ on "
+                            "another one in the journey."),
+    # … several words on one card: the parts that hold for one of them
+    "swap_waits_say_some": {"never": "A word with no entry isn't tried again by itself.",
+                            "line": ("Where you picked the sentence, no other makes the card: press ⇄ on another in the "
+                                     "journey."),
+                            "other": ("Any other word's card is made once a new episode or book says it again, or once "
+                                      "your library is read again.")},
     # NEEDS-FIX (PROVISIONAL): each word's own reason (Connect's `sentences.why_none`, Swap's TRIED)
     "swap_waits_line": "「{word}」: {why}",
     # SWAP-KEEP s4 (PROVISIONAL; Sonic 2026-12-17: once, on his press): earlier swaps left an old card in reviews
@@ -820,6 +827,7 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
                          unseen=not n.get("seen_at"), say="",
                          data={"need_id": n["id"], "item_id": n.get("item"), "connect": True, "at": n.get("at"),
                                **({"need_ids": tuple(ids)} if len(ids) > 1 else {}),
+                               **({"swap": True} if n.get("swap") and kind == "mine-failed" else {}),
                                **({"part": n["part"]} if n.get("part") is not None else {}),
                                **_episode_of(by_id, n.get("item")), **_update_version(kind)}))
     for gap in reversed((connect or {}).get("gaps") or ()):
@@ -2043,10 +2051,12 @@ def _swap_entries(connect, seen, answered=frozenset()):
             lines = tuple(NeedLine(key=f"{SWAP_WAITS}:{w['id']}", text=STRINGS["swap_waits_line"].format(
                 word=w.get("word") or "", why=_swap_wait_why(w.get("why"))), item_id=None, label=w.get("word") or "",
                 number=None, rel_path=None, actions=()) for w in waits)      # NEEDS-FIX: each word, its own reason
-            never = [w.get("why") == "no_definition" for w in waits]
+            how = {"never" if w.get("why") == "no_definition" else "line" if w.get("picked") else "other" for w in waits}
+            some = STRINGS["swap_waits_say_some"]
+            say = " ".join(some[k] for k in some if k in how) if len(how) > 1 else \
+                STRINGS[{"never": "swap_waits_say_never", "line": "swap_waits_say_line"}.get(*how, "swap_waits_say")]
             out.append(Entry(key=key, kind=SWAP_WAITS, title=title, lines=lines, actions=("leave_swap_wait",),
-                             unseen=key not in seen, say=STRINGS["swap_waits_say_never" if all(never) else
-                                                                 "swap_waits_say_some" if any(never) else "swap_waits_say"],
+                             unseen=key not in seen, say=say,
                              data={"words": [w.get("word") for w in waits]}))
     return out
 

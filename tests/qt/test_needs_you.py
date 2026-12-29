@@ -473,6 +473,8 @@ def test_rename_asks_this_one_relinks_and_its_new_joins_as_a_new_file(world):
     button(ny, ask.key, "this_one").click()
     assert wait_until(lambda: any(c[0] == "relink" for c in writer.calls), 5)
     assert [c for c in writer.calls if c[0] == "relink"] == [("relink", [gone["id"]], {"path": want})]
+    # NEEDS-TRUE: the answered card leaves at the press; this stand-in record still asks, so its next gather brings it back
+    assert wait_until(lambda: button(ny, ask.key, "its_new") is not None, 5)
     button(ny, ask.key, "its_new").click()
     assert wait_until(lambda: any(c[0] == "its_new" for c in writer.calls), 5)
     assert [c for c in writer.calls if c[0] == "its_new"] == [("its_new", [], {"path": want})]

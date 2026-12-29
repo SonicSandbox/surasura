@@ -126,6 +126,7 @@ class FakeChores(_Duty):
     def on_indexed(self, cb): self.indexed = cb
     def started(self): self._record("chores.started")
     def activated(self): self._record("chores.activated")
+    def index(self, force=False): self._record("chores.index", force)
     def language_changed(self, language): self._record("chores.language_changed", language)
     def koe_changed(self): self._record("chores.koe_changed")
     def close(self, store=True):            # as the real one: the store's close trigger too, unless store=False

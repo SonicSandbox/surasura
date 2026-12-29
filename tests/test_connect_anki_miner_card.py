@@ -104,8 +104,8 @@ def test_not_now_is_kept_in_local_data_never_in_settings(root):
     panel, _calls, pump, _tips = _card(root, READY)
     before = settings_bytes()
     panel.btn_not_now.invoke()
-    star = os.path.join(ledger.folder(), settings_panel.STAR_FILE)
-    assert pump.run(root, lambda: os.path.exists(star))
+    assert pump.run(root, settings_panel.star_answered)        # (readable: a file just renamed in is there a moment before)
+    assert os.path.exists(os.path.join(ledger.folder(), settings_panel.STAR_FILE))
     assert panel.star_box is None
     assert settings_bytes() == before, "settings.json untouched"
     panel.card_buttons["Check again"].invoke()

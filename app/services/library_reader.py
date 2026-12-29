@@ -61,6 +61,9 @@ library store, on a plain thread of its own — never the window's thread.
 - **A drag holds it** (06 E6, `hold()` / `release()`): while held it still reads and merges the feed (its copy stays
   current) but builds and publishes nothing, so nothing moves under the hand; `release()` builds and publishes once. An
   item gone meanwhile is told at once (`subscribe_gone(cb)`: `cb(item_ids)`) — the drag of a removed item is let go.
+- **A list was made** (`subscribe_lists(cb)`: `cb(key)`), whoever made it: a Generate takes the run stamp away as it
+  begins to write and puts it back last, so a new one is a whole list. One stat a look, no look of its own: the maker
+  rings the store's bell at its end (`cli.verbs.generate`, Connect's too).
 - **What arrived** (Hon a7, `subscribe_arrived(cb)`: `cb(work_ids)`; None at the first read): after each read, the
   works whose files arrived or changed (a look, + Add, Extract, a drop; an item regrouped) — the window's covers look
   at those titles only (`app/qt/covers.look`), never the library again.
@@ -81,6 +84,7 @@ from app.services import view_rows
 from app.services import window_idle
 
 POLL_S = 0.1                     # the store's FEED_POLL
+RUN_STAMP = "run_signature.txt"  # `analyzer.RUN_STAMP_FILE`, named without importing the engine
 _THAWED = [False]                # A4 P-gil: a reader stopped since the last freeze (its library may still be held)
 _GC = threading.Lock()           # A4 P-gil (E-L2W): the collector's one switch in the window's process (`pause_gc`)
 _PAUSES = [0]                    # the builds that hold it paused now: the reader's looks, the numbers' loads
@@ -232,6 +236,16 @@ def _hand_elsewhere(ref, answers):
         reader.set_elsewhere(answers)
 
 
+def list_key():
+    """The finished list on disk, as (time, size) of its run stamp; None while a Generate writes, or with no list."""
+    from app.path_utils import get_user_file
+    try:
+        st = os.stat(os.path.join(get_user_file("results"), RUN_STAMP))
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size) if st.st_size else None
+
+
 class LibraryReader:
     def __init__(self, opener, language="ja", numbers=None, mining=None, poll=POLL_S, cache_file=None,
                  cache_rows=view_rows.CACHE_ROWS, freeze_gc=False, watch=None, connect=None, play=None,
@@ -271,6 +285,8 @@ class LibraryReader:
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._stop = threading.Event()
+        self._list_subscribers = []        # told a list made since the reader started, whoever made it (`_list_made`)
+        self._list_key = None              # ... the run stamp last seen (`list_key`)
         self._subscribers = []
         self._move_subscribers = []
         self._gone_subscribers = []
@@ -383,6 +399,13 @@ class LibraryReader:
         """`callback(language, versions)` once per move of the order or the pins (any writer), on the reader's thread."""
         with self._lock:
             self._move_subscribers.append(callback)
+
+    def subscribe_lists(self, callback):
+        """`callback(key)` once per finished list (`list_key`), any program's, on the reader's thread. One made since
+        the reader started and told to nobody yet is told at the next look, asked now."""
+        with self._lock:
+            self._list_subscribers.append(callback)
+        self._wake.set()
 
     def subscribe_versions(self, callback):
         """finish-pending: `callback(versions)` once per move of any of the store's versions — a re-order recorded
@@ -707,6 +730,7 @@ class LibraryReader:
 
     # --- the thread ------------------------------------------------------------------------------------------------- #
     def _run(self):
+        self._list_key = list_key()                 # before anything of the list is read: a later one is told
         try:
             if not self._stop.is_set():
                 self._first_screen()
@@ -719,6 +743,7 @@ class LibraryReader:
             window_idle.wait()                      # Up next 2: a look starts while the window rests (its stretch
             if self._stop.is_set():                 # never takes turns at Python's lock with a view's build)
                 break                               # (stopped meanwhile: no look)
+            self._list_made()
             paused = self._pause_gc()               # A4 P-gil
             try:
                 self._look()
@@ -1150,6 +1175,21 @@ class LibraryReader:
                 cb(self.language, versions)
             except Exception:
                 pass                                # a listener's fault never stops the reader
+
+    def _list_made(self):
+        """The run stamp looked at (one stat): another than the last seen is a list finished since, told once. With
+        nobody to tell yet (the window's duties aren't made), it stays to be told."""
+        with self._lock:
+            subscribers = list(self._list_subscribers)
+        key = list_key() if subscribers else None
+        if key is None or key == self._list_key:
+            return                                  # (None: a Generate is writing, or none ever finished)
+        self._list_key = key
+        for cb in subscribers:
+            try:
+                cb(key)
+            except Exception as e:
+                print(f"Library reader: a list's listener failed: {e!r}")
 
     def _tell_gone(self, ids):
         self._tell("_gone_subscribers", ids)

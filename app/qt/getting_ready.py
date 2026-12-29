@@ -20,6 +20,10 @@ time left from its rate over the last RATE_WINDOW_S (`estimate`, Qt-free); befor
 files*, never a guess. The list's share is half the files' time (the warm Generate after a re-read: lib20k 96 s after
 172 s; lib2k 11.5 s after 22 s). No motion of its own: the lit share and the gem move with the count (reduced motion
 changes nothing).
+
+Paused (NEEDS-TRUE; `set_paused`): with ス paused nothing here goes on until the learner resumes it, so the line under
+the well says so in place of the figures (*Reading 2,000 files · paused*; the count and the well stand) with *Resume*
+under it; a chip whose own circle is paused says that in its tip, never *goes on by itself*.
 """
 import time
 
@@ -31,6 +35,7 @@ from app import scrub, theme
 from app.qt import settings_controls as sc
 from app.qt import settings_frame as frame
 from app.qt import strings, style, tooltip
+from app.services import phase
 
 LOOK_MS = 500                   # the count read again (the indexer writes its line every 0.5 s)
 RATE_WINDOW_S = 15.0            # the rate is the files read over this many seconds
@@ -195,11 +200,13 @@ class Well(QWidget):
 
 
 class GettingReady(QWidget):
-    """The slab. `settings` / `tools` / `anyway`: its three presses. `count()` -> (done, total) or None: the indexer's
-    count now, a worker's call (`look` runs it through `run`: `bridge.run_in_worker`'s signature)."""
+    """The slab. `settings` / `tools` / `anyway` / `resume` (ス, while it is paused): its presses. `count()` ->
+    (done, total) or None: the indexer's count now, a worker's call (`look` runs it through `run`:
+    `bridge.run_in_worker`'s signature)."""
     settings = pyqtSignal()
     tools = pyqtSignal()
     anyway = pyqtSignal()
+    resume = pyqtSignal()
 
     def __init__(self, version, count=None, run=None, parent=None, clock=None):
         super().__init__(parent)
@@ -207,6 +214,8 @@ class GettingReady(QWidget):
         self._count, self._run = count, run
         self._clock = clock or time.monotonic
         self.stage = None
+        self.paused = frozenset()        # the circles paused now (`set_paused`)
+        self.count = None                # the files' last count shown (done, total)
         self.samples = []
         self.told = None                 # the last time left told (seconds): kept through a stall, never back to words
         px = frame._px
@@ -245,6 +254,12 @@ class GettingReady(QWidget):
         self.words.setObjectName("windowline")
         self.words.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         box.addWidget(self.words)
+        resume = QHBoxLayout()
+        resume.addStretch(1)
+        self.resume_button = self._button(*strings.PHASE_RESUME, self.resume, resume)
+        self.resume_button.hide()
+        resume.addStretch(1)
+        box.addLayout(resume)
         self.figures = QFrame(slab)
         self.figures.setObjectName("readyfigures")
         self.figures.setStyleSheet(f"QFrame#readyfigures {{ background: {sc._c('cut').name()}; border-radius: "
@@ -339,15 +354,36 @@ class GettingReady(QWidget):
 
     # --- what it shows ------------------------------------------------------------------------------------------ #
     def _words(self, text):
-        """The line under the well in place of the figures (no time can be told yet, or the list's stage)."""
+        """The line under the well in place of the figures (no time can be told yet, the list's stage, or paused)."""
         self.figures.hide()
-        self.words.setText(text)
+        self.words.setText(strings.READY_PAUSED.format(what=text) if self._held() else text)
         self.words.show()
+
+    def _held(self):
+        """Is ス paused: the files' read and the list's Generate wait for its resume."""
+        return phase.SURASURA in self.paused
+
+    def set_paused(self, circles):
+        """NEEDS-TRUE: the circles paused now (the shell's, on the press): said at once, *Resume* shown while ス is one;
+        resumed, the time left is told again only from a new rate."""
+        circles, held = frozenset(circles), self._held()
+        if circles == self.paused:
+            return
+        self.paused = circles
+        for chip, circle, (_glyph, word) in zip(self.chips, strings.READY_WAITS_CIRCLES, strings.READY_WAITS_CHIPS):
+            tip = strings.PAUSED_WAITS.format(what=word, circle=strings.PAUSED_CIRCLE[circle]) if circle in circles \
+                else strings.READY_WAITS_TIP
+            chip.setToolTip(tip)
+            chip.setAccessibleName(tip if circle in circles else strings.READY_CHIP_NAME.format(word=word, tip=tip))
+        if self._held() != held:
+            self.samples, self.told = [], None
+            self.resume_button.setVisible(self._held())
+            self.show_stage(self.stage, self.count)
 
     def show_stage(self, stage, count=None):
         """The stones, the well and the figures for `stage` (FILES · LIST) and the files' `count` (done, total) or
         None."""
-        self.stage = stage
+        self.stage, self.count = stage, count
         done_mark = strings.READY_DONE_MARK
         if stage == LIST:
             self.stones.set_steps(("cut", "cut", "ring", "rock"), (done_mark, done_mark, "", ""))
@@ -364,7 +400,7 @@ class GettingReady(QWidget):
                               (done_mark, strings.READY_FILES_COUNT.format(done=done, total=total), "", ""))
         self.bar.set(done, total)
         _done, left = estimate(self.samples, total, self._clock())
-        if left is None and self.told is None:
+        if self._held() or left is None and self.told is None:
             self._words(strings.READY_READING_N.format(total=total))
             return
         self.told = left if left is not None else self.told      # a stall (one big file) keeps the last time told
@@ -379,7 +415,9 @@ class GettingReady(QWidget):
         if count is None or self.stage != FILES:
             return
         now = self._clock()
-        if not self.samples or self.samples[-1][1] != count[0]:
+        if self._held():
+            pass                                                 # (a count its last run left: no rate)
+        elif not self.samples or self.samples[-1][1] != count[0]:
             self.samples.append((now, count[0]))
             self.samples = [s for s in self.samples if now - s[0] <= 4 * RATE_WINDOW_S] or self.samples[-1:]
         self.show_stage(FILES, count)

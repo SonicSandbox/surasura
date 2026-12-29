@@ -66,7 +66,7 @@ def library(request, tmp_path, monkeypatch):
     language, script = request.param
     monkeypatch.setattr(analyzer, "SANITIZE_JA", language == "ja")
     monkeypatch.setattr(zh_script, "effective", lambda lang, wanted=None: script if lang == "zh" else "asis")
-    for name in ("_KNOWN_FILE", "_KNOWN_KEPT", "_KNOWN_APPROX", "_IGNORED_ENTRIES"):
+    for name in ("_KNOWN_KEPT", "_KNOWN_APPROX", "_IGNORED_ENTRIES"):
         monkeypatch.setattr(ti, name, {}, raising=False)
     got = Library(language, script, tmp_path)
     got.write(**{w: ("CARD" if i % 2 else "KNOWN") for i, w in enumerate(JA_KNOWN if language == "ja" else ZH_KNOWN)})

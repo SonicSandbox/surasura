@@ -4312,8 +4312,7 @@ def _figure_row(raw, file_signature):
 
 _FIGURE_KEPT = {}       # a token store's path -> the figure's record last read from it (`known_figure_record`)
 _IGNORED_ENTRIES = {}   # KnownWord.json's path -> (its signature, its IGNORED dictForms), for ignored_entries
-_KNOWN_FILE = {}        # KnownWord.json's path -> ((the language, its signature), its known and carded dictForms)
-_KNOWN_KEPT = {}        # its path -> ((the language, its signature), the packed readings, `_known_by_kept`'s two sets)
+_KNOWN_KEPT = {}        # KnownWord.json's path -> ((the language, its signature), the packed readings, `_known_by_kept`'s two sets)
 _KNOWN_APPROX = {}      # KnownWord.json's path -> ((its signature, the script), `preview_known_approx`'s answer)
 # How the analyzer reads a known term beyond the tokenizer and the settings (`known_suffix`): 1 = a sentence's speaker
 # label is no word of it (analyzer ENGINE_REVISION 74); 2 = a known katakana abbreviation makes none of its pieces known
@@ -4324,21 +4323,17 @@ _TERMS_READ = [None]    # (the per-term cache as packed, its key, its terms): St
 
 
 def _known_file_terms(path, language):
-    """KnownWord.json's known and carded dictForms, as written and in its order. Parsed once a change of the file, by
-    its `known_signature` (the parse is one call that holds Python's lock, the window's thread waiting: STATS-LAG); the
-    same parse answers `_ignored_file_entries`. A file that won't read raises, and is never kept."""
+    """KnownWord.json's known and carded dictForms, as written and in its order. The parse is one call that holds
+    Python's lock, the window's thread waiting (STATS-LAG): its two callers keep what they make of it, once a change of
+    the file, and it answers `_ignored_file_entries` too. A file that won't read raises."""
     from app.path_utils import read_text
     signature = known_signature(path)                   # (before the read: a write during it is read next time)
-    kept = _KNOWN_FILE.get(path)
-    if kept is not None and kept[0] == (language, signature):
-        return kept[1]
     data = json.loads(read_text(path, language))        # its own encoding
     entries = data.get("words", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
     terms = tuple(e["dictForm"] for e in entries                    # (an entry of another shape: left out, alone)
                   if isinstance(e, dict) and (e.get("knownStatus") == "KNOWN" or e.get("hasCard") == 1)
                   and e.get("dictForm") and isinstance(e["dictForm"], str))
     keep_ignored_entries(path, language, signature, data=data)
-    _KNOWN_FILE[path] = ((language, signature), terms)
     return terms
 
 

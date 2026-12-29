@@ -1084,6 +1084,9 @@ class Services:
                 kick.kick(settings_service.thaw(self.settings.get()))
             except Exception as e:
                 applog.log("connect", f"not started after its resume: {e!r}")
+        from app.services import gentle as gentle_module
+        if phase_service.SURASURA in circles and gentle_module.rereading() is not None:     # NEEDS-TRUE: the read of
+            self.chores.index(force=True)             # every file goes on, though the one the pause stopped still ends
         self.activated()                              # (Anki resumed: the focus's look runs the start's look it held)
 
     def replan_settling(self):

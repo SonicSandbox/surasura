@@ -106,6 +106,23 @@ def test_a_resume_of_new_arrivals_alone_never_kicks_connect_by_itself(qapp, anki
     assert anki.kicks == [], "(place_held kicks Connect itself when its placements gave it work)"
 
 
+@pytest.mark.parametrize("stage, circle, asks", [("files", P.SURASURA, 1), (None, P.SURASURA, 0), ("files", P.ANKI, 0)])
+def test_a_resume_in_the_first_read_asks_for_the_read_again_though_the_stopped_one_still_ends(
+        qapp, anki, monkeypatch, stage, circle, asks):
+    """NEEDS-TRUE. Why: ▶ right after ⏸ found the indexer still ending (*busy*): nobody asked for the next one, the page
+    stood a minute and the list came from half the files."""
+    from app.services import gentle
+    monkeypatch.setattr(gentle, "rereading", lambda: stage)
+    services, _said, _log = _paused_services(dict(ON, paused=[circle]))
+    asked = []
+    services.chores.index = lambda force=False: asked.append(force)
+    services.started = True
+    services.paused = frozenset()
+    services.resumed(frozenset({circle}))
+    _settled(services)
+    assert asked == [True] * asks, "forced: kept while one still ends, never throttled"
+
+
 def _began(services):
     return services.automation.called(BEGAN)
 

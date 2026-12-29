@@ -638,10 +638,10 @@ def _failed_lines_over(ledger, language, row):
     """NEEDS-TRUE: a job of `row`'s word ended: the *Needs you* lines of its earlier jobs that failed are over (its card
     is made, or its own line says why not): one line a word."""
     from app.connect import ledger as ledger_mod
-    over = [need for need, words in ledger.conn.execute(
+    over = [need for need, words in ledger.conn.execute(      # (another reading's ⇄ keeps its own)
         "SELECT n.id, j.words FROM needs n JOIN jobs j ON j.id = n.job_id WHERE n.language = ? AND n.kind = 'mine-failed' "
         "AND n.fixed_at IS NULL AND j.kind = ? AND j.id != ?", (language, ledger_mod.SWAP, row["job_id"])).fetchall()
-        if (ledger_mod._words(words) or [("",)])[0][0] == row["word"]]
+        if _same_word(dict(zip(("word", "reading"), (ledger_mod._words(words) or [("", "")])[0])), row)]
     if over:
         with ledger.transaction():
             ledger.conn.executemany("UPDATE needs SET fixed_at = ? WHERE id = ?", [(_now(), need) for need in over])

@@ -325,7 +325,7 @@ def test_paused_in_the_middle_it_keeps_its_count_and_never_tells_a_time(qapp, tm
         assert slab.words.text() == paused and slab.bar.done == 500 and "500 / 2,000" in slab.stones.text()
         QTest.mouseClick(slab.resume_button, Qt.MouseButton.LeftButton)
         assert slab.words.text() == strings.READY_READING_N.format(total=2000), "a time again only from a new rate"
-        assert wait_until(lambda: "chores.activated" in str(w.log), 10), "the read is asked again"
+        assert wait_until(lambda: "chores.index" in str(w.log), 10), "the read is asked again"
     finally:
         w.close()
 

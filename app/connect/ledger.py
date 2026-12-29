@@ -334,7 +334,7 @@ def left_of(language, item_ids, db_path=None):
             raise
         if (schema and str(schema[0]).isdigit() and int(schema[0]) > SCHEMA) or "picked" not in cols:
             return out
-        named, ids = {i: {} for i in out}, list(out)
+        named, ids, of = {i: {} for i in out}, list(out), {}        # `of`: the reading a *no* was said for, where one is
         for k in range(0, len(ids), 500):
             chunk, marks = ids[k:k + 500], ",".join("?" * min(500, len(ids) - k))
             for item_id, raw, asked in conn.execute(        # only from each item's newest pick of the whole episode on
@@ -354,19 +354,24 @@ def left_of(language, item_ids, db_path=None):
                 for w in left if isinstance(left, list) else ():
                     if isinstance(w, dict) and w.get("word") and w.get("why"):
                         named[item_id][str(w["word"])] = str(w["why"])
+                        of[item_id, str(w["word"])] = w.get("reading")
             decided = set()                 # (item, word) its newest answer read: it decides (`refusals`)
-            for item_id, word, outcome in conn.execute(     # every job's answers, the newest first
-                    f"SELECT j.item_id, o.word, o.outcome FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE "
+            for item_id, word, reading, outcome in conn.execute(     # every job's answers, the newest first
+                    f"SELECT j.item_id, o.word, o.reading, o.outcome FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE "
                     f"j.language = ? AND j.item_id IN ({marks}) ORDER BY o.rowid DESC", [language] + chunk):
                 if not word or (item_id, word) in decided or outcome in ("uncertain", "not_attempted"):
                     continue
                 decided.add((item_id, word))
                 if outcome in LEFT_WHY:
+                    if str(word) not in named[item_id]:
+                        of[item_id, str(word)] = reading
                     named[item_id].setdefault(str(word), LEFT_WHY[outcome])
-        over = {w for w, _r in _defined_since(conn, language)}
+        over = _defined_since(conn, language)
+        words_over = {w for w, _r in over}
         for item_id, words in named.items():
             out[item_id] = [{"word": w, "why": why} for w, why in words.items()
-                            if not (why == LEFT_WHY["no_definition"] and w in over)]
+                            if not (why == LEFT_WHY["no_definition"] and (
+                                (w, of[item_id, w]) in over if of.get((item_id, w)) else w in words_over))]
     finally:
         conn.close()
     return out

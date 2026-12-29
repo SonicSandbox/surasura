@@ -334,12 +334,12 @@ def with_progress(state, progress, now=None):
     now = time.time() if now is None else now
     stages, stage = progress["stages"], max(1, progress["stage"])
     files, part = max(1, stages // 2), min(1.0, (progress.get("done") or 0) / (progress.get("total") or 100))
-    first = 2 * (state.get("kept") or 0) + 1            # the file at hand: those kept go by in its first minutes, never
-    if stage < first:                                   # told as if it were at them again (F9); after those minutes,
-        if 0 <= now - (state.get("started") or 0) < PACE_GAP_S:     # what it is at is what it is at
-            stage, part = first, 0.0
+    first = 2 * (state.get("kept") or 0) + 1            # the file at hand: those kept go by first (their listening is
+    if stage < first:                                   # there: no share of it is told), never told as if it were at
+        if now - (state.get("started") or 0) >= PACE_GAP_S and stage % 2 and part:     # them again (F9) — unless, its
+            state = dict(state, kept=0)                 # first minutes over, it does listen to one again
         else:
-            state = dict(state, kept=0)
+            stage, part = first, 0.0
     heard = min(1.0, (stage // 2 + (part if stage % 2 else 0)) / files)     # lining up takes little beside listening
     if state.get("heard_at") is None or not 0 <= now - state["heard_at"] <= PACE_GAP_S or \
             now - (state.get("started") or 0) < PACE_GAP_S:

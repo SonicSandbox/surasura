@@ -293,6 +293,12 @@ def test_the_answer_of_another_reading_stands(tmp_path):
         _refused(led, "ja", 4, "生", "セイ")
         assert led.uncardable("ja") == {("生", "セイ")}
         assert led.refusals("ja", [4]) == {4: {("生", "セイ"): NO}}
+        _refused(led, "ja", 6, "生", "ナマ")
+        _refused(led, "ja", 7, "生", "ナマ", outcome="made")
+        path = str(tmp_path / "ledger.sqlite")
+    left = left_of("ja", [4, 6], path)
+    assert [w["word"] for w in left[4]] == ["生"], "せい: its *no* is the newest, though なま has its card"
+    assert left[6] == [], "なま has its card since"
 
 
 # --- *Try again* on a ⇄ that failed ----------------------------------------------------------------------------------- #
@@ -332,6 +338,15 @@ def test_try_again_on_a_failed_swap_sends_that_swap_again_and_its_line_goes_with
     assert ledger.conn.execute("SELECT COUNT(*) FROM jobs WHERE item_id = ? AND kind != 'swap' AND state != 'done'",
                                (item,)).fetchone()[0] == 0, "never a Mine of its episode"
     assert swap.send_again(lang, need) is False, "its card is made: nothing to ask for"
+
+
+@pytest.mark.parametrize("reading, stays", [("ナマ", False), ("なま", False), ("", False), ("セイ", True)])
+def test_a_swaps_end_takes_the_failed_line_of_its_own_reading_alone(ledger, tmp_path, reading, stays):  # noqa: F811
+    """Why: 生 (せい)'s card made took away *Try again* of 生 (なま), whose sentence is still to make."""
+    failed = ledger.queue_swap("ja", 1, "生", "ナマ", 1.0, store_id="store-1")
+    ledger.need("ja", "mine-failed", "Anki Miner stopped", item_id=1, job_id=failed)
+    swap._failed_lines_over(ledger, "ja", {"word": "生", "reading": reading, "job_id": failed + 1})
+    assert bool(_lines(ledger, "ja")) is stays
 
 
 @LANGS

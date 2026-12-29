@@ -1333,6 +1333,8 @@ def test_what_was_kept_is_believed_for_its_first_minutes_only():
     assert (at(2, 1060.0)["file"], at(9, 1060.0)["file"], at(11, 1060.0)["file"]) == (5, 5, 6)
     late = at(3, 1000.0 + lineup.PACE_GAP_S)
     assert (late["file"], late["kept"]) == (2, 0)
+    passing = lineup.with_progress(state, {"stage": 4, "stages": 12, "done": 0, "total": 0}, now=1000.0 + 3600)
+    assert (passing["file"], passing["kept"]) == (5, 4), "forty files kept take longer than those minutes to go by"
     assert lineup._kept({"kept": 4, "file": 5}, None, 6) == 4 == lineup._kept({}, {"stage": 9, "stages": 12}, 6)
     assert lineup._kept({}, None, 6) == 0 == lineup._kept({"file": 5}, {"stage": 1, "stages": 2}, 1), "one file: none kept"
 

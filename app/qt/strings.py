@@ -855,7 +855,7 @@ PHASE_PAUSED_DECIDE = "Paused · right-click to resume"   # Mado-PZ3 (PROVISIONA
 #   opens the decision (a7), so its hover never says a click resumes it
 PHASE_PRESS_PAUSE = "• Click: pause what it runs by itself"
 PHASE_PAUSE = ("Pause", "Nothing starts here by itself until you resume it. What runs now stops at its next safe point")
-PHASE_RESUME = ("Resume", "What waited starts again. What it finished stays")
+PHASE_RESUME = ("Resume", "What waited starts again. A step it stopped begins again")
 # Mado-PZ2 (Sonic 2026-11-19: no *Pause all* bubble — it's in each circle's right-click, under *Pause* / *Resume*, and a
 # Shift-click on any circle does it; PROVISIONAL words): each does to all five what the click does to that one (an
 # amber circle's too: Shift pauses, it never opens the decision)

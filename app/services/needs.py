@@ -466,8 +466,8 @@ STRINGS = {
     "swap_waits_say_some": {"never": "A word with no entry isn't tried again by itself.",
                             "line": ("Where you picked the sentence, no other makes the card: press ⇄ on another in the "
                                      "journey."),
-                            "other": ("Another's card is made once a new episode or book says it again, or once your "
-                                      "library is read again.")},
+                            "other": ("Any other word's card is made once a new episode or book says it again, or once "
+                                      "your library is read again.")},
     # NEEDS-FIX (PROVISIONAL): each word's own reason (Connect's `sentences.why_none`, Swap's TRIED)
     "swap_waits_line": "「{word}」: {why}",
     # SWAP-KEEP s4 (PROVISIONAL; Sonic 2026-12-17: once, on his press): earlier swaps left an old card in reviews

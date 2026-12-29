@@ -134,6 +134,20 @@ def test_nothing_kept_or_another_switch_reads_the_spellings_as_before(library, m
         assert library.look() == spelled
 
 
+def test_an_entry_of_another_shape_costs_no_other_word(library):
+    """A hand-edited file: what isn't a word is left out alone, with the kept readings and without them."""
+    library.write(**{NEW[library.language]: "KNOWN"})
+    soon = library.look()
+    with open(library.path, encoding="utf-8") as f:
+        data = json.load(f)
+    data["words"][1:1] = ["雨", None, 3, {"dictForm": 7, "knownStatus": "KNOWN"}, {"dictForm": None, "hasCard": 1}]
+    with open(library.path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    assert library.look() == soon
+    library.store.set_meta("known_terms", "")
+    assert len(library.look()[1]) == len(data["words"]) - 5
+
+
 def test_a_burst_of_marks_parses_the_file_once_a_mark_and_unpacks_the_readings_once(library, monkeypatch):
     from app import path_utils
     parsed, unpacked = [], []

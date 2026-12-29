@@ -17,8 +17,8 @@ PCT_ROLE = Qt.ItemDataRole.UserRole + 1
 SUB_ROLE = Qt.ItemDataRole.UserRole + 2
 IN_SIGHT = 6                    # rows in sight; the rest behind the fold
 OPEN_MOST = 14                  # opened, the table's height in rows (more scroll inside it)
-HEADS = tuple("\n".join(name.rsplit(" ", 1)) for name in strings.STATS_COLUMNS)      # each in two lines, so its column
-#                                 is no wider than its figures need: a title is read first and gives way last (KNOWN-KEPT)
+HEADS = tuple("\n".join(name.rsplit(" ", 1)) for name in strings.STATS_COLUMNS)      # (*Words you / know*: a column no
+#                                 wider than its figures need; a title is read first and gives way last, KNOWN-KEPT)
 COLUMN_OF = {v: k for k, v in strings.STATS_SORT_BY.items()}      # an order -> its column's head
 FIRST_WAY = {"easiest": Qt.SortOrder.AscendingOrder}              # an order's own way (fewest new words first); the
 #                                                                   rest the most first
@@ -307,8 +307,7 @@ class MediaSection(Slab):
     def restyle(self):
         super().restyle()
         if hasattr(self, "table"):
-            self._widths()
-            self.filled = None
+            self.filled = None                            # (filled again, its columns with it: `_widths`)
             self._fill()
 
     def _widths(self):

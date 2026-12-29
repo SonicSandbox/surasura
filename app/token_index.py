@@ -4334,8 +4334,9 @@ def _known_file_terms(path, language):
         return kept[1]
     data = json.loads(read_text(path, language))        # its own encoding
     entries = data.get("words", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
-    terms = tuple(e["dictForm"] for e in entries
-                  if (e.get("knownStatus") == "KNOWN" or e.get("hasCard") == 1) and e.get("dictForm"))
+    terms = tuple(e["dictForm"] for e in entries                    # (an entry of another shape: left out, alone)
+                  if isinstance(e, dict) and (e.get("knownStatus") == "KNOWN" or e.get("hasCard") == 1)
+                  and e.get("dictForm") and isinstance(e["dictForm"], str))
     keep_ignored_entries(path, language, signature, data=data)
     _KNOWN_FILE[path] = ((language, signature), terms)
     return terms

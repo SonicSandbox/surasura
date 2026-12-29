@@ -76,11 +76,17 @@ def _closed_with(language, *presses):
 
 
 def _kept(language):
-    try:
-        with open(hand_marks.path(language), encoding="utf-8") as f:
-            return [(e["word"], e["mark"]) for e in json.load(f)["marks"]]
-    except FileNotFoundError:
-        return None
+    """The file of kept marks as [(word, mark)], or None. Read while a worker may be replacing it, which Windows
+    refuses for a moment: asked again."""
+    for _ in range(200):
+        try:
+            with open(hand_marks.path(language), encoding="utf-8") as f:
+                return [(e["word"], e["mark"]) for e in json.load(f)["marks"]]
+        except FileNotFoundError:
+            return None
+        except PermissionError:
+            threading.Event().wait(0.01)
+    raise AssertionError("the kept marks' file stayed closed")
 
 
 def _bytes(language):

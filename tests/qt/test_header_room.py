@@ -163,6 +163,8 @@ def test_a_new_count_in_a_shortened_line_is_followed_whole(win):
         if win.subline.dropped == 2:
             break
     assert win.subline.shown() == "日本語"
+    for _ in range(3):                                      # (nothing on its way that would lay the header out anyway)
+        QApplication.processEvents()
     win.subline.setText("日本語 · 5")                        # (what is drawn is as wide as before, the whole line isn't)
     QApplication.processEvents()
     assert win.subline.shown() == "日本語 · 5"

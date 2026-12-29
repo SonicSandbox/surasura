@@ -37,7 +37,7 @@ from app.qt import bridge, confirm, style
 from app.qt import press as qpress
 from app.qt import word_lists_strings as s
 from app.qt.windows import SecondaryWindow, say_in_bar, show
-from app.services import word_lists
+from app.services import window_idle, word_lists
 
 WORD = Qt.ItemDataRole.UserRole                           # a row's word, as the list holds it
 SOURCE = Qt.ItemDataRole.UserRole + 1                     # where it is held: "list" · "known" · "names" · "learning"
@@ -693,7 +693,8 @@ class WordListsWindow(SecondaryWindow):
             shell, spelled = self.shell, self.spelled     # what was done (nothing left to paint)
             bridge.run_in_worker(services.mark_asked, asked, language, marks,
                                  then=lambda result: say_in_bar(shell, _marked_line(*_answer(result), sent, spelled)),
-                                 failed=lambda info: say_in_bar(shell, _marked_line(*_answer(info[0]), sent, spelled)))
+                                 failed=lambda info: say_in_bar(shell, _marked_line(*_answer(info[0]), sent, spelled)),
+                                 tier=window_idle.T1)
             return
         self.sent = sent
         self.writes += 1

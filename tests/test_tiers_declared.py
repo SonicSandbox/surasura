@@ -39,6 +39,8 @@ TIER1 = {
         (1, "the word he just marked, taken back while its cell and level bar are in view"),
     ('app/qt/stats_page.py', 'StatsPage._read_needed', 'pool', 'run_in_worker', 'work|T1'):
         (1, "the Stats tab in view: its words you needed and its JLPT levels"),
+    ('app/qt/word_lists_window.py', 'WordListsWindow._send', 'pool', 'run_in_worker', 'services.mark_asked|T1'):
+        (1, "the marks still waiting as *Your words* closed: the bar says what was done"),
     ("app/qt/word_peek.py", "PeekHost._write", "queue", "Worker", "|T1"):
         (1, "a word card's ✓ written while the card is open in front of him"),
     ("app/qt/settings_live.py", "Live._unlink_phone", "pool", "run_in_worker", "self.shell.piyo_phone.unlink|T1"):

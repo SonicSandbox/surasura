@@ -110,7 +110,7 @@ class HandMarks:
         program holds the known words."""
         if any(os.path.exists(path(language)) for language in LANGUAGES):
             from app.services.automation import Worker      # (its own: it may wait long, and a `keep` never behind it)
-            Worker("kept-marks-start", tier=window_idle.T1).put(self._until_written)
+            Worker("kept-marks-start", tier=window_idle.T2).put(self._until_written)
 
     def _until_written(self):
         while not self.over.is_set() and not self.write_kept():
@@ -120,7 +120,7 @@ class HandMarks:
         with self._lock:
             if self._worker is None:
                 from app.services.automation import Worker
-                self._worker = Worker("kept-marks", tier=window_idle.T1)
+                self._worker = Worker("kept-marks", tier=window_idle.T2)
             worker = self._worker
         worker.put(call)
 

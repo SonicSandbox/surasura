@@ -340,6 +340,7 @@ def test_the_rows_lines_hold_the_page_at_200_percent_and_text_size_large(scale, 
     env = dict(os.environ, QT_SCALE_FACTOR=scale, QT_QPA_PLATFORM="offscreen", SURASURA_FREEZE_MOTION="1",
                SURASURA_TEST_ROOT=str(tmp_path), PYTHONIOENCODING="utf-8")
     code = ("import json\n"
+            "from PyQt6 import sip\n"
             "from PyQt6.QtCore import QPoint\n"
             "from PyQt6.QtWidgets import QApplication\n"
             "app = QApplication(['settings-rules-scale'])\n"
@@ -361,12 +362,18 @@ def test_the_rows_lines_hold_the_page_at_200_percent_and_text_size_large(scale, 
             "l.words.sizeHint().width() for l in rows.lines.values())\n"
             "bridge.wait_for_workers(10000)\n"
             "dpr = app.primaryScreen().devicePixelRatio()\n"
-            "print('RESULT ' + json.dumps([y0, y1, y2, fits, dpr, store.calls[-1][0]]))\n")
-    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True,
-                          encoding="utf-8", timeout=240)
+            "from app.qt import shell\n"
+            "shell.quiet_exit(workers_ms=5000, gone=(page,))\n"   # as the app quits: no page left for Python's teardown
+            "print('RESULT ' + json.dumps([y0, y1, y2, fits, dpr, store.calls[-1][0], sip.isdeleted(page)]),\n"
+            "      flush=True)\n")
+    # (faulthandler: a child that dies names its place on stderr, kept with the failure)
+    done = subprocess.run([sys.executable, "-X", "faulthandler", "-c", code], cwd=ROOT, env=env, capture_output=True,
+                          text=True, encoding="utf-8", timeout=240)
     line = next((l for l in done.stdout.splitlines() if l.startswith("RESULT ")), None)
-    assert line is not None, f"the child ended with {done.returncode}: " + done.stdout[-2000:] + done.stderr[-4000:]
-    y0, y1, y2, fits, dpr, last = json.loads(line[len("RESULT "):])
+    assert line is not None and done.returncode == 0, \
+        f"the child ended with {done.returncode:#x}: " + done.stdout[-2000:] + done.stderr[-4000:]
+    y0, y1, y2, fits, dpr, last, gone = json.loads(line[len("RESULT "):])
+    assert gone, "the page was left for Python's teardown: PyQt's own step at the exit then crashes now and then"
     assert abs(dpr - float(scale)) < 0.01
     assert y0 == y1 == y2 and fits
     assert last == {"placing_rules": {"hato": "top", "source": "after-show", "bilibili": "finished"}}

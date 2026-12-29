@@ -256,7 +256,7 @@ def test_each_generate_and_each_indexer_run_ask_the_counter_to_read_the_known_wo
     from app.qt.shell import Services
     told = []
     ended = types.SimpleNamespace(closing=threading.Event(), gentle=None, writer=None, language=language,
-                                  _known_moved=told.append)
+                                  _list_owed_at=lambda _outcome: False, _known_moved=told.append)
     Services._generate_ended(ended, None, "current")
     assert told == [language]
     read = []                                   # the chip's read failing never stops the numbers' (their own steps)
@@ -266,6 +266,7 @@ def test_each_generate_and_each_indexer_run_ask_the_counter_to_read_the_known_wo
     numbers = types.SimpleNamespace(resync=lambda: read.append("resync"), read_growth=lambda: read.append("growth"))
     Services._generate_ended(types.SimpleNamespace(closing=threading.Event(), gentle=None, language=language,
                                                    writer=types.SimpleNamespace(numbers=numbers),
+                                                   _list_owed_at=lambda _outcome: False,
                                                    _known_moved=broken), None, "current")
     assert read == ["resync", "growth"]
     got = []

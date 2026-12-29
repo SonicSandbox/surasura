@@ -381,7 +381,8 @@ SIZES = {
     #                                         (`press.ARC`, 14, and ~2 px of air each side; fixed, as the arc is)
     "phase-circle": 22, "phase-mark": 12, "phase-gap": 3,   # the phase strip: a circle's side, its logo or character
     #                                         inside the ring, the air between two (fixed: the footer's 39 px is)
-    "status-pill": 24, "search-w": 230, "search-w-narrow": 172, "search-h": 32, "generate": 34, "footer": 39,
+    "status-pill": 24, "search-w": 230, "search-w-narrow": 172, "search-w-reads": 140, "search-w-least": 40,
+    "search-h": 32, "generate": 34, "footer": 39,
     "goal-strip": 46, "bucket": 58, "tray": 452, "search-results": 470, "side-panel": 360, "side-panel-narrow": 316,
     "side-rail": 330, "settings-nav": 228, "settings-card-max": 820, "settings-search-max": 520,
     "settings-search-h": 38, "menu-min": 264, "pop": 390, "dialog": 560, "tooltip-max": 300, "switch-w": 36,

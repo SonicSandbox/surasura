@@ -434,6 +434,7 @@ class SearchCut(QWidget):
         self._spring = None
         self.searcher = searcher
         self.results = None
+        self._given = None                               # the header's room for it (`give`)
         self.asked = 0                                   # queries handed to the searcher (tests)
         self.wanted = False                              # the results may show (typing; not after a press away)
         self.washed = None                               # the last wash (a reveal)
@@ -480,10 +481,24 @@ class SearchCut(QWidget):
         self.setFixedHeight(round(theme.size("search-h", size)))
         self._fit_width()
 
-    def _fit_width(self):
+    def widths(self):
+        """Its own width in this window, the width its words still read at, and its least (`shell.HeaderFit`)."""
         size = style.current()[1]
         narrow = self.shell.width() < theme.NARROW_BELOW
-        self.setFixedWidth(round(theme.size("search-w-narrow" if narrow else "search-w", size)))
+        return tuple(round(theme.size(name, size)) for name in
+                     ("search-w-narrow" if narrow else "search-w", "search-w-reads", "search-w-least"))
+
+    def give(self, width):
+        """The width the header has for it (kept over a resize: the header says it again as it is laid out)."""
+        self._given = width
+        self._fit_width()
+
+    def _fit_width(self):
+        full, reads, _least = self.widths()
+        width = full if self._given is None else min(full, self._given)
+        self.kbd.setVisible(width >= reads)
+        if width != self.width() or width != self.maximumWidth():
+            self.setFixedWidth(width)
 
     # --- focus: / and Ctrl+K; the sink ------------------------------------------------------------------------- #
     def _slash(self):

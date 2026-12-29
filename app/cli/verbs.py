@@ -706,6 +706,7 @@ def generate(args):
                                  stderr=subprocess.STDOUT, env=env, **detached)
         contract.log.info("generate: analyzer child pid=%s", child.pid)
         code = child.wait()
+    _ring(lang)
     seconds = round(time.monotonic() - started, 3)
     if code == analyzer.RESULTS_BUSY:
         from app import locks
@@ -717,6 +718,17 @@ def generate(args):
     return {"language": lang, "ran": _mtime(stamp) != stamped,
             "run_signature": analyzer.read_run_stamp(_results_dir()),
             "words": _count_rows(os.path.join(_results_dir(), PRIORITY_CSV)), "seconds": seconds}
+
+
+def _ring(lang):
+    """A Generate no window ran ended: the windows open on this library look (`LibraryReader.subscribe_lists`). The
+    store's own bell rings before the journey is drawn, too early. Never raises: it is only a hint."""
+    try:
+        from app import library_store, library_watch
+        from app.path_utils import get_data_path
+        library_watch.ring(library_store.library_db_path(lang, get_data_path(lang)))
+    except Exception as e:
+        contract.log.warning("the windows' bell wasn't rung: %s", e)
 
 
 def _mtime(path):

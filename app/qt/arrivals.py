@@ -698,6 +698,7 @@ class ArrivalsInset(QToolButton):
         self.keys = ()                       # the newest arrivals' keys (its covers')
         self._rows = 0                       # A4: how many arrivals it last showed
         self._shown = None                   # A4: the view's arrivals last given (the same tuple: nothing to look at)
+        self.bare = False                    # no room for its covers (`set_bare`)
         self.lit = False                     # its tray is open
         self.press = 0.0                     # 0 at rest, 1 sunk
         self.arrive = 1.0                    # an arrival's motion, 0 → 1 (1 at rest)
@@ -876,8 +877,20 @@ class ArrivalsInset(QToolButton):
         return {"h": round(32 * f), "left": round(8 * f), "right": round(12 * f), "gap": round(9 * f),
                 "cw": round(14 * f), "ch": round(20 * f), "over": round(6 * f)}
 
+    def covers_room(self):
+        """What its covers take of the header, shown or not (`shell.HeaderFit`)."""
+        m, n = self._metrics(), len(self.titles)
+        return self._covers_w(m, n) + m["gap"] if n else 0
+
+    def set_bare(self, bare):
+        """Without its covers, in a header with no room for them: its words and its count stay."""
+        if bare != self.bare:
+            self.bare = bare
+            self.updateGeometry()
+            self.update()
+
     def _covers_w(self, m, n=None):
-        n = len(self.titles) if n is None else n
+        n = (0 if self.bare else len(self.titles)) if n is None else n
         return 0 if not n else m["cw"] + (n - 1) * (m["cw"] - m["over"])
 
     def _counted(self):
@@ -932,7 +945,7 @@ class ArrivalsInset(QToolButton):
         mid = top + h / 2 + sink
         x = m["left"]
         t = self.arrive
-        n = len(self.titles)
+        n = 0 if self.bare else len(self.titles)
         step = m["cw"] - m["over"]
         for i in range(n - 1, -1, -1):                 # the oldest under, the newest on top
             title = self.titles[i]

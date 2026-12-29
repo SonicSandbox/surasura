@@ -296,6 +296,13 @@ def test_the_answer_of_another_reading_stands(tmp_path):
         _refused(led, "ja", 6, "生", "ナマ")
         _refused(led, "ja", 7, "生", "ナマ", outcome="made")
         path = str(tmp_path / "ledger.sqlite")
+        # the same Anki Miner's own card takes its answer away; a newer one's never the older one's (another dictionary)
+        for item in (8, 9):
+            _refused(led, "ja", item, "杖", "ツエ")
+        _refused(led, "ja", 10, "杖", "ツエ", outcome="made", app="3.11.0")
+        assert ("杖", "ツエ") in led.uncardable("ja", "3.7.0") and ("杖", "ツエ") not in led.uncardable("ja")
+        _refused(led, "ja", 11, "杖", "ツエ", outcome="made")
+        assert ("杖", "ツエ") not in led.uncardable("ja", "3.7.0")
     left = left_of("ja", [4, 6], path)
     assert [w["word"] for w in left[4]] == ["生"], "せい: its *no* is the newest, though なま has its card"
     assert left[6] == [], "なま has its card since"

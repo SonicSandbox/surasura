@@ -500,6 +500,7 @@ def test_a_waiting_word_stands_on_its_newest_failure_and_never_behind_a_refusal_
                         f"{', '.join(chr(39) + 'mine-failed' + chr(39) if c == 'kind' else c for c in cols)} FROM needs WHERE id = ?",
                         (need,))
     newer = ledger.conn.execute("SELECT MAX(id) FROM needs").fetchone()[0]
+    swap._set(ledger, ask, why=swap.TRIED)                              # (either card could say it: the newest)
     assert status_wait(ledger, lang)["failed"] == newer
 
 

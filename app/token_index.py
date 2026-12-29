@@ -2524,15 +2524,32 @@ class Store:
         """{term: (its (lemma, reading)s, its lemmas)}: each known term as the last normalization read it, while what
         decides how a term reads is unchanged (`_terms_key`) — else {} (`analyzer.load_known_words` reads them all)."""
         raw = self.get_meta("known_terms")
-        if not raw:
-            return {}
         try:
-            key, terms = json.loads(zlib.decompress(raw if isinstance(raw, bytes) else bytes.fromhex(raw)))
+            key, terms = self._unpacked_terms(raw) if raw else (None, {})
         except Exception:
             return {}
-        if key != self._terms_key(script, suffix):
+        if not raw or key != self._terms_key(script, suffix):
             return {}
-        return {term: ({tuple(t) for t in tuples}, set(lemmas)) for term, tuples, lemmas in terms}
+        return {term: (set(tuples), set(lemmas)) for term, (tuples, lemmas) in terms.items()}
+
+    @staticmethod
+    def _unpacked_terms(raw):
+        """(its key, {term: (its (lemma, reading)s, its lemmas)}) of the per-term cache as `_known_terms_value` packed
+        it. Tuples: a look keeps them (`kept_terms`), and Python's collector walks a set at each full collection, the
+        window's thread waiting (12,000 terms' sets: 9 ms), but a tuple of texts only once."""
+        key, terms = json.loads(zlib.decompress(raw if isinstance(raw, bytes) else bytes.fromhex(raw)))
+        return key, {term: (tuple(map(tuple, tuples)), tuple(lemmas)) for term, tuples, lemmas in terms}
+
+    def kept_terms(self, script="asis", suffix=None):
+        """(`known_terms`, the packed value they came from) for a look (`preview_known`), unpacked again only when that
+        value changes (`_TERMS_READ`): a burst of ✓ asks at each read. Shared by every caller: read, never changed."""
+        raw = self.get_meta("known_terms")
+        if not raw:
+            return {}, None
+        kept = _TERMS_READ[0]
+        if kept is None or kept[0] != raw:
+            kept = _TERMS_READ[0] = (raw, *self._unpacked_terms(raw))
+        return (kept[2], kept[0]) if kept[1] == self._terms_key(script, suffix) else ({}, None)
 
     def _known_terms_value(self, script, terms, suffix=None):
         """The per-term cache as `meta.known_terms` holds it: its key and the terms, JSON, zlib, hex text."""
@@ -4072,10 +4089,10 @@ def preview_frequencies(store, language, user_files_dir, script="asis", settings
     dashboard shows is the band Generate uses. Neither side keeps its own copy.
 
     Tokenizer-free, so the dashboard can run it (fugashi never enters the GUI process): known words
-    are the store's normalized known cache when it matches KnownWord.json, else the dictForm
-    approximation; the three lists are their plain lines (the analyzer's own ignore set also reads a
-    hiragana line through the tokenizer, する -> 為る, and still decides the list itself — this one
-    only the band); Japanese one-character words count as the list counts them, by Settings' "List one-kanji
+    are the store's normalized known cache when it matches KnownWord.json, else that file's terms by
+    the readings the cache kept (`preview_known`); the three lists are their plain lines (the analyzer's
+    own ignore set also reads a hiragana line through the tokenizer, する -> 為る, and still decides the
+    list itself — this one only the band); Japanese one-character words count as the list counts them, by Settings' "List one-kanji
     words only when they're dictionary words" (`singles_rule`). None for an empty store. `settings`: the caller's read
     (`settings_manager.loaded`: the Settings page's level read hands its own), read for every switch here instead of
     settings.json (SETTINGS-OPEN 2: four reads of the file a preview, each one parsed). `lengths` (HOURS-REAL): the
@@ -4098,16 +4115,54 @@ def preview_lists(store, language, user_files_dir, script="asis", settings=None)
     """The learner's lists as `preview_frequencies` counts by them: {known_tuples, known_lemmas, ignore_set,
     skip_singles} — `unknown_frequencies`' (and `unknown_distribution`'s) keyword arguments. `settings`: as
     `preview_frequencies`'."""
-    signature = known_signature(os.path.join(user_files_dir, "KnownWord.json"), script)
-    suffix = store.known_suffix(settings) if signature and settings is not None else None
-    cached = store.get_cached_known(signature, suffix)
-    if cached is not None:
-        known_tuples, known_lemmas = cached
-    else:
-        known_tuples, known_lemmas = None, preview_known_approx(user_files_dir, language, script)
+    known_tuples, known_lemmas = preview_known(store, language, user_files_dir, script, settings)
     return {"known_tuples": known_tuples, "known_lemmas": known_lemmas,
             "ignore_set": preview_ignore_set(user_files_dir, language, script, store, settings),
             "skip_singles": language == "ja" and singles_rule(settings)}
+
+
+def preview_known(store, language, user_files_dir, script="asis", settings=None):
+    """(known (lemma, reading)s or None, known lemmas) as a look counts them, without a tokenizer: the store's cached
+    normalization while KnownWord.json is the file the last Generate read. Changed since (a ✓ in the window): each term
+    the file holds as known now by the reading that Generate kept of it (`Store.kept_terms`), so a ✓ takes no other
+    word out of the counts (する is known as 為る, 時間 through 時間帯), and a term it never read by its spelling. No
+    reading kept (an old store, a changed switch): every term by its spelling (`preview_known_approx`)."""
+    path = os.path.join(user_files_dir, "KnownWord.json")
+    signature = known_signature(path, script)
+    suffix = store.known_suffix(settings)
+    cached = store.get_cached_known(signature, suffix)
+    if cached is not None:
+        return cached
+    try:
+        got = _known_by_kept(store, path, language, script, signature, suffix)
+    except Exception:
+        got = None                              # (a file or a value that won't read)
+    return got or (None, preview_known_approx(user_files_dir, language, script))
+
+
+def _known_by_kept(store, path, language, script, signature, suffix):
+    """`preview_known`'s sets from the kept readings, or None when none are kept. Made once a change of the file or of
+    the readings (`_KNOWN_KEPT`); sets of the caller's."""
+    terms, raw = store.kept_terms(script, suffix)
+    if not terms:
+        return None
+    kept = _KNOWN_KEPT.get(path)
+    if kept is None or kept[0] != (language, signature) or kept[1] is not raw:
+        from app import analyzer
+        from app.zh_script import convert
+        japanese = language == "ja"
+        said_by = kana_sentences(path) if japanese else {}
+        tuples, lemmas = set(), set()
+        for written in _known_file_terms(path, language):
+            term, asked, _said_as, _said = analyzer.known_term(written, said_by, japanese)
+            read = terms.get(asked)
+            if read is not None:
+                tuples.update(read[0])
+                lemmas.update(read[1])
+            elif term:
+                lemmas.add(convert(term, script))
+        kept = _KNOWN_KEPT[path] = ((language, signature), raw, tuples, lemmas)
+    return set(kept[2]), set(kept[3])
 
 
 def prepare_preview(language, user_files_dir):
@@ -4261,21 +4316,36 @@ def _figure_row(raw, file_signature):
 
 _FIGURE_KEPT = {}       # a token store's path -> the figure's record last read from it (`known_figure_record`)
 _IGNORED_ENTRIES = {}   # KnownWord.json's path -> (its signature, its IGNORED dictForms), for ignored_entries
+_KNOWN_KEPT = {}        # KnownWord.json's path -> ((the language, its signature), the packed readings, `_known_by_kept`'s two sets)
 _KNOWN_APPROX = {}      # KnownWord.json's path -> ((its signature, the script), `preview_known_approx`'s answer)
 # How the analyzer reads a known term beyond the tokenizer and the settings (`known_suffix`): 1 = a sentence's speaker
 # label is no word of it (analyzer ENGINE_REVISION 74); 2 = a known katakana abbreviation makes none of its pieces known
 # (75); 3 = the dictionary's reading (76); 4 and 5 = words the tagger cuts are whole (77, 78). Raised when that reading changes: every known cache reads again.
 KNOWN_READING = 5
 _KNOWN_READ = [None]    # ((the known cache's two values as stored), their tuples, their lemmas): Store.get_cached_known
+_TERMS_READ = [None]    # (the per-term cache as packed, its key, its terms): Store.kept_terms
+
+
+def _known_file_terms(path, language):
+    """KnownWord.json's known and carded dictForms, as written and in its order. The parse is one call that holds
+    Python's lock, the window's thread waiting (STATS-LAG): its two callers keep what they make of it, once a change of
+    the file, and it answers `_ignored_file_entries` too. A file that won't read raises."""
+    from app.path_utils import read_text
+    signature = known_signature(path)                   # (before the read: a write during it is read next time)
+    data = json.loads(read_text(path, language))        # its own encoding
+    entries = data.get("words", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+    terms = tuple(e["dictForm"] for e in entries                    # (an entry of another shape: left out, alone)
+                  if isinstance(e, dict) and (e.get("knownStatus") == "KNOWN" or e.get("hasCard") == 1)
+                  and e.get("dictForm") and isinstance(e["dictForm"], str))
+    keep_ignored_entries(path, language, signature, data=data)
+    return terms
 
 
 def preview_known_approx(user_files_dir, language, script="asis"):
-    """Known lemmas WITHOUT the tokenizer (dictForm approximation), for preview_frequencies when the
-    store's normalized known cache is stale — parsing KnownWord.json is the expensive bit on a big
-    library, so it's kept off the common (fresh-cache) path, and made once a change of the file: the answer is kept
-    by its `known_signature` (the parse is one call that holds Python's lock, the window's thread waiting: STATS-LAG),
-    and the same parse answers `_ignored_file_entries`. A file that won't read is never kept. A set of the caller's."""
-    from app.path_utils import read_text
+    """Known lemmas WITHOUT the tokenizer (dictForm approximation), for a look with no kept reading to go by
+    (`preview_known`) — parsing KnownWord.json is the expensive bit on a big library, so it's kept off the common
+    (fresh-cache) path, and made once a change of the file (`_known_file_terms`): the answer is kept by its
+    `known_signature`. A file that won't read is never kept. A set of the caller's."""
     from app.zh_script import convert
     path = os.path.join(user_files_dir, "KnownWord.json")
     signature = (language, known_signature(path))       # (before the read: a write during it is read next time)
@@ -4284,14 +4354,8 @@ def preview_known_approx(user_files_dir, language, script="asis"):
         return set(kept[1])
     known = set()
     try:
-        data = json.loads(read_text(path, language))    # its own encoding
-        entries = data.get("words", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
-        for e in entries:
-            if e.get("knownStatus") == "KNOWN" or e.get("hasCard") == 1:
-                term = e.get("dictForm", "")
-                if term:
-                    known.add(convert(term, script))
-        keep_ignored_entries(path, language, signature[1], data=data)
+        for term in _known_file_terms(path, language):
+            known.add(convert(term, script))
         _KNOWN_APPROX[path] = ((signature, script), frozenset(known))
     except Exception:
         pass

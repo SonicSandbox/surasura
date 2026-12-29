@@ -378,8 +378,9 @@ def line(language, settings=None):
 
 def _known(language, folder, script, settings):
     """`known((lemma, reading))` as the Rarity slider counts a word known (`token_index.preview_lists`: the token
-    store's known cache when it matches KnownWord.json, else the dictionary-form reading of it; the Ignore, Blacklist
-    and Graduated lists; KnownWord.json's ignored entries) — tokenizer-free, so the window's process can ask it."""
+    store's known cache when it matches KnownWord.json, else that file's terms by their kept readings; the Ignore,
+    Blacklist and Graduated lists; KnownWord.json's ignored entries) — tokenizer-free, so the window's process can ask
+    it."""
     from app import token_index
     if os.path.exists(token_index.store_path_for(language)):
         store = token_index.open_store(language)

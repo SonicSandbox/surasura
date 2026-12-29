@@ -645,14 +645,23 @@ def _ended_at_once(ledger, language, row):
 def _failed_lines_over(ledger, language, row):
     """NEEDS-TRUE: a job of `row`'s word ended: the *Needs you* lines of its earlier jobs that failed are over (its card
     is made, or its own line says why not): one line a word."""
-    from app.connect import ledger as ledger_mod
-    over = [need for need, words in ledger.conn.execute(      # (another reading's ⇄ keeps its own)
-        "SELECT n.id, j.words FROM needs n JOIN jobs j ON j.id = n.job_id WHERE n.language = ? AND n.kind = 'mine-failed' "
-        "AND n.fixed_at IS NULL AND j.kind = ? AND j.id IS NOT ?", (language, ledger_mod.SWAP, row["job_id"])).fetchall()
-        if _same_word(dict(zip(("word", "reading"), (ledger_mod._words(words) or [("", "")])[0])), row)]
+    over = [need for need, kind, job, word in _failed_words(ledger.conn, language)       # (another reading's keeps its own)
+            if kind == "mine-failed" and job != row["job_id"] and _same_word(word, row)]
     if over:
         with ledger.transaction():
             ledger.conn.executemany("UPDATE needs SET fixed_at = ? WHERE id = ?", [(_now(), need) for need in over])
+
+
+def _failed_words(conn, language):
+    """The failed ⇄s' *Needs you* lines not over yet, one put away with its ✕ too -> [(its id, its kind, its job's id,
+    {"word", "reading"})]. Read-only."""
+    from app.connect import ledger as ledger_mod
+    from app.connect.runner import FAILED_KINDS
+    return [(need, kind, job, dict(zip(("word", "reading"), (ledger_mod._words(words) or [("", "")])[0])))
+            for need, kind, job, words in conn.execute(
+                "SELECT n.id, n.kind, j.id, j.words FROM needs n JOIN jobs j ON j.id = n.job_id WHERE n.language = ? AND "
+                "n.kind IN (?, ?) AND n.fixed_at IS NULL AND j.kind = ? ORDER BY n.id",
+                (language,) + FAILED_KINDS + (ledger_mod.SWAP,)).fetchall()]
 
 
 def move_ask(ledger, language, word, line_id, line=None, page_line=None, at=None, by=None):
@@ -2715,7 +2724,8 @@ def status_of(conn, language, newest=5):
     (the newest made swaps not undone, newest first; `by` who asked: the flag, the journey, *Bad card* — FS-2's words),
     "waits": [{"id", "word", "why"}] (the asks with no other line, each with why: `sentences.why_none`'s, TRIED, or
     NO_LINE from before NEEDS-FIX; NO_DEFINITION with `no_at`, when it was answered; `picked`: True for one asked from
-    the line the learner picked, `pressed`: no other line makes its card), "pairs": [{"id", "word"}] (SWAP-KEEP s4: the mend's pairs, `pairs_of`)} —
+    the line the learner picked, `pressed`: no other line makes its card; `failed`: the id of its failed ⇄'s own
+    *Needs you* line, NEEDS-LATE: that card says both), "pairs": [{"id", "word"}] (SWAP-KEEP s4: the mend's pairs, `pairs_of`)} —
     read-only on `conn`."""
     try:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'swaps'").fetchone():
@@ -2729,10 +2739,14 @@ def status_of(conn, language, newest=5):
             "= ? AND state = ? AND by != ? " + ("AND kind_why IS NOT ? " if "kind_why" in have else "") + "ORDER BY id DESC LIMIT ?",
             (language, MADE, BY_CHOSEN) + ((CARDED,) if "kind_why" in have else ()) + (int(newest),))]    # dup-a's done: no swap
         page = "page_line" if "page_line" in have else "NULL"
+        rows = conn.execute(f"SELECT id, {shown}, why, tried_at, line_id, by, {page}, word, reading FROM swaps WHERE "
+                            "language = ? AND state = ? ORDER BY id", (language, WAITS)).fetchall()
+        failed = _failed_words(conn, language)[::-1] if rows else []        # the newest failure of the word says it
         waits = [{"id": r[0], "word": r[1], "why": r[2], **({"no_at": int(r[3])} if r[2] == NO_DEFINITION and r[3] else {}),
-                  **({"picked": True} if pressed({"line_id": r[4], "by": r[5], "page_line": r[6]}) else {})}
-                 for r in conn.execute(f"SELECT id, {shown}, why, tried_at, line_id, by, {page} FROM swaps WHERE "
-                                       "language = ? AND state = ? ORDER BY id", (language, WAITS))]
+                  **({"picked": True} if pressed({"line_id": r[4], "by": r[5], "page_line": r[6]}) else {}),
+                  **next(({"failed": need} for need, kind, _j, word in failed
+                          if (kind == "mine-failed" or r[2] in (TRIED, LINE_FAILED))    # (a refusal's card gives no other why)
+                          and _same_word(word, {"word": r[7], "reading": r[8]})), {})} for r in rows]
         pairs = pairs_of(conn, language)
     except Exception:
         return {"made": [], "waits": [], "pairs": []}

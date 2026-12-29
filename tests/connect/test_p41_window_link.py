@@ -10,6 +10,8 @@ subtitles in a real store and a real ledger under the test's root; the kick itse
 import subprocess
 import sys
 
+import pytest
+
 from app.connect import inbox, library, window_link
 from app.connect.ledger import Ledger
 from tests import cli_helpers as h
@@ -288,3 +290,19 @@ def test_the_run_hands_on_the_last_wake_mark_it_read(tmp_path):
         bare = runner.run({}, ["ja"], steps=FakeSteps(str(tmp_path), {}), ledger=ledger, sleep=lambda s: None, looks=1)
     assert "wake_seen" not in bare, "a stand-in with no mark: nothing handed on"
     assert kick.wake_stamp() is None, "nothing kicked here"
+
+
+@pytest.mark.parametrize("op", window_link.PAIRED)
+def test_an_audiobook_joined_to_its_book_by_hand_starts_or_wakes_connect_never_for_videos(op):
+    """NEEDS-LATE: *Yes, the same book* / *Find its book…* put nothing in the inbox, yet Connect asks about that book's
+    earlier cards at its next look."""
+    from app.services import moves
+    writer = object.__new__(moves.Writer)
+    writer._put = lambda command: command["op"]
+    assert (writer.answer_audiobook(1, True), writer.pick_audiobook(1, "x.epub")) == window_link.PAIRED
+    _library()
+    kicks, wakes = Kicks(), []
+    assert _link(kicks).after_change(op=op) == window_link.KICKED and kicks.kw == [{"videos": False}]
+    link = _link(kicks, running=True, wake=lambda **kw: wakes.append(kw))
+    assert link.after_change(op=op) == window_link.RUNNING and wakes == [{"videos": False}]
+    assert _link(kicks, settings={}).after_change(op=op) == window_link.OFF and len(kicks.calls) == 1

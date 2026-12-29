@@ -1156,6 +1156,7 @@ class NeedsYou(QObject):
         self.view = None
         self.data_dir = None                     # None: the language's data folder (looked up on the worker)
         self.connect_line = None
+        self._fed = None                         # NEEDS-LATE: the feed's look the page last read (`feed_in`)
         self.backlog = None                      # ONB-4: the bar's *Anki · N waiting* (the status service's count)
         self.more_open = False                   # ... and whether its card may show (offered, unanswered: the gather's)
         self.ai_waiting = None                   # VOICE-SETUP: Card sound's count of cards waiting for the AI voice
@@ -1363,12 +1364,29 @@ class NeedsYou(QObject):
 
     def connect_in(self, line):
         """Connect's line moved — or its episodes waiting on Anki for you did (A3W-6's line: the first job's reason, the
-        line's words, can stay put while Anki closes or opens; review A-2): read from the feed's last look, in memory."""
-        key = (line, self._anki_waiting(), self._lining())
+        line's words, can stay put while Anki closes or opens; review A-2) — or what it asks did (NEEDS-LATE): read from
+        the feed's last look, in memory."""
+        self._fed = self._feed()
+        key = (line, self._anki_waiting(), self._lining(), getattr(self._fed, "asks", None))
         if key == self.connect_line:
             return
         self.connect_line = key
         self.refresh()
+
+    def feed_in(self):
+        """NEEDS-LATE: the shell's half-second beat. The status line's words can stand still while Connect asks something
+        new (its line says nothing of it: *Up to date*), and only a line that moves calls `connect_in`; so another look of
+        the feed's (it is the same object while nothing Connect keeps moved: S19) is taken in here. In memory."""
+        if self.connect_line is not None and self._feed() is not self._fed:
+            self.connect_in(self.connect_line[0])
+
+    def _feed(self):
+        """Connect's feed as its last look found it (`Provider.latest`: no read), or None."""
+        try:
+            from app.qt.shell import connect_feed
+            return connect_feed(self.language, self.win.services.settings).latest()
+        except Exception:
+            return None
 
     def backlog_in(self, n):
         """ONB-4: the bar's *Anki · N waiting* (the status service's count, kept by its file's stamp: nothing read
@@ -1391,11 +1409,7 @@ class NeedsYou(QObject):
         """Michi-U: the Anki Miner Connect's feed last saw (`feed.Feed.miner`: the setup record's stat, the installer's
         version) — no read. When it moves (an update by hand, followed), the view's rows read alike yet the Anki Miner
         line may go: the entries are gathered again."""
-        try:
-            from app.qt.shell import connect_feed
-            return connect_feed(self.language, self.win.services.settings).latest().miner
-        except Exception:
-            return None
+        return getattr(self._feed(), "miner", None)
 
     def lining_moved(self):
         """A line-up's words moved (or Connect's circle was paused or resumed: `shell.set_paused`) while Connect's own line stood still (another job stands before it): gathered again."""
@@ -2728,10 +2742,12 @@ class NeedsYou(QObject):
         filled at Connect's next look (kicked); the card goes. Nothing to skip any more: said, the card stays."""
         skip, kick, lang, read_settings = (self.connect_calls["skip_words"], self.connect_calls.get("kick"),
                                            self.language, self.read_settings)
-        need_id = entry.data["need_id"]
+        need_id, wait = entry.data["need_id"], entry.data.get("wait")
 
         def run():
             ok = skip(lang, need_id)
+            if ok and wait:                     # NEEDS-LATE: a refused ⇄'s word: nothing of it waits any more
+                service.answer(lang, [wait])
             if ok and kick is not None:
                 kick(read_settings() or {})
             return ok
@@ -3151,8 +3167,14 @@ class NeedsYou(QObject):
         self.refresh()
 
     def _do_dismiss(self, entry, _line):
-        self._clear("dismiss", entry, self.connect_calls["dismiss"],
-                    entry.data.get("need_ids") or entry.data["need_id"],     # (several swaps' needs: each)
+        dismiss, lang, wait = self.connect_calls["dismiss"], self.language, entry.data.get("wait")
+
+        def run(need_ids):
+            gone = dismiss(need_ids)
+            if wait:                            # NEEDS-LATE: a failed ⇄'s card spoke for its waiting word: both put away
+                service.answer(lang, [wait])
+            return gone
+        self._clear("dismiss", entry, run, entry.data.get("need_ids") or entry.data["need_id"],   # (several swaps': each)
                     said=strings.NEEDS_DISMISSED)
 
     def _connect_done(self, text):

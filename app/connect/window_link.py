@@ -25,6 +25,9 @@ import sqlite3
 # What `after_change` answers: Connect started, or why not
 KICKED, OFF, RUNNING, NOTHING, REFUSED = "kicked", "off", "running", "nothing", "refused"
 LINKED = "link_video"      # the writer's op for a video linked to an episode (`moves.Writer.link_video`)
+# NEEDS-LATE: the ops that may lay an audiobook beside its book (*Yes, the same book* · *Find its book…*): no placement
+# and no ask either, and Connect's question about the book's earlier cards comes with its next look
+PAIRED = ("audiobook_answer", "audiobook_pick")
 
 
 def unread(language, reader="connect"):
@@ -110,8 +113,8 @@ class Link:
             from app.connect import kick
             running = (self._running or kick.running)()
         language = language or self._language()
-        if op == LINKED:
-            return self._linked(settings, running)
+        if op == LINKED or op in PAIRED:
+            return self._linked(settings, running, videos=op == LINKED)
         if running:
             # it reads the log and the asks again before it exits; something new wakes its pause (#42), once
             newest = (self._unread or unread)(language)
@@ -136,13 +139,13 @@ class Link:
         self.kicked = (language, newest)
         return KICKED
 
-    def _linked(self, settings, running):
-        """A video linked: Connect woken for videos when it runs, else started (`kick.kick(videos=True)`: its first
+    def _linked(self, settings, running, videos=True):
+        """A video linked (or an audiobook laid beside its book: `videos` False): Connect woken for videos when it runs, else started (`kick.kick(videos=True)`: its first
         look tries the episode) -> RUNNING, KICKED or REFUSED. Never remembered as `kicked` / `woken`: each link is its
         own press, and a wake no one read (Connect exiting) is no reason to skip a later one."""
         from app.connect import kick
         if running:
-            (self._wake or kick.wake)(videos=True)
+            (self._wake or kick.wake)(videos=videos)
             return RUNNING
-        started = (self._kick or kick.kick)(settings, videos=True)
+        started = (self._kick or kick.kick)(settings, videos=videos)
         return KICKED if started else REFUSED

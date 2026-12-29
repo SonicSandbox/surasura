@@ -758,3 +758,53 @@ def test_an_ask_taken_back_leaves_the_question_and_its_button(book, tmp_path):  
                 {"item": 5, "part": first, "title": STAR, "pressed_at": press.strftime("%Y-%m-%dT%H:%M:%SZ")})))
             assert status._lining(ledger.conn, "ja", 5, [], now=press + datetime.timedelta(minutes=1)) == {}
         assert status._lining(ledger.conn, "zh", 5, [], now=at) == {}
+
+
+# --- NEEDS-LATE (3.0.29): an audiobook laid beside a mined book while Surasura is open ------------------------------- #
+def test_a_kick_while_connect_waits_asks_about_the_new_pair_at_its_next_look(book, tmp_path, monkeypatch):  # noqa: F811
+    """Connect waits on something (a job Anki holds) and looks every 2 minutes; the pair comes after its first look and
+    the window kicks it: asked at the look the kick brings, never four looks (8 minutes) later."""
+    path = _mined_out(book, tmp_path)
+    _quiet_run(book, monkeypatch)
+    monkeypatch.setattr(book["steps"], "lined_up", lambda lang, epub: None)
+    pairs, real = [], book["steps"].paired_books
+    monkeypatch.setattr(book["steps"], "paired_books", lambda lang: list(pairs))
+    monkeypatch.setattr(runner, "_open_jobs", lambda *a: [{"id": 7}])
+    monkeypatch.setattr(runner, "_language", lambda *a: True)               # (a wait that a later look may end)
+    monkeypatch.setattr(runner, "_window_open", lambda steps: True)
+    kicks = []
+    monkeypatch.setattr(runner, "_kicked", lambda steps: kicks.pop() if kicks else None)
+    looks = []
+
+    def pause(_every, _sleep, _cancel, woken):
+        looks.append(len(_offers(ledger)))
+        if len(looks) == 1:
+            assert not woken()
+            pairs.extend(real("ja"))
+            kicks.append("kick")
+        woken()
+        return len(looks) < 3
+    monkeypatch.setattr(runner, "_pause", pause)
+    with Ledger(path) as ledger:
+        runner.run({}, ["ja"], steps=book["steps"], ledger=ledger)
+        assert looks == [0, 1, 1], "asked at the kick's own look, once"
+
+
+def test_a_kick_that_comes_as_connect_ends_is_asked_before_it_exits(book, tmp_path, monkeypatch):  # noqa: F811
+    """Nothing to mine: the run ends after one look. A pair that came during that look (its kick is spent by this run)
+    is asked about before the exit, never left for the next start."""
+    path = _mined_out(book, tmp_path)
+    _quiet_run(book, monkeypatch)
+    monkeypatch.setattr(book["steps"], "lined_up", lambda lang, epub: None)
+    pairs, real, kicks = [], book["steps"].paired_books, []
+    monkeypatch.setattr(book["steps"], "paired_books", lambda lang: list(pairs))
+    monkeypatch.setattr(runner, "_kicked", lambda steps: kicks.pop() if kicks else None)
+
+    def gone_look(_steps, _lang):
+        if not pairs:
+            pairs.extend(real("ja"))
+            kicks.append("kick")
+    monkeypatch.setattr(runner, "_gone_look", gone_look)
+    with Ledger(path) as ledger:
+        runner.run({}, ["ja"], steps=book["steps"], ledger=ledger, sleep=lambda s: None)
+        assert len(_offers(ledger)) == 1

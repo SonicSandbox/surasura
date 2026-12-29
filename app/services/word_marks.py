@@ -97,11 +97,11 @@ def clean(marks):
     return out
 
 
-def apply(language, marks, undoable=True, unknow=False, known=None, on_wait=None):
+def apply(language, marks, undoable=True, unknow=False, known=None, on_wait=None, cancel=None):
     """Each word marked as asked (see the module docstring) -> a `Marked`. `unknow`: an Ignore turns another source's
     known entries of the word not known too (the review loop's Ignore move: an ignored word is no known word).
     `known`: the caller's `anki_sync.KnownFile` (the review loop's one parse a sync: DSA-SYNC), read and written
-    through; None: the file is read here. `on_wait`: `anki_sync.hold_known_words`' (the write has to wait)."""
+    through; None: the file is read here. `on_wait`, `cancel`: `anki_sync.hold_known_words`' (the write has to wait)."""
     try:
         wanted = clean(marks)
     except ValueError as e:
@@ -109,7 +109,7 @@ def apply(language, marks, undoable=True, unknow=False, known=None, on_wait=None
     result = Marked()
     if not wanted:
         return result
-    held, refused = anki_sync.hold_known_words(language, VERB, on_wait=on_wait)
+    held, refused = anki_sync.hold_known_words(language, VERB, on_wait=on_wait, cancel=cancel)
     if refused is not None:
         result.error, result.busy = refused[0], True
         return result
@@ -211,10 +211,11 @@ def states(language, words, known=None):
     return out
 
 
-def unreadable(language):
-    """Why `marks` / `states` can't be trusted now (a file of theirs can't be read), as `apply` says it; else None."""
+def unreadable(language, known=None):
+    """Why `marks` / `states` can't be trusted now (a file of theirs can't be read), as `apply` says it; else None.
+    `known`: as `apply`'s."""
     try:
-        _read_known(language)
+        _read_known(language, known)
         word_lists._File(word_lists.list_path("ignore", language), language)
     except anki_sync._KnownFileError as e:
         return str(e)

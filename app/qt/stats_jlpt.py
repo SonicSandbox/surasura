@@ -1398,7 +1398,7 @@ class JlptSection(parts.Slab):
                                                               tier=window_idle.T1))
         if press.run(beside.panel.know, "jlpt-known:" + "|".join(key), write, language, marks, *more,
                      then=done, failed=lambda info: refused(info[0]), win=shell) is None and asked is not None:
-            services.hand_marks.answered(asked)           # (nothing started: this word's press under way writes it)
+            services.hand_marks.asked(language, (), instead=asked)     # (this word's press under way writes it)
 
     def _unknow(self, cell):
         """`cell`'s ✓ taken back (its Undo, or a write that failed): as it was, in its place."""

@@ -158,6 +158,52 @@ def test_a_word_marked_and_cleared_since_the_start_is_left_as_the_learner_left_i
     assert word_marks.states(lang, [word]) == {word: None} and _kept(lang) is None
 
 
+def test_a_word_marked_and_cleared_while_the_kept_mark_waits_stays_so_at_the_start_after(lang, monkeypatch):
+    # Why: the kept ✓ was still in the file at the next close, and the start after knew nothing of the two marks between
+    word = NEW[lang][0]
+    _closed_with(lang, [(word, "known")])
+    marks = hand_marks.HandMarks()
+    sync = Elsewhere(lang, monkeypatch)
+    assert not marks.write_kept()
+    sync.ends()
+    for mark in ("ignore", None):
+        number = marks.asked(lang, [(word, mark)])
+        assert word_marks.apply(lang, [(word, mark)]).done
+        marks.answered(number)
+        assert _kept(lang) is None, "gone with the first later mark: a crash from here brings nothing back"
+    marks.close()
+    _new_process()
+    assert hand_marks.HandMarks().write_kept()
+    assert word_marks.states(lang, [word]) == {word: None}
+
+
+def test_an_undo_while_the_kept_mark_waits_takes_it_off_at_the_close(lang):
+    # (an Undo is no ask: only the close can see it)
+    word = NEW[lang][0]
+    _closed_with(lang, [(word, "known")])
+    marks = hand_marks.HandMarks()
+    assert marks._read(lang)
+    undo_id = word_marks.apply(lang, [(word, "ignore")]).undo_id
+    assert word_marks.undo(lang, undo_id).done
+    marks.close()
+    assert _kept(lang) is None
+
+
+def test_the_last_press_is_measured_against_what_its_word_was_then(lang):
+    # Why: ✓ kept; the phone ignores the word; the learner clears that and closes: the clear is the latest of the three
+    word = NEW[lang][0]
+    _closed_with(lang, [(word, "known")])
+    word_marks.apply(lang, [(word, "ignore")])
+    _new_process()
+    marks = hand_marks.HandMarks()
+    assert marks._read(lang)
+    marks.asked(lang, [(word, None)])
+    marks.close()
+    _new_process()
+    assert hand_marks.HandMarks().write_kept()
+    assert word_marks.states(lang, [word]) == {word: None}
+
+
 def test_an_anki_word_turned_still_learning_at_the_close_is_turned_at_the_start(lang):
     known = next(e["dictForm"] for e in anki_sync._read_known_file(lang)[1] if anki_sync._is_known(e))
     _closed_with(lang, [(known, "learning")])
@@ -210,6 +256,23 @@ def test_a_write_that_has_to_wait_is_on_disk_meanwhile_with_the_presses_after_it
     assert _kept(lang) is None
 
 
+def test_a_press_is_on_disk_though_the_last_closes_marks_still_wait_their_turn(lang, monkeypatch):
+    # Why: one queue wrote both, and the start's asking again held it for as long as the other program held the words
+    first, second, third = NEW[lang]
+    _closed_with(lang, [(first, "known")])
+    monkeypatch.setattr(hand_marks, "RETRY_S", 0.05)
+    sync = Elsewhere(lang, monkeypatch)
+    marks = hand_marks.HandMarks()
+    marks.start()
+    _until(lambda: marks._kept.get(lang))
+    marks.asked(lang, [(second, "known")])
+    marks.keep()                                                  # (its write began to wait)
+    marks.asked(lang, [(third, "known")])
+    _until(lambda: _kept(lang) == [(first, "known"), (second, "known"), (third, "known")])
+    marks.close()
+    sync.ends()
+
+
 def _until(check):
     deadline = threading.Event()
     for _ in range(400):
@@ -239,6 +302,83 @@ def test_an_ask_replaced_by_the_next_is_one_ask(lang):
     assert marks.asked(lang, [], instead=two) is None             # pressed back before any write
     marks.close()
     assert _kept(lang) is None
+
+
+def test_marks_asked_again_whole_keep_their_place_in_the_order_pressed(lang):
+    # Why: the list's waiting ✓ moved behind a later press of the same word on the word card, and won at the next start
+    word, other, _third = NEW[lang]
+    marks = hand_marks.HandMarks()
+    listed = marks.asked(lang, [(word, "known")])
+    marks.asked(lang, [(word, "ignore")])                         # the word card, after it
+    marks.asked(lang, [(word, "known"), (other, "known")], instead=listed)
+    marks.close()
+    _new_process()
+    assert _kept(lang) == [(word, "known"), (word, "ignore"), (other, "known")]
+    assert hand_marks.HandMarks().write_kept()
+    assert word_marks.states(lang, [word, other]) == {word: "ignore", other: "known"}
+
+
+def test_an_older_press_still_waiting_never_comes_back_over_one_that_landed(lang):
+    # Why: kept at the close it was measured against the later press, and took the word back at the next start
+    word, other, _third = NEW[lang]
+    marks = hand_marks.HandMarks()
+    listed = marks.asked(lang, [(word, "learning")])              # the list, its write still waiting
+    card = marks.asked(lang, [(word, "known")])
+    assert word_marks.apply(lang, [(word, "known")]).done
+    marks.answered(card)
+    marks.asked(lang, [(word, "learning"), (other, "known")], instead=listed)
+    marks.close()
+    _new_process()
+    assert _kept(lang) == [(other, "known")]
+    assert hand_marks.HandMarks().write_kept()
+    assert word_marks.states(lang, [word, other]) == {word: "known", other: "known"}
+
+
+def test_an_ignore_cut_off_between_its_two_files_is_finished(lang):
+    # Why: the known words lose the word first, the Ignore list gets it second; cut off between them it was in neither
+    word = NEW[lang][0]
+    word_marks.apply(lang, [(word, "known")])
+    _closed_with(lang, [(word, "ignore")])
+    word_marks.apply(lang, [(word, None)])                        # (what the first of the two writes leaves)
+    _new_process()
+    assert hand_marks.HandMarks().write_kept()
+    assert word_marks.states(lang, [word]) == {word: "ignore"}
+
+
+def test_kept_marks_waiting_as_the_quit_ends_are_let_go(lang, monkeypatch):
+    # Why: the next start holds the same marks; written by both, one could land over what was marked since
+    word, waits = NEW[lang][0], threading.Event()
+    _closed_with(lang, [(word, "known")])
+    sync = Elsewhere(lang, monkeypatch)
+    monkeypatch.setattr(anki_sync, "KNOWN_LOCK_WAIT", 60)
+    real = anki_sync.hold_known_words
+    monkeypatch.setattr(anki_sync, "hold_known_words", lambda *a, **k: waits.set() or real(*a, **k))
+    marks = hand_marks.HandMarks()
+    writer = threading.Thread(target=marks.write_kept)
+    writer.start()
+    assert waits.wait(10)
+    marks.close()
+    writer.join(10)
+    assert not writer.is_alive()
+    sync.ends()
+    assert word_marks.states(lang, [word]) == {word: None} and _kept(lang) == [(word, "known")]
+
+
+def test_a_write_waiting_as_the_quit_ends_is_let_go(lang, monkeypatch):
+    # Why: it could land minutes after the next start opened, over a mark made there
+    word, result = NEW[lang][0], []
+    sync = Elsewhere(lang, monkeypatch)
+    monkeypatch.setattr(anki_sync, "KNOWN_LOCK_WAIT", 60)
+    marks, waits = hand_marks.HandMarks(), threading.Event()
+    writer = threading.Thread(target=lambda: result.append(word_marks.apply(
+        lang, [(word, "known")], on_wait=lambda _holder: waits.set(), cancel=marks.over)))
+    writer.start()
+    assert waits.wait(10)
+    marks.close()
+    writer.join(10)
+    assert not writer.is_alive() and result[0].busy and result[0].error
+    sync.ends()
+    assert word_marks.states(lang, [word]) == {word: None}
 
 
 def test_a_close_with_nothing_waiting_reads_and_writes_nothing(lang, monkeypatch):
@@ -273,6 +413,21 @@ def test_known_words_that_cannot_be_read_keep_the_marks_for_the_next_start(lang)
     _new_process()
     assert hand_marks.HandMarks().write_kept()
     assert word_marks.states(lang, [word]) == {word: "known"}
+
+
+def test_a_mark_kept_while_the_known_words_cannot_be_read_is_written_once_they_can(lang):
+    # Why: what the word was is unknown then; taken for no mark at all, a word known by hand kept its ✓ for ever
+    word, path = NEW[lang][0], anki_sync._known_path(lang)
+    word_marks.apply(lang, [(word, "known")])
+    good = _bytes(lang)
+    with open(path, "wb") as f:
+        f.write(good[: len(good) // 2])
+    _closed_with(lang, [(word, "ignore")])
+    assert _kept(lang) == [(word, "ignore")]
+    with open(path, "wb") as f:
+        f.write(good)
+    assert hand_marks.HandMarks().write_kept()
+    assert word_marks.states(lang, [word]) == {word: "ignore"}
 
 
 def test_a_damaged_file_of_kept_marks_is_set_aside_and_the_next_close_keeps_its_own(lang):

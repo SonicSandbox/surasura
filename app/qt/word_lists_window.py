@@ -1045,7 +1045,7 @@ class WordListsWindow(SecondaryWindow):
         if qpress.run(self.loans_mark, "words:loans", services.mark_asked, asked, language, marks,
                       win=self, then=lambda result: self._loans_marked(language, result),
                       failed=lambda info: self._loans_marked(language, info[0])) is None:
-            services.hand_marks.answered(asked)           # (nothing started: the press under way writes them)
+            services.hand_marks.asked(language, (), instead=asked)     # (the press under way writes them)
             self.end_write()
 
     def _loans_marked(self, language, result):

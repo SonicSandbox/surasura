@@ -4,21 +4,22 @@ Surasura lost it and said nothing.
 
     asked(language, marks, instead=None)   a press's marks [(word, mark)], held here from the press on -> its number
                                            (None: nothing to hold). In memory only: the window's thread asks.
-                                           `instead`: the number of an ask this one replaces
+                                           `instead`: the number of an ask this one replaces (its marks keep
+                                           their place; no marks: it is let go)
     answered(number, landed)               its write landed — or was refused: the window took the ✓ back and said why
     keep()                                 every ask not answered yet, written to `window_marks_<lang>.json` in the local
                                            data folder: when a write has to wait (a crash then loses none), at the quit
     window_gone()                          no answer reaches the window from here on: a refused ask stays kept
-    close()                                the quit's last `keep`; this process leaves the file alone after it (the next
-                                           start may read it)
+    close()                                the quit's last `keep`; this process leaves the file alone after it, and
+                                           writes no mark kept in it (`over`): the next start may read it
     write_kept()                           what an earlier Surasura kept, written now (`word_marks.apply`) -> done, or
                                            not yet (another program holds the known words: asked again)
 
 **Written once, in the order pressed, never over a later mark.** Each kept mark holds what its word was on disk when it
-was kept (`was`). At the next start a word that already is what was pressed has landed (the process ended between the
-write and the file's), and one that is neither that nor what it was has been marked since by something else: both are
-let go. So is a word this Surasura marked since it started (`word_marks.changed_here`). The check and the write are
-under one hold of the known words' lock.
+was kept (`was`; none when that couldn't be read). At the next start a word that already is what was pressed has landed
+(the process ended between the write and the file's), and one that is neither that nor what it was has been marked since
+by something else: both are let go. So is a word this Surasura marked since it started (`word_marks.changed_here`): it
+leaves the file too, for a start after this one. The check and the write are under one hold of the known words' lock.
 
 An *Undo* isn't kept: it paints nothing before its write. Nor are the journey page's marks: the page keeps its own until
 they are answered (`word_marks.door_route`). Qt-free; every call but `asked` and `window_gone` may read or write files.
@@ -27,7 +28,6 @@ import itertools
 import json
 import os
 import threading
-import time
 
 from app.services import window_idle             # (the marks' own modules are imported where files are met: a window makes
 #                                                  this before its first paint)
@@ -41,30 +41,36 @@ def path(language):
     return os.path.join(path_utils.get_local_data_path(), f"window_marks_{language}.json")
 
 
+def _key(word):
+    from app.services import word_marks
+    return word_marks._norm(word)
+
+
 class HandMarks:
     def __init__(self, follow=None, log=print):
         self.follow = follow or (lambda language: None)     # (language) after kept marks were written: as after a mark
         self.log = log
-        self._ids = itertools.count(1)
+        self._ids = itertools.count(1)              # an ask's number, and each mark's place in the order pressed
         self._lock = threading.Lock()               # the memory's
         self._file_lock = threading.Lock()          # one read or write of the files at a time; never taken inside _lock
-        self._asks = {}                             # number -> (language, [(word, mark)], when), in the order pressed
+        self._asks = {}                             # number -> (language, [(place, word, mark)])
+        self._landed = {}                           # (language, the word as its file keys it) -> its last place written
         self._kept = {}                             # language -> an earlier Surasura's entries, once read
         self._on_disk = set()                       # the languages whose file holds asks of ours
         self._gone = self._closed = False
-        self._stop = threading.Event()
+        self.over = threading.Event()               # set by `close`: what isn't written is the next start's
         self._worker = None
 
     # --- the window's side ------------------------------------------------------------------------------------- #
     def asked(self, language, marks, instead=None):
         marks = [tuple(m) for m in marks]
         with self._lock:
-            if instead is not None:
-                self._asks.pop(instead, None)
+            _language, before = self._asks.pop(instead, (language, ()))
+            places = {(word, mark): place for place, word, mark in before}
             number = None
             if marks:
                 number = next(self._ids)
-                self._asks[number] = (language, marks, int(time.time() * 1000))
+                self._asks[number] = (language, [(places.get(m) or next(self._ids),) + m for m in marks])
             on_disk = language in self._on_disk
         if on_disk:                                 # a write waits, its marks on disk: this press beside them
             self._work(self.keep)
@@ -78,19 +84,23 @@ class HandMarks:
         with self._lock:
             if number not in self._asks or (self._gone and not landed):
                 return
-            language = self._asks.pop(number)[0]
-            on_disk = language in self._on_disk
+            language, marks = self._asks.pop(number)
+            for place, word, _mark in marks if landed else ():
+                key = (language, _key(word))                    # (an older press of it still waiting is no news now)
+                self._landed[key] = max(place, self._landed.get(key, 0))
+            on_disk = language in self._on_disk or self._kept.get(language)     # (an earlier mark of it goes too)
         if on_disk:
             self._write(language)
 
     def keep(self):
         with self._lock:
-            languages = {language for language, _m, _at in self._asks.values()} | self._on_disk
+            languages = ({language for language, _marks in self._asks.values()} | self._on_disk
+                         | {language for language in LANGUAGES if self._kept.get(language)})
         for language in sorted(languages):
             self._write(language)
 
     def close(self):
-        self._stop.set()
+        self.over.set()
         self.keep()
         with self._file_lock:
             self._closed = True
@@ -99,11 +109,12 @@ class HandMarks:
         """(Any thread; returns at once.) What an earlier Surasura kept, written on a worker, asked again while another
         program holds the known words."""
         if any(os.path.exists(path(language)) for language in LANGUAGES):
-            self._work(self._until_written)
+            from app.services.automation import Worker      # (its own: it may wait long, and a `keep` never behind it)
+            Worker("kept-marks-start", tier=window_idle.T1).put(self._until_written)
 
     def _until_written(self):
-        while not self._stop.is_set() and not self.write_kept():
-            self._stop.wait(RETRY_S)
+        while not self.over.is_set() and not self.write_kept():
+            self.over.wait(RETRY_S)
 
     def _work(self, call):
         with self._lock:
@@ -141,13 +152,17 @@ class HandMarks:
                 return
             try:
                 here = word_marks.changed_here(language)            # (marked since the start: the later mark stands)
-                kept = [e for e in self._read(language) if word_marks._norm(e["word"]) not in here]
+                kept = [e for e in self._read(language) if _key(e["word"]) not in here]
                 with self._lock:
-                    asks = [(word, mark, at) for of, marks, at in self._asks.values() if of == language
-                            for word, mark in marks]
-                was = word_marks.states(language, [word for word, _m, _at in asks]) if asks else {}
-                entries = kept + [{"word": word, "mark": mark, "at": at, "was": was.get(word)}
-                                  for word, mark, at in asks]
+                    asks = sorted((m for of, marks in self._asks.values() if of == language for m in marks
+                                   if m[0] > self._landed.get((language, _key(m[1])), 0)), key=lambda m: m[0])
+                was = {}
+                if asks:
+                    known = anki_sync.KnownFile(language)               # (one parse)
+                    if word_marks.unreadable(language, known) is None:
+                        was = word_marks.states(language, [word for _place, word, _mark in asks], known)
+                entries = kept + [{"word": word, "mark": mark, **({"was": was[word]} if word in was else {})}
+                                  for _place, word, mark in asks]
                 if entries:
                     anki_sync._atomic_write_json(path(language), {"version": VERSION, "marks": entries})
                 elif os.path.exists(path(language)):
@@ -173,7 +188,7 @@ class HandMarks:
                 return False
         if not entries:
             return True
-        held, refused = anki_sync.hold_known_words(language, word_marks.VERB)
+        held, refused = anki_sync.hold_known_words(language, word_marks.VERB, cancel=self.over)
         if refused is not None:
             return False
         try:
@@ -202,15 +217,16 @@ class HandMarks:
         from app.services import word_marks
         words = {}                                  # the word as the files key it -> its entries, in the order pressed
         for e in entries:
-            words.setdefault(word_marks._norm(e["word"]), []).append(e)
+            words.setdefault(_key(e["word"]), []).append(e)
         now = word_marks.states(language, [of[-1]["word"] for of in words.values()])
         here = word_marks.changed_here(language)
         out = []
         for key, of in words.items():
             word, mark = of[-1]["word"], of[-1].get("mark")
-            before = {of[0].get("was")} | {e.get("mark") for e in of[:-1]}     # an earlier press of it may have landed
-            if "learning" in before:
-                before.add(None)                    # (a word known by its hand's mark alone: its entry goes, no mark left)
-            if key not in here and now[word] != mark and now[word] in before:
+            before = {of[-1].get("was")} | {e.get("mark") for e in of[:-1]}    # (an earlier press may have landed)
+            if "learning" in before or (mark == "ignore" and "known" in before):
+                before.add(None)                    # (a word known by its hand's mark alone: its entry goes, no mark left
+                #                                     — for ⊘, before the Ignore list has it)
+            if key not in here and now[word] != mark and (now[word] in before or "was" not in of[-1]):
                 out.append((word, mark))
         return out

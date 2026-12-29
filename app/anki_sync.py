@@ -105,17 +105,18 @@ def known_lock_name(language):
     return f"known-words-{language}"
 
 
-def hold_known_words(language, verb, wait=None, on_wait=None):
+def hold_known_words(language, verb, wait=None, on_wait=None, cancel=None):
     """KnownWord.json's lock for `verb` (a short user-facing phrase) -> (the held lock or None, a refusal or None).
     The refusal is a plain sentence naming the program that kept it. No lock (None, None) when this thread holds it
-    already (the command line takes it first, to answer `busy`), or when it can't be used at all. `on_wait(holder)`:
-    `locks.take`'s, called once when a wait begins."""
+    already (the command line takes it first, to answer `busy`), or when it can't be used at all. `on_wait(holder)`,
+    `cancel`: `locks.take`'s (called once when a wait begins; an event that ends the wait, refused)."""
     from app import locks
     name = known_lock_name(language)
     try:
         if locks.held_here(name):
             return None, None
-        return locks.take(name, verb, wait=KNOWN_LOCK_WAIT if wait is None else wait, on_wait=on_wait), None
+        return locks.take(name, verb, wait=KNOWN_LOCK_WAIT if wait is None else wait, cancel=cancel,
+                          on_wait=on_wait), None
     except locks.Busy as e:
         who = (e.holder or {}).get("verb") or "another Surasura program"
         return None, (f"Your known words are being updated by {who}. Nothing was changed: try again in a moment.",

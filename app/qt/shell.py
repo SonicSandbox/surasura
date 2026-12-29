@@ -512,9 +512,13 @@ class Services:
     # --- Kotoba-K: Known / Ignore marked by hand (the word card, Settings' lists: app/services/word_marks.py) ---- #
     def mark_words(self, language, marks):
         """(A worker: it blocks on the files.) `marks` [(word, mark)] written
-        (`word_marks.apply`), then the window follows (`_words_marked`). -> the `Marked`."""
+        (`word_marks.apply`), then the window follows (`_words_marked`). -> the `Marked`. None once the quit
+        handed over, nor one still waiting for the known words then (`hand_marks.over`): the next start's may be later."""
         from app.services import word_marks
-        result = word_marks.apply(language, marks, on_wait=lambda _holder: self.hand_marks.keep())
+        if self.hand_marks.over.is_set():
+            return word_marks.Marked(error="Surasura closed.", busy=True)
+        result = word_marks.apply(language, marks, on_wait=lambda _holder: self.hand_marks.keep(),
+                                  cancel=self.hand_marks.over)
         if result.done:
             self._words_marked(language)
         return result
@@ -5799,6 +5803,7 @@ class ShellWindow(QMainWindow):
             return
         if moves is not None:                             # round 8: a write landing after the window is gone (the quit's
             moves.unwire()                                # last moves) tells no one — never a deleted relay
+        self.services.hand_marks.window_gone()            # MARKS-HOLD: a ✓ refused from here on is kept, not put back
         self.closing.emit()                               # single instance stops listening before the window hides
         from app.qt import windows
         windows.close_all(self)                           # W3.4 AD4-4: the ported windows' own closes run (their clean-up)
@@ -5808,7 +5813,6 @@ class ShellWindow(QMainWindow):
             self.looks.close()
         self.bridge.stop()                                # the quit's service callbacks reach no slot from here
         bridge.drop_answers()                             # ... nor a worker's answer still on its way (row 55)
-        self.services.hand_marks.window_gone()            # MARKS-HOLD: a ✓ refused from here on is kept, not put back
         state = self.state_now()
         self.hide()
         self.held.stop()                                  # FREEZE-MEASURE: its watcher ends (joined: the window is

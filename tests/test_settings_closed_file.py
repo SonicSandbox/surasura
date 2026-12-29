@@ -535,6 +535,34 @@ def test_an_import_onto_a_file_closed_after_its_backup_changes_nothing(learner, 
     assert h.read_settings() == LEARNER
 
 
+# --- a learner's *no* to telemetry ------------------------------------------------------------------------------------ #
+@pytest.mark.parametrize("opens", ["never", "a moment later"])
+def test_no_heartbeat_goes_out_for_a_learner_whose_no_cant_be_read(learner, monkeypatch, opens):
+    """The defaults say telemetry is on: a closed file sent a normal heartbeat, their own id in it. (No address is
+    reached: `requests.get` is a stand-in.)"""
+    import requests
+    from app import telemetry
+    h.write_settings({**LEARNER, "telemetry_enabled": False})
+    monkeypatch.setattr(service_module, "READ_WAIT", 0.1 if opens == "never" else 10.0)
+    monkeypatch.setattr(telemetry, "TELEMETRY_ENV", "production")
+    monkeypatch.setattr(telemetry, "receiver_url", lambda: "http://test.invalid")
+    sent = []
+    monkeypatch.setattr(requests, "get", lambda *a, **k: sent.append(k))
+    closed = h.Closed(learner)
+    timer = threading.Timer(0.3, closed.release)
+    if opens != "never":
+        timer.start()
+    try:
+        telemetry._send_heartbeat_thread("start", respect_optout=True)
+        assert sent == []
+    finally:
+        timer.cancel()
+        closed.release()
+    os.remove(learner)                                                         # no file: the default, as before
+    telemetry._send_heartbeat_thread("start", respect_optout=True)
+    assert len(sent) == 1
+
+
 # --- the newest of two changes wins ----------------------------------------------------------------------------------- #
 def _meet_a_held_lock(save):
     """`save()` while another thread holds the `settings` lock, let go right after it."""

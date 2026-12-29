@@ -1343,6 +1343,7 @@ def test_a_stop_and_a_pause_say_what_stays_and_what_begins_again():
     """Why (F10): *goes on from where it was*, and the file at hand began at 0."""
     from app.qt import strings
     assert runner.LINING_UP_KEPT in runner.LINING_UP_STOPPED
+    assert runner.LINING_UP_STOPS[1] == "Lining up its audiobook stopped: Mine now goes on from where it was."  # 3.0.28's
     assert "where it was" not in runner.LINING_UP_STOPPED and "where it stopped" not in " ".join(strings.PHASE_RESUME)
 
 

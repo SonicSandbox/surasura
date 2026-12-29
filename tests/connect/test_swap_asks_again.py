@@ -358,6 +358,28 @@ def test_try_again_that_comes_to_no_job_takes_the_failed_line_with_it(ledger, tm
     assert _lines(ledger, lang) == [] and len(steps.sent) == asked
 
 
+@LANGS
+def test_a_swap_that_just_failed_with_no_other_line_left_keeps_its_failed_line(ledger, tmp_path, monkeypatch, lang):  # noqa: F811
+    """Why: its *Try again* is the one way on; only a try that came to nothing takes it away."""
+    steps, item, _word, ask, need = _failed(ledger, tmp_path, lang)
+    swap._set(ledger, ask, state=swap.ASKED, line_id=None, tried=json.dumps([item]))
+    monkeypatch.setattr(swap, "choose_line", lambda *a, **k: None)
+    _run(steps, ledger, lang)
+    assert _row(ledger, ask)["state"] == swap.WAITS and _lines(ledger, lang) == [need]
+
+
+@LANGS
+def test_try_again_asks_anki_miner_though_another_episode_was_told_no_meanwhile(ledger, tmp_path, lang):  # noqa: F811
+    steps, item, word, ask, need = _failed(ledger, tmp_path, lang)
+    _refused(ledger, lang, item + 60, word)
+    asked = len(steps.sent)
+    steps.plan["crash_mid_batch"] = None
+    assert swap.send_again(lang, need) is True
+    _run(steps, ledger, lang)
+    _run(steps, ledger, lang)
+    assert steps.sent[asked:] == [[word]] and _row(ledger, ask)["state"] == swap.MADE
+
+
 @pytest.mark.parametrize("reading, stays", [("ナマ", False), ("なま", False), ("", False), ("セイ", True)])
 def test_a_swaps_end_takes_the_failed_line_of_its_own_reading_alone(ledger, tmp_path, reading, stays):  # noqa: F811
     """Why: 生 (せい)'s card made took away *Try again* of 生 (なま), whose sentence is still to make."""

@@ -390,8 +390,8 @@ def _defined_since(conn, language):
                                  "WHERE j.language = ? AND o.outcome IN ('made', 'undone') GROUP BY o.word, o.reading",
                                  (language,)):
         made.setdefault(w, []).append((r, at))
-    return {(w, r) for w, r, at in said     # vet: ok (a word's one or two readings)
-            if any(then > at and (r == of or not r or not of) for of, then in made.get(w, ()))}
+    return {(w, r) for w, r, at in said
+            if any(then > at and (r == of or not r or not of) for of, then in made.get(w, ()))}    # vet: ok (1-2 readings)
 
 
 def held_back_of(conn, language, item_ids):

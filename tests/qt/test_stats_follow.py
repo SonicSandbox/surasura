@@ -59,6 +59,15 @@ def _heads(section):
     return sum(int(head.split("·")[-1].replace(",", "")) for head in section.grid.heads.values())
 
 
+def _rest(keeper, seconds):
+    """The rest after the last Generate, from now on: never as long as that one took on this machine. A look on its way
+    is taken again and sees it; none is made, so a mark the keeper missed stays missed."""
+    with keeper._lock:
+        keeper._rest_until = journey.time.monotonic() + seconds
+        if keeper._timer is not None:
+            keeper._arm(0.0)
+
+
 def test_a_burst_of_checks_moves_every_number_keeps_the_grid_and_brings_one_generate(qapp, monkeypatch):
     monkeypatch.setattr(run_args, "analyzer_args", lambda settings, language=None, **k: _argv(language))
     monkeypatch.setattr(journey, "on_battery", lambda: False)
@@ -82,6 +91,9 @@ def test_a_burst_of_checks_moves_every_number_keeps_the_grid_and_brings_one_gene
         twice = next(c for c in shown if len(s._levels_of(c.key)) > 1)
         burst = [c for c in shown if c.key != twice.key][:4] + [twice]
         page._follow.setInterval(60_000)                                    # (one burst, however slow this machine is)
+        keeper = services.replan.keeper
+        assert wait_until(lambda: keeper._running_since is None, 10)        # (the first Generate's end is heard)
+        _rest(keeper, 30)                                                   # (... and no Generate in the middle of it)
         for k, cell in enumerate(burst, 1):
             _press(s, s.beside, cell)
             now = _tile(page)                                               # at the press, before any write or read
@@ -98,12 +110,13 @@ def test_a_burst_of_checks_moves_every_number_keeps_the_grid_and_brings_one_gene
         assert page._follow.isActive()
         page._follow.start(stats_page.FOLLOW_MS)                            # the burst is over
         assert wait_until(lambda: win.bar_line.full() == strings.LIST_OWED["soon"], 2), win.bar_line.full()
-        asked = services.replan.keeper.asked
+        asked = keeper.asked
         assert wait_until(lambda: page.figures["known"]["total"] == 5 and page.reads == reads + 1, 10), "one read after"
-        assert wait_until(lambda: services.replan.keeper.asked == asked + 1, 15)
+        _rest(keeper, 0)
+        assert wait_until(lambda: keeper.asked == asked + 1, 15)
         assert wait_until(lambda: services.controller.state().state == "current" and page.reads >= reads + 2
                           and s.detail is not stale, 60), "the page follows the Generate"
-        assert services.replan.keeper.asked == asked + 1 and s.grid.cells == shown, "one Generate; the grid in place"
+        assert keeper.asked == asked + 1 and s.grid.cells == shown, "one Generate; the grid in place"
         assert _chips(s)["waiting"] == chips["waiting"] - 5
         assert wait_until(lambda: not win.bar_line.full(), 10), win.bar_line.full()
         toasts[0][1]()                                                      # Undo, after those reads

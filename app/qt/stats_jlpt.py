@@ -24,6 +24,7 @@ opens, on a worker (`_detail`). Speed (PERF-PROBE's leads, STATS-R2 README): no 
 stylesheet; the grid is one painted widget that paints only its exposed part and repaints the two cells a hover
 changes; a tooltip is asked only on a rest; grammar rows are made once per change of the list, never per draw.
 Japanese only: the page never shows this section for another language."""
+import functools
 import os
 from bisect import bisect_right
 from collections import Counter
@@ -40,6 +41,8 @@ from app.qt import bridge, press, rows, strings
 from app.qt import stats_parts as parts
 from app.qt.rows import TEXT
 from app.qt.stats_board import LevelBars, jlpt_headline
+from app.qt.windows import say_in_bar
+from app.qt.word_lists_strings import WORD_LISTS_UNCHANGED
 from app.services import window_idle
 from app.services.jlpt_words import mark_span  # noqa: F401  (the grammar's mark; tests read it here)
 
@@ -914,6 +917,13 @@ def word_heads(cells, shows, known=()):
     return out, heads
 
 
+def _say_why(shell, result, name=""):
+    """Why a ✓ or its Undo wrote nothing, in the bar (MARKS-HOLD): the write's answer (`Marked`) or what broke; `name`,
+    the word or pattern pressed, when it was already so."""
+    why = str(result) if isinstance(result, Exception) else getattr(result, "error", None)
+    say_in_bar(shell, strings.WORDS_MARK_FAILED.format(why=why or WORD_LISTS_UNCHANGED.format(word=name)))
+
+
 class JlptSection(parts.Slab):
     """*How much of N3 do you know?* — the level switch, Words | 〜 Grammar (see the module's docstring)."""
 
@@ -1354,21 +1364,27 @@ class JlptSection(parts.Slab):
         services = getattr(shell, "services", None)
         if cell is None or services is None or not hasattr(services, "mark_words"):
             return
-        language, key = self.page.language, cell.key
+        language, key, asked = self.page.language, cell.key, None
         if jlpt.is_apart(key):                            # this word alone: never KnownWord.json (its key is another's)
             from app.services import grammar_marks
             write, marks = grammar_marks.apply, [jlpt.mark_id(cell)]
             more, undo = (True, grammar_marks.WORDS), grammar_marks.undo
         else:
-            write, marks, more, undo = services.mark_words, [(key[0], "known")], (), services.undo_marks
+            marks, more, undo = [(key[0], "known")], (), services.undo_marks
+            asked = services.hand_marks.asked(language, marks)            # (kept until it is written: MARKS-HOLD)
+            write = functools.partial(services.mark_asked, asked)
         self._mark(cell, True)                            # at once: the cell, the panel and every number about it
         beside.panel.show_word(cell, True, self.looks.get(key), beside.panel.mine, key in self.carded)
 
+        def refused(why):
+            _say_why(shell, why, cell.word)
+            self._unknow(cell)
+
         def done(result):
-            if sip.isdeleted(self):
-                return
             if result is None or not getattr(result, "done", False) or getattr(result, "error", None):
-                self._unknow(cell)
+                refused(result)
+                return
+            if sip.isdeleted(self):
                 return
             self.writes += 1                              # (a read begun before the write landed can't know it)
             self.page.follow()
@@ -1376,11 +1392,13 @@ class JlptSection(parts.Slab):
             if toasts is not None:
                 toasts.show(strings.JLPT_WORD_KNOWN_TOAST.format(word=cell.word),
                             undo=lambda: bridge.run_in_worker(undo, language, result.undo_id, *more[1:],
-                                                              then=lambda r: getattr(r, "error", None)
-                                                              or self._unknow(cell),
-                                                              failed=lambda _i: None, tier=window_idle.T1))
-        press.run(beside.panel.know, "jlpt-known:" + "|".join(key), write, language, marks, *more,
-                  then=done, failed=lambda _info: self._unknow(cell), win=shell)
+                                                              then=lambda r: _say_why(shell, r)
+                                                              if getattr(r, "error", None) else self._unknow(cell),
+                                                              failed=lambda info: _say_why(shell, info[0]),
+                                                              tier=window_idle.T1))
+        if press.run(beside.panel.know, "jlpt-known:" + "|".join(key), write, language, marks, *more,
+                     then=done, failed=lambda info: refused(info[0]), win=shell) is None and asked is not None:
+            services.hand_marks.answered(asked)           # (nothing started: this word's press under way writes it)
 
     def _unknow(self, cell):
         """`cell`'s ✓ taken back (its Undo, or a write that failed): as it was, in its place."""
@@ -1488,22 +1506,26 @@ class JlptSection(parts.Slab):
         if self.page is None:
             return
         from app.services import grammar_marks
-        language = self.page.language
+        language, shell = self.page.language, self.page.shell
         pattern = next((p.pattern for p in jlpt.points() if p.id == point_id), point_id)
         self._mark_point(point_id, True)                  # at once: the row moves to Met (the write follows)
 
+        def refused(why):                                 # the write failed: as it was, and why
+            _say_why(shell, why, pattern)
+            self._mark_point(point_id, False)
+
         def done(result):
             if result is None or not getattr(result, "done", False) or getattr(result, "error", None):
-                self._mark_point(point_id, False)         # the write failed
+                refused(result)
                 return
             self.writes += 1                              # (a read begun before the write landed can't know it)
-            toasts = getattr(self.page.shell, "toasts", None)
+            toasts = getattr(shell, "toasts", None)
             if toasts is not None:
                 toasts.show(strings.JLPT_KNOWN_TOAST.format(pattern=pattern),
                             undo=lambda: self._undo(language, result.undo_id, point_id))
 
         bridge.run_in_worker(grammar_marks.apply, language, [point_id], then=done,
-                             failed=lambda _info: self._mark_point(point_id, False), tier=window_idle.T1)
+                             failed=lambda info: refused(info[0]), tier=window_idle.T1)
 
     def _mark_point(self, point_id, known):
         """A grammar point known, or not any more: the list, its count and *Met* move now; no library read (nothing
@@ -1517,5 +1539,8 @@ class JlptSection(parts.Slab):
 
     def _undo(self, language, undo_id, point_id):
         from app.services import grammar_marks
-        bridge.run_in_worker(grammar_marks.undo, language, undo_id, tier=window_idle.T1, failed=lambda _i: None,
-                             then=lambda r: getattr(r, "error", None) or self._mark_point(point_id, False))
+        shell = self.page.shell if self.page is not None else None
+        bridge.run_in_worker(grammar_marks.undo, language, undo_id, tier=window_idle.T1,
+                             failed=lambda info: _say_why(shell, info[0]),
+                             then=lambda r: _say_why(shell, r) if getattr(r, "error", None)
+                             else self._mark_point(point_id, False))

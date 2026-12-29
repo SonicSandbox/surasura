@@ -189,7 +189,7 @@ def test_a_refused_undo_stays_to_be_asked_again(lang, monkeypatch):
     word = NEW[lang][0]
     word_marks.apply(lang, [(word, "known")])
     with monkeypatch.context() as busy:
-        busy.setattr(anki_sync, "hold_known_words", lambda language, verb, wait=None: (None, ("busy now", {})))
+        busy.setattr(anki_sync, "hold_known_words", lambda language, verb, **_k: (None, ("busy now", {})))
         r = word_marks.undo(lang)
         assert r.busy and r.error == "busy now" and word_marks.can_undo(lang)
     assert word_marks.undo(lang).done and word not in word_marks.marks(lang)
@@ -251,7 +251,7 @@ def test_with_no_files_yet_the_first_marks_make_them(lang):
 
 def test_another_program_holding_the_known_words_writes_nothing(lang, monkeypatch):
     monkeypatch.setattr(anki_sync, "hold_known_words",
-                        lambda language, verb, wait=None: (None, ("Your known words are being updated by Anki.", {})))
+                        lambda language, verb, **_k: (None, ("Your known words are being updated by Anki.", {})))
     old = _bytes(_known_path(lang))
     r = word_marks.apply(lang, [(NEW[lang][0], "known")])
     assert r.busy and r.done == [] and _bytes(_known_path(lang)) == old

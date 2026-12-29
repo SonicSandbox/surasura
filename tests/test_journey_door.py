@@ -346,7 +346,7 @@ def test_a_waiting_mark_on_a_word_that_lost_its_mark_outside_this_surasura_is_st
 
 def test_a_mark_the_known_words_lock_refuses_is_busy_and_the_page_keeps_it(opened, lang, monkeypatch):
     monkeypatch.setattr(anki_sync, "hold_known_words",
-                        lambda language, verb: (None, ("Anki is updating your known words: try again soon.",)))
+                        lambda language, verb, **_k: (None, ("Anki is updating your known words: try again soon.",)))
     answer = _post(opened, "words/mark", {"lang": lang, "marks": [{"word": NEW[lang][0], "mark": "known"}]})[1]
     assert answer["ok"] is False and answer["kind"] == "busy" and "Anki" in answer["error"]
 

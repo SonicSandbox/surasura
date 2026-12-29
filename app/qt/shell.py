@@ -21,6 +21,7 @@ through one app-wide filter (`AppFilter`, a9.1).
 
 Run it: `python app_entry.py` on the 3.0 line (or `main()` here).
 """
+import functools
 import importlib
 import json
 import math
@@ -49,6 +50,7 @@ from PyQt6.QtWidgets import (QApplication, QButtonGroup, QDialog, QHBoxLayout, Q
 
 from app import path_utils, scrub, theme
 from app.qt import applog, bridge, frame, hud, motion, strings, style, titlebar, toast, tooltip
+from app.services import hand_marks                       # MARKS-HOLD: a ✓ kept until it is written
 from app.services import held as held_module             # FREEZE-MEASURE: the window held, logged
 from app.services import jobs as jobs_module
 from app.services import press as press_service
@@ -180,6 +182,8 @@ class Services:
         self.words_heard = []                   # BRIDGE-2: told (language) each time a word list's write lands (any
         #                                         thread: `_words_marked`) — Settings' level numbers read again
         self.language = self.settings.get().get("target_language") or "ja"
+        self.hand_marks = hand_marks.HandMarks(follow=self._words_marked, log=lambda line: applog.log("shell", line))
+        #                                   MARKS-HOLD: a hand's mark kept from its press until it is written
         self.closing = threading.Event()  # set at quit: a Generate still waiting for `results` starts nothing
         self.quit_hook = None             # the window's: the update hands over (called on a worker)
         self.say = None                   # the window's: a line for its bottom bar (any thread; Q4-16's session look)
@@ -510,10 +514,21 @@ class Services:
         """(A worker: it blocks on the files.) `marks` [(word, mark)] written
         (`word_marks.apply`), then the window follows (`_words_marked`). -> the `Marked`."""
         from app.services import word_marks
-        result = word_marks.apply(language, marks)
+        result = word_marks.apply(language, marks, on_wait=lambda _holder: self.hand_marks.keep())
         if result.done:
             self._words_marked(language)
         return result
+
+    def mark_asked(self, asked, language, marks):
+        """(A worker.) `mark_words` for a press the window painted at once: `asked`, its number from
+        `hand_marks.asked` at the press — kept until this answers, through a close too (MARKS-HOLD)."""
+        landed = False
+        try:
+            result = self.mark_words(language, marks)
+            landed = result.error is None
+            return result
+        finally:
+            self.hand_marks.answered(asked, landed)
 
     def undo_marks(self, language, undo_id=None):
         """(A worker.) The marks of one write put back (`word_marks.undo`: `undo_id`'s, else the last), followed as a
@@ -594,6 +609,7 @@ class Services:
                 return False
             self.started = True
             self._hold_while_setup()
+            self.hand_marks.start()                  # MARKS-HOLD: the last close's marks first, before the sync asks
             try:
                 self.controller.check(settings_service.thaw(self.settings.get()), self.language)
             except Exception as e:
@@ -1281,6 +1297,7 @@ class Services:
         the claim. Last, `install`, a 🔥 preview staged meanwhile goes in (`UpdateService.install_on_close`,
         BETA-AUTO) — never when the window restarts itself (the swap would wait on the new start)."""
         self._stop_starting()
+        self.hand_marks.keep()                            # MARKS-HOLD: first — no mark waits for the steps below
         began = time.monotonic()
         closer = threading.Thread(target=self._close_duties, name="duties-close", daemon=True)
         closer.start()
@@ -1305,6 +1322,7 @@ class Services:
                                     f"{self.settings.pending()})")
         except Exception as e:
             applog.log("shell", f"settings at quit: {e}")
+        self.hand_marks.close()                           # what hasn't landed by now is the next start's to write
         if release is not None:
             try:
                 release()
@@ -4499,19 +4517,22 @@ class ShellWindow(QMainWindow):
         qt_youtube.finished(self, job)
 
     # --- Kotoba-K: Known / Ignore on the word card ----------------------------------------------------------------- #
+    # Each is asked at the click, on the window's thread, and answers what the card's queue runs: the language is the
+    # click's, whatever is open when its turn comes (MARKS-HOLD: a ✓ landed in the other language's known words).
     def _card_mark(self, marks):
-        """(A worker: the word card's ✓ / ⊘ and *I know all of these*, `PeekHost`.) Written in the window's language
-        -> the `Marked`."""
-        return self.services.mark_words(self.language, list(marks))
+        """The word card's ✓ / ⊘ and *I know all of these* -> their write (a worker's: it answers the `Marked`)."""
+        services, language, marks = self.services, self.language, list(marks)
+        return functools.partial(services.mark_asked, services.hand_marks.asked(language, marks), language, marks)
 
     def _card_undo(self, undo_id):
-        """(A worker: *I know all of these*'s Undo — that batch's own, `undo_id`.) -> the `Marked`."""
-        return self.services.undo_marks(self.language, undo_id)
+        """The Undo of *I know all of these* and of Still learning (that write's, `undo_id`) -> its write (a worker's)."""
+        return functools.partial(self.services.undo_marks, self.language, undo_id)
 
     def _card_states(self, words):
-        """(A worker: Mado-LT, the kept word card's In Anki words.) What each is now -> {word: mark or None}."""
+        """Mado-LT: the kept word card's In Anki words -> the read (a worker's) of what each is now, {word: mark or
+        None}."""
         from app.services import word_marks
-        return word_marks.states(self.language, words)
+        return functools.partial(word_marks.states, self.language, words)
 
     def _card_toast(self, message, undo):
         """Mado-LT: the word card's Still learning, said in the window's toast with its *Undo*."""
@@ -5787,6 +5808,7 @@ class ShellWindow(QMainWindow):
             self.looks.close()
         self.bridge.stop()                                # the quit's service callbacks reach no slot from here
         bridge.drop_answers()                             # ... nor a worker's answer still on its way (row 55)
+        self.services.hand_marks.window_gone()            # MARKS-HOLD: a ✓ refused from here on is kept, not put back
         state = self.state_now()
         self.hide()
         self.held.stop()                                  # FREEZE-MEASURE: its watcher ends (joined: the window is

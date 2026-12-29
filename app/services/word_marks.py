@@ -97,11 +97,11 @@ def clean(marks):
     return out
 
 
-def apply(language, marks, undoable=True, unknow=False, known=None):
+def apply(language, marks, undoable=True, unknow=False, known=None, on_wait=None):
     """Each word marked as asked (see the module docstring) -> a `Marked`. `unknow`: an Ignore turns another source's
     known entries of the word not known too (the review loop's Ignore move: an ignored word is no known word).
     `known`: the caller's `anki_sync.KnownFile` (the review loop's one parse a sync: DSA-SYNC), read and written
-    through; None: the file is read here."""
+    through; None: the file is read here. `on_wait`: `anki_sync.hold_known_words`' (the write has to wait)."""
     try:
         wanted = clean(marks)
     except ValueError as e:
@@ -109,7 +109,7 @@ def apply(language, marks, undoable=True, unknow=False, known=None):
     result = Marked()
     if not wanted:
         return result
-    held, refused = anki_sync.hold_known_words(language, VERB)
+    held, refused = anki_sync.hold_known_words(language, VERB, on_wait=on_wait)
     if refused is not None:
         result.error, result.busy = refused[0], True
         return result
@@ -209,6 +209,20 @@ def states(language, words, known=None):
         else:
             out[word] = "learning" if _norm(word) in turned else None
     return out
+
+
+def unreadable(language):
+    """Why `marks` / `states` can't be trusted now (a file of theirs can't be read), as `apply` says it; else None."""
+    try:
+        _read_known(language)
+        word_lists._File(word_lists.list_path("ignore", language), language)
+    except anki_sync._KnownFileError as e:
+        return str(e)
+    except word_lists.Unreadable:
+        return word_lists._unreadable(word_lists.KINDS["ignore"])
+    except OSError as e:
+        return f"Nothing was changed: {word_lists.KINDS['ignore']} could not be read ({e})."
+    return None
 
 
 def marks_files(language):
@@ -438,6 +452,12 @@ def _door_changed(language, done):
         changed = _CHANGED.setdefault(language, {})
         for word, _before, _after in done:
             changed[_norm(word)] = now
+
+
+def changed_here(language):
+    """The words `apply` changed in this process, as `_norm` writes them."""
+    with _CHANGED_LOCK:
+        return set(_CHANGED.get(language, ()))
 
 
 def door_route(body, app):

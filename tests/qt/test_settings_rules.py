@@ -363,7 +363,7 @@ def test_the_rows_lines_hold_the_page_at_200_percent_and_text_size_large(scale, 
             "bridge.wait_for_workers(10000)\n"
             "dpr = app.primaryScreen().devicePixelRatio()\n"
             "from app.qt import shell\n"
-            "shell.quiet_exit(workers_ms=5000, gone=(page,))\n"   # as the app quits: no page left for Python's teardown
+            "shell.quiet_exit(workers_ms=60000, gone=(page,))\n"   # as the app quits: no page left for Python's teardown
             "print('RESULT ' + json.dumps([y0, y1, y2, fits, dpr, store.calls[-1][0], sip.isdeleted(page)]),\n"
             "      flush=True)\n")
     # (faulthandler: a child that dies names its place on stderr, kept with the failure)

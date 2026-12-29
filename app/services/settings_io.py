@@ -32,6 +32,7 @@ import json
 import os
 import re
 import threading
+import time
 from collections import namedtuple
 
 from app import path_utils, settings_manager, settings_placement
@@ -318,10 +319,14 @@ def apply(plan, service=None, wait=settings_manager.LOCK_WAIT, flush_s=10):
             return Outcome(False, STRINGS["backup_failed"].format(why=e.strerror or e))
         undo = _undo(backup)
         new = {k: v for k, v in plan.settings.items() if k != PAUSED}
-        paused = settings_manager.paused(settings_manager.load_settings())    # (a pause is resumed only by a click)
+        try:
+            here = (settings_manager._read_file_as_is(time.monotonic() + wait)
+                    if os.path.exists(path) else {})                          # (none: its fallback's defaults)
+        except OSError:                                                       # closed since its backup: not written over
+            return Outcome(False, STRINGS["write_failed"], backup)
+        paused = settings_manager.paused(here)                                # (a pause is resumed only by a click)
         if paused:
             new[PAUSED] = sorted(paused)
-        here = settings_manager._read_file_as_is() if os.path.exists(path) else {}   # (none: its fallback's defaults)
         new.update({key: here[key] for key in PER_PC if key in here})     # this PC's own, as the file holds it now
         for key in settings_manager.UKAI_SYNCED:    # UKAI-SYNC-2WAY: Ukai's options imported are a change made now (the
             if new.get(key) == here.get(key) and key + "_at" in here:   # newer wins); one left as it is keeps its time

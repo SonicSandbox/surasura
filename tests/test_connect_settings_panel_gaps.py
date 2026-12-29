@@ -53,12 +53,17 @@ def refused_write(monkeypatch):
     return settings_manager
 
 
-def test_a_plain_save_whose_write_is_refused_returns_the_key_and_does_not_raise(refused_write):
+def test_a_plain_save_whose_write_is_refused_returns_the_key_and_lands_once_it_can(monkeypatch):
     """Without `strict`, a refused write is not an error: the window gets its settings back, with its own key in
-    them."""
+    them, and the key is queued: written once the disk takes it."""
     h.write_settings(target_language="ja")
-    saved = refused_write.save_keys({"theme": "Dark Flow"})
+    with monkeypatch.context() as patched:
+        patched.setattr(settings_manager, "save_settings", lambda *a, **k: False)
+        saved = settings_manager.save_keys({"theme": "Dark Flow"})
     assert saved["theme"] == "Dark Flow"
+    assert settings_manager.flush_keys(10)
+    kept = read_settings()
+    assert (kept["target_language"], kept["theme"]) == ("ja", "Dark Flow")
 
 
 def test_a_strict_save_whose_write_is_refused_raises_oserror(refused_write):

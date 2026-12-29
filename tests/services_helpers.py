@@ -45,6 +45,48 @@ class Holder:
         self.release()
 
 
+class Closed:
+    """Another program holding the file at `path` closed to every reader and writer (a backup, a virus scanner), until
+    `release()`: really opened shared with nobody on Windows, its permissions taken away elsewhere."""
+
+    def __init__(self, path):
+        self.path, self.handle = path, None
+        if sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+            self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            self.kernel.CreateFileW.restype = wintypes.HANDLE
+            self.kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                                wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+            self.kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+            self.handle = self.kernel.CreateFileW(path, 0x80000000, 0, None, 3, 0, None)    # GENERIC_READ, no sharing
+            assert self.handle not in (None, wintypes.HANDLE(-1).value), ctypes.get_last_error()
+        else:
+            self.mode = os.stat(path).st_mode
+            os.chmod(path, 0)
+        try:
+            open(path, "rb").close()
+        except PermissionError:
+            return
+        self.release()
+        raise AssertionError(f"{path} can still be opened: the test would prove nothing")
+
+    def release(self):
+        path, self.path = self.path, None
+        if path is None:
+            return
+        if self.handle is not None:
+            self.kernel.CloseHandle(self.handle)
+        else:
+            os.chmod(path, self.mode)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.release()
+
+
 def root():
     return os.environ["SURASURA_TEST_ROOT"]
 

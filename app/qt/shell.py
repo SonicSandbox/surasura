@@ -2104,6 +2104,7 @@ class ShellWindow(QMainWindow):
         motion.clock().mode.set_setting(settings.get("app_motion"))
         motion.install_mode_filter(QApplication.instance())
         self.bridge.settings_written.connect(self._settings_written)
+        self.bridge.settings_held.connect(self._settings_held)
         self.piyo_phone = None                        # Piyo on the phone (`start_phone`), once the window has painted
         self.toasts = toast.ToastHost(central)
         self.toasts.why_asked = self._why_asked           # help cards: a toast's *Why?* opens its card, the cause on top
@@ -2274,6 +2275,7 @@ class ShellWindow(QMainWindow):
 
         # --- W3.5: the dashboard's duties: their controls arrive with them (given: now; else `start_duties`) ------- #
         self._duties_asked = False
+        self._waits_for_settings = False              # settings.json closed since the start: the duties wait for it
         # Haya-LD: the boot's watch (`_arm_boot`): the duties start, and background work goes, only once it booted
         self.boot_gate = not os.environ.get("SURASURA_NO_UI_TIMERS")
         self._after_boot, self._boot_armed, self._boot_view_seen, self._framed = [], False, False, False
@@ -3626,6 +3628,22 @@ class ShellWindow(QMainWindow):
         if listed == 0 and needs.isChecked():
             self.show_tab("current")
 
+    def _settings_held(self, held):
+        """The changes can't be written (as while another program holds settings.json): said until they are."""
+        if held:
+            unread = getattr(self.services.settings, "unread", False) is True
+            self.say(strings.SETTINGS_UNREAD if unread else strings.SETTINGS_HELD, hold="settings")
+        else:
+            self.unsay("settings")
+
+    def _settings_read_at_last(self):
+        """settings.json, closed since the start, is read: what waited for it starts (`start_duties`)."""
+        self._waits_for_settings = False
+        from app import settings_manager
+        self.services.paused = settings_manager.paused(self.services.settings.get())
+        self.phase.set_paused(self.services.paused)
+        self.start_duties()
+
     def _settings_written(self, keys):
         if "app_motion" in keys:
             motion.clock().mode.set_setting(self.services.settings.get().get("app_motion"))
@@ -3656,6 +3674,8 @@ class ShellWindow(QMainWindow):
                 self._read_d29()                        # the dot's tooltip follows D29
         elif "target_language" in keys:                 # --- W3.2 P0: before the duties, the library follows alone
             self._ask_language(self.services.settings.get().get("target_language") or "ja", self._library_switched)
+        if self._waits_for_settings and not self.services.settings.unread:
+            self._settings_read_at_last()
 
     def _read_d29(self):
         """D29 for the dot, read on a worker (the settings service's lock and copy stay off this thread); the dot
@@ -3717,6 +3737,11 @@ class ShellWindow(QMainWindow):
         """After the first paint (`main` connects it to `first_frame`): the duties made on a worker unless given, their
         controls attached, then started on a worker. Once."""
         if self._duties_asked:
+            return
+        settings = self.services.settings
+        if getattr(settings, "unread", False) is True:         # SETTINGS-KEEP: no setup over a finished profile, nothing
+            self._waits_for_settings = True                    # by itself on the defaults: once the file is read
+            self._settings_held(True)
             return
         self._duties_asked = True
         if not os.environ.get("SURASURA_NO_UI_TIMERS"):
@@ -5493,7 +5518,8 @@ class ShellWindow(QMainWindow):
         # need goes ahead of it). The boot's watch is armed by the duties' start (`start_duties`, main's first slot on
         # `first_frame`, emitted above); a window opened without it scans at once, as before
         qcovers.release(self._stones_hold)
-        if self._framed:
+        framed = self._framed or self._waits_for_settings       # (closed settings: both wait for the duties' start)
+        if framed:
             self._when_booted(self.scan_covers)
             if self.boot_gate:
                 self._when_booted(self._warm_settings)         # SETTINGS-OPEN 2: Settings' first open made lighter
@@ -5502,7 +5528,7 @@ class ShellWindow(QMainWindow):
         # YT-DOOR: the doors' modules looked for (+ Add's *YouTube or bilibili…* reads them). Only Settings, the Anki
         # window and setup asked before: a start on another tab left the entry out until one of them was opened.
         from app.qt import windows
-        if self._framed:
+        if framed:
             self._when_booted(windows.look)
         else:
             windows.look()

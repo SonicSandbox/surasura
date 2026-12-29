@@ -467,8 +467,8 @@ def cut_off(language, ledger, state_of=None, open_store=_default_store):
     """The answers the program's end cut off (claimed, nothing recorded of what they did) settled -> how many. One that
     landed stands, once: the word is as it marks it, or Swap has its ask (never a second card); its line is put in
     Send report's list (again: the same entry). Any other is given back: asked again, or never when its word is Known or
-    Ignored by now. None while an answer is being given, here or in another program, or the words' states can't be
-    read: the next look asks."""
+    Ignored by now. Nothing is settled (0) while an answer is being given, here or in another program, while the words'
+    states can't be read, or where the lock can't be used: the next look tries again."""
     if not _has(ledger.conn, "deleted"):
         return 0
     sql = "SELECT note_id FROM deleted WHERE language = ? AND why IS NOT NULL AND undo IS NULL"

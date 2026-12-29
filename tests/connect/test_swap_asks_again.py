@@ -369,9 +369,9 @@ def test_a_swap_that_just_failed_with_no_other_line_left_keeps_its_failed_line(l
 
 
 @LANGS
-def test_try_again_asks_anki_miner_though_another_episode_was_told_no_meanwhile(ledger, tmp_path, lang):  # noqa: F811
+def test_try_again_asks_anki_miner_though_the_episodes_own_job_was_told_no_meanwhile(ledger, tmp_path, lang):  # noqa: F811
     steps, item, word, ask, need = _failed(ledger, tmp_path, lang)
-    _refused(ledger, lang, item + 60, word)
+    _refused(ledger, lang, item, word)
     asked = len(steps.sent)
     steps.plan["crash_mid_batch"] = None
     assert swap.send_again(lang, need) is True

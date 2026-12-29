@@ -173,6 +173,8 @@ class Services:
         self.lists_heard = []                   # told () once the window follows a list it didn't make (`_list_made`)
         self._list_key = None                   # ... the last list followed, its own runs' too (`library_reader.list_key`)
         self._list_owed = False                 # ... one came while a run of the window's was on its way: its end's
+        self._list_over = None                  # ... the state of a run whose end was told: nothing waits for it
+        self._list_lock = threading.Lock()      # ... the three together (the reader's thread, a run's)
         self.stats_heard = []                   # told (language, when their read began) once a Generate's or a sync's
         #                                         Stats figures are banked
         self.words_heard = []                   # BRIDGE-2: told (language) each time a word list's write lands (any
@@ -326,11 +328,13 @@ class Services:
             return
         if getattr(self.gentle, "gentle", False):
             self._wake_connect()          # Haya-LD: its next step waited for this Generate (GENERATE_FIRST)
-        owed, self._list_owed = getattr(self, "_list_owed", False), False
-        if outcome == "current":
-            from app.services import library_reader
-            self._list_key = library_reader.list_key()     # its own list: never followed a second time
-        elif owed:
+        with self._list_lock:
+            owed, self._list_owed = self._list_owed, False
+            self._list_over = self.controller.state() if self.controller is not None else None
+            if outcome == "current":
+                from app.services import library_reader
+                self._list_key = library_reader.list_key()     # its own list: never followed a second time
+        if owed and outcome != "current":
             self._follow_list()           # another program's came meanwhile, and this run made none
             return
         numbers = getattr(self.writer, "numbers", None)
@@ -356,12 +360,16 @@ class Services:
         """(The library reader's thread.) A finished list is on disk. The window's own runs are followed at their end
         (`_generate_ended`); any other — Connect's, the command line's — here, once. While a run of the window's is
         under way the stamp may be its own: left to its end (one that only waits its turn hasn't begun: followed now)."""
-        if self.closing.is_set() or key == self._list_key:
+        if self.closing.is_set():
             return
-        if self.controller is not None and self.controller.state().state in ("running", "cancelling"):
-            self._list_owed = True
-            return
-        self._list_key = key
+        with self._list_lock:
+            if key == self._list_key:
+                return
+            now = self.controller.state() if self.controller is not None else None
+            if now is not None and now.state in ("running", "cancelling") and now is not self._list_over:
+                self._list_owed = True
+                return
+            self._list_key = key
         self._follow_list()
 
     def _follow_list(self):

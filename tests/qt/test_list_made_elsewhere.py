@@ -41,6 +41,21 @@ def _stamp(text):
         f.write(text)
 
 
+def test_a_generate_rings_the_librarys_bell_once_its_list_is_whole(monkeypatch):
+    # why: the store's own bell rings before the journey is drawn; a window that looked then has nothing to wake it after
+    from app import library_store, library_watch
+    from app.path_utils import get_data_path
+    rung = []
+    monkeypatch.setattr(library_watch, "ring", lambda path: rung.append((path, library_reader.list_key())))
+    monkeypatch.setattr(verbs.subprocess, "Popen", lambda *a, **k: SimpleNamespace(pid=1, wait=lambda: _stamp("run") or 0))
+    monkeypatch.setattr(run_args, "analyzer_args", lambda settings, language=None, **k: _argv(language))
+    _library("zh")
+    os.makedirs(verbs.contract.log_folder(), exist_ok=True)              # (the command line's own start makes it)
+    verbs.generate(SimpleNamespace(lang="zh", wait=60, full=False, force=True))
+    assert [path for path, _key in rung[-1:]] == [library_store.library_db_path("zh", get_data_path("zh"))]
+    assert rung[-1][1] is not None, "after the list, not before"
+
+
 # --- the reader: a finished list, told once ------------------------------------------------------------------------- #
 def test_a_list_is_told_once_when_it_is_whole_and_never_while_one_is_written():
     assert library_reader.RUN_STAMP == STAMP                # (named apart: the engine isn't imported for it)
@@ -61,6 +76,24 @@ def test_a_list_is_told_once_when_it_is_whole_and_never_while_one_is_written():
     _stamp("run-2, longer")
     reader._list_made()
     assert len(told) == 2 and told[0] != told[1], "a later one too"
+
+
+def test_the_list_on_disk_at_the_start_is_no_news():
+    # why: the window reads it at its start anyway; told, every start would read everything twice
+    _stamp("yesterday's")
+    reader, told = LibraryReader(lambda: None, language="ja"), []
+    reader.subscribe_lists(told.append)
+    looked = threading.Event()
+    reader._look = looked.set
+    reader.start()
+    try:
+        assert looked.wait(10)
+        assert told == []
+        _stamp("today's, longer")
+        reader._wake.set()
+        assert wait_until(lambda: told, 10)
+    finally:
+        reader.stop()
 
 
 def test_a_list_made_before_anyone_listens_is_told_to_the_first_who_does():
@@ -145,6 +178,21 @@ def test_a_list_seen_while_the_windows_own_run_goes_is_left_to_that_runs_end(out
     log.clear()
     s._generate_ended(SimpleNamespace(language="ja"), "dropped")
     assert "numbers" not in log, "owed once"
+
+
+def test_a_list_that_lands_while_a_runs_end_is_told_is_not_left_to_an_end_that_was():
+    # why: the controller still says *running* while its end's listeners are told; a list left to that end then was
+    # followed by nobody, and the next run that made none followed it for nothing
+    s, log = _services("running")
+    over = s.controller.state()
+    s.controller = SimpleNamespace(state=lambda: over)
+    s._generate_ended(SimpleNamespace(language="ja"), "dropped")
+    log.clear()
+    s._list_made((1, 9))
+    assert log == ALL
+    s.controller = SimpleNamespace(state=lambda: SimpleNamespace(state="running"))      # the next run
+    s._list_made((2, 9))
+    assert log == ALL, "left to this one's end"
 
 
 def test_nothing_is_followed_once_the_quit_began():

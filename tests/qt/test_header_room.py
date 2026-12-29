@@ -132,6 +132,23 @@ def test_what_gives_way_goes_in_order_and_comes_back(win):
     assert not win.search.kbd.isHidden()
 
 
+def test_the_covers_that_gave_way_are_not_painted(win, monkeypatch):
+    from app.qt import covers
+    drawn, real = [], covers.pixmap_for
+    monkeypatch.setattr(covers, "pixmap_for", lambda *a, **k: drawn.append(a[1]) or real(*a, **k))
+    look(win, "M")
+    win.resize(2200, 800)
+    fill(win, "日本語", 3, "")
+    win.arrivals_inset.grab()
+    assert len(drawn) == 3
+    win.arrivals_inset.set_bare(True)
+    drawn.clear()
+    win.arrivals_inset.grab()
+    assert drawn == []
+    QApplication.processEvents()
+    assert not win.arrivals_inset.bare, "there is room: back at the next layout"
+
+
 def test_a_new_count_in_a_shortened_line_is_followed_whole(win):
     look(win, "M")
     win.resize(2200, 800)
@@ -142,6 +159,13 @@ def test_a_new_count_in_a_shortened_line_is_followed_whole(win):
     QApplication.processEvents()
     assert win.subline.shown() == "日本語 · 6 in Current"
     assert win.subline.toolTip() == "日本語 · 6 in Current · 13 files"
+    for _n in squeezed(win, LINE.format(lang="日本語", rows=5, files=12), 3, 1):
+        if win.subline.dropped == 2:
+            break
+    assert win.subline.shown() == "日本語"
+    win.subline.setText("日本語 · 5")                        # (what is drawn is as wide as before, the whole line isn't)
+    QApplication.processEvents()
+    assert win.subline.shown() == "日本語 · 5"
     win.subline.setText("日本語")                            # room again: whole, and no hover for what isn't left out
     QApplication.processEvents()
     assert (win.subline.shown(), win.subline.dropped, win.subline.toolTip()) == ("日本語", 0, "")

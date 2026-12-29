@@ -131,7 +131,8 @@ def tier_of(kind):
 
 Progress = namedtuple("Progress", "step done total")
 JobView = namedtuple("JobView", "id kind label state reason message progress started_at ended_at automatic on_quit "
-                                "cancelled gated pid can_cancel needs cause", defaults=(None, True, None, None))
+                                "cancelled gated pid can_cancel needs cause by_pause",
+                     defaults=(None, True, None, None, False))
 
 
 def conflicts(kind_a, kind_b):
@@ -209,6 +210,7 @@ class Job:
         self.started_at = None
         self.ended_at = None
         self.cancelled = False
+        self.by_pause = False           # ... by its circle's pause (its work goes on at the resume), not a plain *Stop*
         self.pid = None                 # the child process it runs, once started (`started_process`)
         self.needs = None               # why it waits on the user (a waiting or ended job), else None
         self.cause = cause              # why it started by itself (`causes.Cause`), else None
@@ -221,7 +223,7 @@ class Job:
     def view(self):
         return JobView(self.id, self.kind, self.label, self.state, self.reason, self.message, self.progress_now,
                        self.started_at, self.ended_at, self.automatic, self.on_quit, self.cancelled, self.gated,
-                       self.pid, self._cancel is not None, self.needs, self.cause)
+                       self.pid, self._cancel is not None, self.needs, self.cause, self.by_pause)
 
     def progress(self, step, done=None, total=None):
         """Where the running job is: a step in the user's words, and how far through it."""
@@ -513,7 +515,10 @@ class JobRegistry:
 
     def _cancel_job(self, job):
         call = None
+        by_pause = job.automatic and bool(self.paused(job.kind))
         with self._lock:
+            if job.state in LIVE and not job.cancelled:
+                job.by_pause = by_pause
             if job.state in (QUEUED, WAITING):
                 job.state, job.cancelled, job.ended_at = DONE, True, time.time()
                 job.reason = None

@@ -1229,6 +1229,7 @@ class NeedsYou(QObject):
                               "speech_model": _connect_callable("actions", "speech_model"),   # Michi-AB Stage B
                               "book_audiobook": _connect_callable("actions", "book_audiobook"),     # Kura-AB2
                               "skip_words": _connect_callable("actions", "skip_refused"),     # Michi-RM3
+                              "swap_again": _connect_callable("swap", "send_again"),          # NEEDS-TRUE
                               "add_audio": _connect_callable("actions", "add_audio"),               # Kura-AB3 A2
                               "add_sound": _connect_callable("card_sound", "press"),               # AUDIO-FILL
                               "add_sound_undo": _connect_callable("card_sound", "press_undo"),
@@ -1863,6 +1864,29 @@ class NeedsYou(QObject):
             ticket.told = lambda event: told(ticket, event)
         return moves._give(ticket, command, toast=toast_it)
 
+    def _give_card(self, entry, text, ids, command, toast_it=False):
+        """NEEDS-TRUE: `_give` for an answer that settles its whole card (*It has no book*, *Separate them*, *It's new* …):
+        the card off the page at the press, as `_clear`'s. Most of these keep no change (nothing to undo), so no new view
+        of the library follows and the card stood until something else asked for a gather. Once the write is done with
+        (saved, or landed as nothing: the ticket can't tell that from one that failed, its why in the bar) the next gather
+        decides: an answer that wasn't kept is asked again, its card back. Refused at once: back at once. -> its number,
+        or None. (A card of several files keeps the rest, *Pick its audiobook…*'s waits for Connect's look: `_give`.)"""
+        key = entry.key
+        self._hidden_now[key] = None
+        self._landed.pop(key, None)                     # (its write still to land)
+        self._paint()
+
+        def told(_ticket, event):
+            if event != "refused" and key in self._hidden_now:
+                self._landed[key] = self._asked + 1     # the next gather reads it (one running now: its again)
+            if self._alive():
+                self.refresh()
+        number = self._give(text, ids, command, toast_it=toast_it, told=told)
+        if number is None:
+            self._hidden_now.pop(key, None)
+            self._paint()
+        return number
+
     def _offline_ids(self):
         return {i for e in self.entries if e.kind == service.OFFLINE for i in (e.data or {}).get("item_ids") or ()}
 
@@ -2119,13 +2143,13 @@ class NeedsYou(QObject):
     def _do_this_one(self, entry, line):
         path = os.path.join(self._data(), *entry.data["rel"].split("/"))
         writer = self.win.services.writer
-        self._give(strings.NEEDS_RELINKED.format(label=line.label), (line.item_id,),
-                   lambda t: writer.relink(line.item_id, path, label=t))
+        self._give_card(entry, strings.NEEDS_RELINKED.format(label=line.label), (line.item_id,),
+                        lambda t: writer.relink(line.item_id, path, label=t), toast_it=True)
 
     def _do_its_new(self, entry, _line):
         path = os.path.join(self._data(), *entry.data["rel"].split("/"))
         writer = self.win.services.writer
-        if self._give(entry.data["rel"], (), lambda t: writer.its_new(path, label=t), toast_it=False) is not None:
+        if self._give_card(entry, entry.data["rel"], (), lambda t: writer.its_new(path, label=t)) is not None:
             self._say(strings.NEEDS_ITS_NEW.format(name=entry.data["rel"].rsplit("/", 1)[-1]))
 
     # Hon (H-8): is this audiobook that book? Kept, never asked again (`Store.answer_audiobook`, no Undo: an answer)
@@ -2138,8 +2162,8 @@ class NeedsYou(QObject):
     def _audiobook(self, entry, yes):
         writer = self.win.services.writer
         item_id, key = entry.data["item_id"], entry.data["key"]
-        if self._give(entry.title, (item_id,), lambda t: writer.answer_audiobook(item_id, yes, key=key, label=t),
-                      toast_it=False) is not None:
+        if self._give_card(entry, entry.title, (item_id,),
+                           lambda t: writer.answer_audiobook(item_id, yes, key=key, label=t)) is not None:
             self._say(strings.NEEDS_SAME_BOOK if yes else strings.NEEDS_NOT_BOOK)
 
     # Hon (a5-2): after a *No* — find its book (the library's, else an EPUB on disk, as + Add's door adds it), or none
@@ -2179,8 +2203,8 @@ class NeedsYou(QObject):
     def _pick_book(self, entry, epub, title):
         writer = self.win.services.writer
         item_id = entry.data["item_id"]
-        self._give(strings.NEEDS_PICKED.format(book=title), (item_id,),
-                   lambda t: writer.pick_audiobook(item_id, epub, label=t))
+        self._give_card(entry, strings.NEEDS_PICKED.format(book=title), (item_id,),
+                        lambda t: writer.pick_audiobook(item_id, epub, label=t), toast_it=True)
 
     def _book_from_disk(self, entry):
         """An EPUB from the computer. One the library holds already — that file, or its bytes under another name — is
@@ -2226,8 +2250,8 @@ class NeedsYou(QObject):
     def _do_no_book(self, entry, _line):
         writer = self.win.services.writer
         item_id = entry.data["item_id"]
-        if self._give(entry.title, (item_id,), lambda t: writer.audiobook_no_book(item_id, label=t),
-                      toast_it=False) is not None:
+        if self._give_card(entry, entry.title, (item_id,),
+                           lambda t: writer.audiobook_no_book(item_id, label=t)) is not None:
             self._say(strings.NEEDS_NO_BOOK)
 
     # Michi-AB Stage B (PROVISIONAL): nothing of an audiobook lined up with its book — keep them together (an answer)
@@ -2235,15 +2259,15 @@ class NeedsYou(QObject):
     def _do_keep_together(self, entry, _line):
         writer = self.win.services.writer
         item_id, key = entry.data["item_id"], entry.data["key"]
-        if self._give(entry.title, (item_id,), lambda t: writer.audiobook_keep(item_id, key, label=t),
-                      toast_it=False) is not None:
+        if self._give_card(entry, entry.title, (item_id,),
+                           lambda t: writer.audiobook_keep(item_id, key, label=t)) is not None:
             self._say(strings.NEEDS_KEPT_TOGETHER)
 
     def _do_separate_them(self, entry, _line):
         writer = self.win.services.writer
         item_id, key = entry.data["item_id"], entry.data["key"]
-        if self._give(entry.title, (item_id,), lambda t: writer.audiobook_separate(item_id, key, label=t)) \
-                is not None:
+        if self._give_card(entry, entry.title, (item_id,),
+                           lambda t: writer.audiobook_separate(item_id, key, label=t), toast_it=True) is not None:
             self._say(strings.NEEDS_SEPARATED)
 
     # Kura-AB2 (PROVISIONAL): a book about to be mined with no audiobook paired — pick it, or mine without audio
@@ -3140,7 +3164,33 @@ class NeedsYou(QObject):
         self.hooks["make_cards"](entry)
 
     def _do_try_again(self, entry, _line):             # Mattias #5: the rows' own ask (`mine_actions`)
+        if entry.data.get("swap"):
+            self._swap_again(entry)
+            return
         self.hooks["try_again"](entry)
+
+    def _swap_again(self, entry):
+        """NEEDS-TRUE: *Try again* on a ⇄ whose new sentence couldn't be made — that one ⇄ sent again
+        (`swap.send_again`), never a *Mine* of its whole episode; Connect kicked. The line stays until that try ends.
+        Connect off: said, nothing asked."""
+        off = getattr(getattr(self.win, "mine", None), "off", None)
+        if off:
+            self._say(off)
+            return
+        again, kick, lang, read_settings = (self.connect_calls["swap_again"], self.connect_calls.get("kick"),
+                                            self.language, self.read_settings)
+
+        def run():
+            ok = again(lang, entry.data["need_id"])
+            if ok and kick is not None:
+                kick(read_settings() or {})
+            return ok
+
+        def done(ok):
+            paused = "miner" in getattr(self.win.services, "paused", ())
+            self._say(strings.MINE_NOTHING if not ok else strings.NEEDS_SWAP_AGAIN if not paused else
+                      strings.PAUSED_WAITS.format(what=strings.MINE_WAITS, circle=strings.PAUSED_CIRCLE["miner"]))
+        self._press("try_again", entry, run, then=done, goes=False)
 
     def _do_play_timing(self, entry, _line):
         """NEEDS-PLAY (Sonic, 12-04: to see a refused timing in his own player): *Play* — ▶'s press (`qpress.open`:

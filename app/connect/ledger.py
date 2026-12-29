@@ -363,11 +363,29 @@ def left_of(language, item_ids, db_path=None):
                 decided.add((item_id, word))
                 if outcome in LEFT_WHY:
                     named[item_id].setdefault(str(word), LEFT_WHY[outcome])
+        over = {w for w, _r in _defined_since(conn, language)}
         for item_id, words in named.items():
-            out[item_id] = [{"word": w, "why": why} for w, why in words.items()]
+            out[item_id] = [{"word": w, "why": why} for w, why in words.items()
+                            if not (why == LEFT_WHY["no_definition"] and w in over)]
     finally:
         conn.close()
     return out
+
+
+def _defined_since(conn, language):
+    """NEEDS-TRUE: the (word, reading) Anki Miner answered *no definition* for whose card was made after that, anywhere (a
+    ⇄ pressed again once a dictionary had the word): that answer stands nowhere any more. A newer *no* is the true
+    one; another reading's card says nothing (生 なま / せい), one with no reading named is the word's."""
+    said = conn.execute("SELECT o.word, o.reading, MAX(o.rowid) FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE "
+                        "j.language = ? AND o.outcome = 'no_definition' GROUP BY o.word, o.reading", (language,)).fetchall()
+    if not said:
+        return set()
+    made = {}
+    for w, r, at in conn.execute("SELECT o.word, o.reading, MAX(o.rowid) FROM outcomes o JOIN jobs j ON j.id = o.job_id "
+                                 "WHERE j.language = ? AND o.outcome IN ('made', 'undone') GROUP BY o.word, o.reading",
+                                 (language,)):
+        made.setdefault(w, []).append((r, at))
+    return {(w, r) for w, r, at in said if any(then > at and (r == of or not r or not of) for of, then in made.get(w, ()))}
 
 
 def held_back_of(conn, language, item_ids):
@@ -1522,9 +1540,23 @@ class Ledger:
         return [r[0] for r in self.conn.execute("SELECT note_id FROM outcomes WHERE job_id = ? AND outcome = 'made' "
                                                 "AND note_id IS NOT NULL ORDER BY rowid", (job_id,))]
 
+    def newest_job(self):
+        """The newest job's id (0: none yet): the jobs after a press are the ones that answer it (`Ledger.declined_since`)."""
+        return self.conn.execute("SELECT COALESCE(MAX(id), 0) FROM jobs").fetchone()[0]
+
+    def declined_since(self, language, item_id, job_id):
+        """NEEDS-TRUE: `declined_outcomes` as a ⇄ pressed when `job_id` was the newest job reads them: the answers of the
+        jobs after it, and the words you skipped, whenever (*Skip this word* holds through any press)."""
+        marks = ",".join("?" * len(_NOT_MADE))
+        return {(w, r): o for w, r, o in self.conn.execute(
+            f"SELECT o.word, o.reading, o.outcome FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE j.language = ? "
+            f"AND j.item_id = ? AND (o.outcome = 'skipped' OR j.id > ? AND o.outcome NOT IN ({marks})) ORDER BY o.rowid",
+            (language, item_id, job_id) + _NOT_MADE)}
+
     def declined(self, language, item_id):
         """(word, reading) of every word Anki Miner turned down for the item, in any of its jobs (not found, no
-        definition …): a later pick never sends them again (adversary P2.4-A #19)."""
+        definition …): a later pick never sends them again (adversary P2.4-A #19); a learner's own ⇄ does, once
+        (`declined_since`)."""
         marks = ",".join("?" * len(_NOT_MADE))
         return {(w, r) for w, r in self.conn.execute(
             f"SELECT o.word, o.reading FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE j.language = ? AND "
@@ -1544,8 +1576,9 @@ class Ledger:
     def refusals(self, language, item_ids):
         """NOTHING-WHY: {item id: {(word, reading): answer}} — the words of `item_ids` whose newest answer (past
         `uncertain` / `not_attempted`) is Anki Miner's refusal (`LEFT_WHY`): never one a later job made, nor `has-card`
-        / `undone` (it has, or had, its card) — the rule `left_of` lists by. One read a 500 items."""
-        out, ids = {}, list(dict.fromkeys(item_ids))
+        / `undone` (it has, or had, its card), nor a *no entry* a card made since proved over (`_defined_since`) — the
+        rule `left_of` lists by. One read a 500 items."""
+        out, ids, over = {}, list(dict.fromkeys(item_ids)), _defined_since(self.conn, language)
         for k in range(0, len(ids), 500):
             chunk, decided = ids[k:k + 500], set()
             for item_id, w, r, o in self.conn.execute(
@@ -1555,7 +1588,7 @@ class Ledger:
                 if (item_id, w, r) in decided or o in ("uncertain", "not_attempted"):
                     continue
                 decided.add((item_id, w, r))
-                if o in LEFT_WHY:
+                if o in LEFT_WHY and not (o == "no_definition" and (w, r) in over):
                     out.setdefault(item_id, {})[(w, r)] = o
         return out
 
@@ -1582,7 +1615,7 @@ class Ledger:
         # verdict on the word
         query += " GROUP BY o.word, o.reading HAVING COUNT(DISTINCT j.item_id) >= ?"
         args += (UNCARDABLE_AFTER,)
-        return {(w, r) for w, r in self.conn.execute(query, args)}
+        return {(w, r) for w, r in self.conn.execute(query, args)} - _defined_since(self.conn, language)
 
     def skipped_words(self, language, app=None):
         """Michi-RM3: (word, reading) of every word you skipped in this language (*Skip this word* on a part whose

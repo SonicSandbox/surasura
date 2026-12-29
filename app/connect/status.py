@@ -261,7 +261,8 @@ def _language(conn, lang, is_running, words):
     # A2: between two of one look's episodes — never while Connect's own Generate runs (*updating your list* says so)
     _turns(rec["jobs"], is_running, f"working:{lang}" in marks and f"generating:{lang}" not in marks)
 
-    swapping = _swap_jobs(conn, {n.get("job_id") for n in needs if n["kind"] == "error"})   # (only errors fold)
+    swapping = _swap_jobs(conn, {n.get("job_id") for n in needs if n["kind"] in ("error", "mine-failed")})  # (errors
+    #                                                       fold; a failed ⇄'s *Try again* sends that ⇄: NEEDS-TRUE)
     rec["needs"] = [{"id": n["id"], "kind": n["kind"], "say": n["say"], "item": n["item_id"],
                      "title": items.get(n["item_id"], {}).get("title") if n["item_id"] is not None else None,
                      "at": n["at"], "seen_at": n.get("seen_at"),
@@ -549,7 +550,7 @@ def _lining(conn, lang, item, jobs, now=None):
     if rec is None:
         return {}
     job = next((j for j in jobs if j["item"] == rec["part"] and j["kind"] != book.SWAP), None)
-    if job is None or job["reason"] in (runner.LINING_UP_STOPPED, runner.STOPPED_BY_YOU):   # (stopped, and pressed since?)
+    if job is None or job["reason"] in runner.LINING_UP_STOPS + (runner.STOPPED_BY_YOU,):   # (stopped, and pressed since?)
         ended = conn.execute("SELECT MAX(updated_at) FROM jobs WHERE language = ? AND item_id = ? AND kind != ?",
                              (lang, rec["part"], book.SWAP)).fetchone()[0]
         old = book.stamp_key(rec["pressed_at"]) <= book.stamp_key(_ago(runner.ADD_AUDIO_UNREAD_S, now))
@@ -572,9 +573,11 @@ def _lining(conn, lang, item, jobs, now=None):
             say = runner.ADD_AUDIO_HELD.format(why=runner.ADD_AUDIO_ANSWER[:1].upper() + runner.ADD_AUDIO_ANSWER[1:])
         else:
             say = runner.ADD_AUDIO_HELD.format(why=why)
+    begun = job is not None and str(job["reason"] or "").startswith(runner.LINING_UP_FILE.partition("{")[0])
+    kept = f". {runner.LINING_UP_KEPT}" if begun else ""        # (what the pause costs, once a file is under way)
     title = f"「{rec.get('title') or ''}」: "
     return {"part": rec["part"], "lining": title + say,
-            "paused": title + runner.ADD_AUDIO_HELD.format(why=runner.PAUSED)}
+            "paused": title + runner.ADD_AUDIO_HELD.format(why=runner.PAUSED + kept)}
 
 
 def _still_asked(lang, item_id, pressed_at):

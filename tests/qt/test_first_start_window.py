@@ -59,9 +59,10 @@ class World:
         self.win.show_library(_view(loading=False))
         assert wait_until(lambda: self.services.boot.is_set(), 10)
 
-    def submit(self, kind, automatic=True):
+    def submit(self, kind, automatic=True, cancel=None):
         started = []
-        job = self.registry.submit(kind, kind.title(), start=lambda j: started.append(j), automatic=automatic)
+        job = self.registry.submit(kind, kind.title(), start=lambda j: started.append(j), automatic=automatic,
+                                   cancel=cancel)
         return job, started
 
     def close(self):
@@ -258,3 +259,117 @@ def test_the_slab_shows_each_stage_as_the_mock_draws_it(qapp, language, size):
     finally:
         screen.deleteLater()
         style.apply(qapp, *was)
+
+
+# --- NEEDS-TRUE: ス paused ------------------------------------------------------------------------------------------- #
+def _looks(w, seconds=0.7):
+    """The scheduler looks on for `seconds` of its own clock (past REREAD_GENERATE_ASK_S here)."""
+    seen, real = [], w.gentle._reread_step
+
+    def step(now):
+        real(now)
+        seen.append(now)
+    w.gentle._reread_step = step
+    assert wait_until(lambda: seen and seen[-1] - seen[0] > seconds, 10)
+
+
+def _count(win, done, total):
+    win.ready_screen._count = lambda: (done, total)
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_paused_before_a_file_is_read_the_slab_says_so_and_its_resume_goes_on(qapp, tmp_path, fast, language):
+    # why: *Reading your files* stood at 0 for good in front of the list, and nothing said why
+    from app.services import phase as P
+    w = World(qapp, language, tmp_path)
+    try:
+        win = w.win
+        win.set_paused({P.SURASURA})
+        w.boot()
+        slab = win.ready_screen
+        assert slab.words.text() == strings.READY_PAUSED.format(what=strings.READY_READING) and slab.words.isVisible()
+        assert slab.resume_button.isVisible() and slab.resume_button.text() == strings.PHASE_RESUME[0]
+        indexer, started = w.submit("indexer")
+        assert indexer.state == J.WAITING and not started
+        QTest.mouseClick(slab.resume_button, Qt.MouseButton.LeftButton)
+        assert w.services.paused == frozenset() == win.phase.paused, "the one press is ス's own resume"
+        assert not slab.resume_button.isVisible() and slab.words.text() == strings.READY_READING
+        assert wait_until(lambda: indexer.state == J.RUNNING, 10), "what waited goes on"
+        assert _slab_on(win)
+    finally:
+        w.close()
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_paused_in_the_middle_it_keeps_its_count_and_never_tells_a_time(qapp, tmp_path, fast, language):
+    from app.services import phase as P
+    w = World(qapp, language, tmp_path)
+    try:
+        win = w.win
+        w.boot()
+        slab, clock = win.ready_screen, [100.0]
+        slab._clock = lambda: clock[0]
+        indexer, _ = w.submit("indexer", cancel=lambda j: None)
+        for done in (400, 500):
+            _count(win, done, 2000)
+            assert wait_until(lambda: f"{done} / 2,000" in slab.stones.text(), 5)
+            clock[0] += 10
+        slab.show_stage(getting_ready.FILES, (500, 2000))
+        assert slab.figures.isVisible(), "(a time is told)"
+        win.set_paused({P.SURASURA})
+        paused = strings.READY_PAUSED.format(what=strings.READY_READING_N.format(total=2000))
+        assert slab.words.text() == paused and not slab.figures.isVisible(), "said on the press, no time left told"
+        indexer.finish(ok=True, cancelled=True)
+        _looks(w)
+        assert G.rereading() == G.FILES and slab.stage == getting_ready.FILES, "never on to the list half-read"
+        assert slab.words.text() == paused and slab.bar.done == 500 and "500 / 2,000" in slab.stones.text()
+        QTest.mouseClick(slab.resume_button, Qt.MouseButton.LeftButton)
+        assert slab.words.text() == strings.READY_READING_N.format(total=2000), "a time again only from a new rate"
+        assert wait_until(lambda: "chores.activated" in str(w.log), 10), "the read is asked again"
+    finally:
+        w.close()
+
+
+def test_paused_while_the_list_is_made_it_says_so_too(qapp, tmp_path, fast):
+    from app.services import phase as P
+    w = World(qapp, "ja", tmp_path)
+    try:
+        w.boot()
+        indexer, _ = w.submit("indexer")
+        indexer.finish(ok=True)
+        slab = w.win.ready_screen
+        assert wait_until(lambda: slab.words.text() == strings.READY_LIST, 5)
+        w.win.set_paused({P.SURASURA})
+        _looks(w)
+        assert _slab_on(w.win) and slab.words.text() == strings.READY_PAUSED.format(what=strings.READY_LIST)
+        assert slab.resume_button.isVisible()
+    finally:
+        w.close()
+
+
+def test_a_paused_circle_among_those_that_wait_never_promises_to_go_on_by_itself(qapp, tmp_path, fast):
+    from app.services import phase as P
+    w = World(qapp, "ja", tmp_path)
+    try:
+        slab = w.win.ready_screen
+        w.win.set_paused({P.JUNBAN})
+        assert not slab.resume_button.isVisible() and slab.words.text() == strings.READY_READING, "the read goes on"
+        tips = [chip.toolTip() for chip in slab.chips]
+        order = strings.PAUSED_WAITS.format(what="Order", circle="順")
+        assert tips == [strings.READY_WAITS_TIP, order, strings.READY_WAITS_TIP, strings.READY_WAITS_TIP]
+        assert slab.chips[1].accessibleName() == order
+        w.win.set_paused(set())
+        assert slab.chips[1].toolTip() == strings.READY_WAITS_TIP
+    finally:
+        w.close()
+
+
+def test_paused_at_the_last_close_the_slab_says_so_from_its_first_frame(qapp, tmp_path, fast):
+    from app import settings_manager
+    settings_manager.save_settings({"target_language": "ja", "paused": ["surasura"]})
+    w = World(qapp, "ja", tmp_path)
+    try:
+        assert w.win.ready_screen.words.text() == strings.READY_PAUSED.format(what=strings.READY_READING)
+        assert w.win.ready_screen.resume_button.isVisible()
+    finally:
+        w.close()

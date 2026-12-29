@@ -128,7 +128,11 @@ LINING_UP_MODEL = LINING_UP + " downloading Anki Miner's speech model first"
 LINING_UP_BATTERY = LINING_UP + " once this computer is plugged in"
 LINING_UP_STOPPING = LINING_UP + " stopping"
 LINING_UP_AFTER = LINING_UP + " after another book's (one at a time)"
-LINING_UP_STOPPED = "Lining up its audiobook stopped: Mine now goes on from where it was."
+# NEEDS-TRUE (WALK-23's F10): what Anki Miner keeps of a line-up a stop, a pause or a close cut (PROVISIONAL words)
+LINING_UP_KEPT = "Each audio file it finished stays, the one it was at begins again."
+LINING_UP_STOPPED = "Lining up its audiobook stopped: Mine now goes on. " + LINING_UP_KEPT
+LINING_UP_STOPS = (LINING_UP_STOPPED, "Lining up its audiobook stopped: Mine now goes on from where it was.")   # (kept
+#                                                                            in a ledger from before: a parked part's)
 CHECKING_MODEL = "Checking its timing… downloading Anki Miner's speech model first"
 # AB-Q2: the speech model's one question (once for the language, a standing *Needs you* line every book waiting on it
 # holds: `actions.speech_model` answers it) — and, its download failed, asked again with Anki Miner's reason
@@ -1814,7 +1818,7 @@ def _keep_pair(ledger, jid, pair):
 def _free_stopped(ledger, lang):
     """A stopped line-up started again (a *Mine now* on one part): the book's other parts parked on the stop are
     queued again, and the run woken so it tries them now (`_woken`: review B-8)."""
-    freed = [j["id"] for j in ledger.jobs(lang, states=("waiting",)) if j.get("reason") == LINING_UP_STOPPED]
+    freed = [j["id"] for j in ledger.jobs(lang, states=("waiting",)) if j.get("reason") in LINING_UP_STOPS]
     for jid in freed:
         ledger.set_state(jid, "queued")
     if freed:
@@ -2153,6 +2157,12 @@ def _pick(steps, ledger, lang, job, record=True):
         declined |= ledger.uncardable(lang, got["anki_miner"])
         skipped = ledger.skipped_words(lang, got["anki_miner"])       # Michi-RM3: *Skip this word*, any part
         declined |= skipped
+    if job.get("kind") == SWAP:
+        from app.connect import swap
+        since = swap.asked_since(ledger, job)
+        if since is not None:   # NEEDS-TRUE: a learner's own ⇄ asks Anki Miner again, once a press: only the answers since
+            outcomes = ledger.declined_since(lang, job["item_id"], since)
+            declined = set(outcomes) | skipped
     words = [w for w in got.get("words") or [] if (w.get("word"), w.get("reading")) not in declined]
     words, asked = _chosen_lines(ledger, lang, job, words)
     seen = _VideosOnce(steps)       # DSA-CONNECT (G6): each other episode's video looked up once in this step
@@ -6312,11 +6322,11 @@ class Steps:
         if missing or not _on_disk(epub):
             return None                         # an audio file or the book away: mined as the book this time
         try:
-            lineup.start_sync(miner, lang, profile, key, epub, ab["files"])
+            state = lineup.start_sync(miner, lang, profile, key, epub, ab["files"])
         except anki_miner.AnkiMinerError as e:
             raise _miner_wait_or_needs(e, self.url) from None
         log.info("Connect: lining up %s with its audiobook (%d files)", ab["title"], len(ab["files"]))
-        wait = _lining(LINING_UP_FILE.format(k=1, n=len(ab["files"])), key)
+        wait = _lining(LINING_UP_FILE.format(k=lineup.file_line(state)[0], n=len(ab["files"])), key)
         wait.restarted = status == lineup.STOPPED
         raise wait
 

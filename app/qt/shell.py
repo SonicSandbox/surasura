@@ -2935,6 +2935,9 @@ class ShellWindow(QMainWindow):
         self.ready_screen.settings.connect(lambda: self._reread_to_side("settings"))
         self.ready_screen.tools.connect(lambda: self._reread_to_side("tools"))
         self.ready_screen.anyway.connect(self._reread_open_anyway)
+        self.ready_screen.resume.connect(lambda: self.set_paused(
+            getattr(self.services, "paused", frozenset()) - {phase_service.SURASURA}))
+        self.ready_screen.set_paused(getattr(self.services, "paused", frozenset()))
         self.pages.addWidget(self.ready_screen)
 
     def _reread_to_side(self, side):
@@ -3308,6 +3311,8 @@ class ShellWindow(QMainWindow):
         if circles == before:
             return
         self.phase.set_paused(circles)
+        if getattr(self, "ready_screen", None) is not None:
+            self.ready_screen.set_paused(circles)   # NEEDS-TRUE: *Getting your library ready* says it waits, or goes on
         resumed = self.services.set_paused(circles)
         for circle in phase_service.CIRCLES:
             if circle in circles - before:

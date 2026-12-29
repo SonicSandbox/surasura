@@ -381,13 +381,15 @@ def _defined_since(conn, language, app=None):
     """NEEDS-TRUE: the (word, reading) Anki Miner answered *no definition* for whose card was made after that, anywhere (a
     ⇄ pressed again once a dictionary had the word): that answer stands nowhere any more. A newer *no* is the true
     one; another reading's card says nothing (生 なま / せい), one with no reading named is the word's. `app`: only a
-    card that Anki Miner version made (`uncardable`: another version's says nothing of this one's dictionary)."""
+    card that Anki Miner version made, or one whose version isn't on record (a ⇄'s own, `render`'s) — `uncardable`:
+    another version's says nothing of this one's dictionary."""
     said = conn.execute("SELECT o.word, o.reading, MAX(o.rowid) FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE "
                         "j.language = ? AND o.outcome = 'no_definition' GROUP BY o.word, o.reading", (language,)).fetchall()
     if not said:
         return set()
     made = {}
-    of_app = "JOIN batches b ON b.job_id = o.job_id AND b.attempt = o.attempt AND b.anki_miner = ? " if app is not None else ""
+    of_app = ("JOIN batches b ON b.job_id = o.job_id AND b.attempt = o.attempt AND (b.anki_miner = ? OR b.anki_miner IS "
+              "NULL) ") if app is not None else ""
     for w, r, at in conn.execute("SELECT o.word, o.reading, MAX(o.rowid) FROM outcomes o JOIN jobs j ON j.id = o.job_id "
                                  + of_app + "WHERE j.language = ? AND o.outcome IN ('made', 'undone') "
                                  "GROUP BY o.word, o.reading", ((str(app),) if of_app else ()) + (language,)):

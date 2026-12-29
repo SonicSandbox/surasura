@@ -303,6 +303,10 @@ def test_the_answer_of_another_reading_stands(tmp_path):
         assert ("杖", "ツエ") in led.uncardable("ja", "3.7.0") and ("杖", "ツエ") not in led.uncardable("ja")
         _refused(led, "ja", 11, "杖", "ツエ", outcome="made")
         assert ("杖", "ツエ") not in led.uncardable("ja", "3.7.0")
+        for item in (12, 13):
+            _refused(led, "ja", item, "剣", "ケン")
+        _refused(led, "ja", 14, "剣", "ケン", outcome="made", app=None)      # (a ⇄'s own card: its batch names no version)
+        assert ("剣", "ケン") not in led.uncardable("ja", "3.7.0")
     left = left_of("ja", [4, 6], path)
     assert [w["word"] for w in left[4]] == ["生"], "せい: its *no* is the newest, though なま has its card"
     assert left[6] == [], "なま has its card since"

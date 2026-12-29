@@ -1008,6 +1008,7 @@ class JlptSection(parts.Slab):
         self.apart = None                                 # the fold's grid and panel, made at its first opening
         self.more_state.setToolTip(strings.JLPT_APART_TIP)
         self.folded.connect(self._fold_moved)
+        self._question()                                  # its title and spoken name, the level filled, from the start
 
     def restyle(self):
         super().restyle()
@@ -1118,6 +1119,7 @@ class JlptSection(parts.Slab):
         words = strings.JLPT_GRAMMAR_QUESTION if self.view == "grammar" else \
             strings.STATS_QUESTIONS["jlpt"].format(level=self.level or "N5")
         parts.set_text(self.question, words)
+        self.setAccessibleName(words)                     # (NEEDS-TRUE: its spoken name is what the title says)
 
     def _filtered(self, key):
         self.pick = key

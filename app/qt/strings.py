@@ -855,7 +855,7 @@ PHASE_PAUSED_DECIDE = "Paused · right-click to resume"   # Mado-PZ3 (PROVISIONA
 #   opens the decision (a7), so its hover never says a click resumes it
 PHASE_PRESS_PAUSE = "• Click: pause what it runs by itself"
 PHASE_PAUSE = ("Pause", "Nothing starts here by itself until you resume it. What runs now stops at its next safe point")
-PHASE_RESUME = ("Resume", "What waited starts again, from where it stopped")
+PHASE_RESUME = ("Resume", "What waited starts again. A step it stopped begins again")
 # Mado-PZ2 (Sonic 2026-11-19: no *Pause all* bubble — it's in each circle's right-click, under *Pause* / *Resume*, and a
 # Shift-click on any circle does it; PROVISIONAL words): each does to all five what the click does to that one (an
 # amber circle's too: Shift pauses, it never opens the decision)
@@ -2181,6 +2181,7 @@ NEEDS_FORGET_REFUSED = "Your library can't be changed just now · try again in a
 NEEDS_OLD_KEPT = "OK · they all stay deleted"
 NEEDS_SWAP_UNDONE = "Undone · the new card is gone and the old one is back in your reviews"     # Kantan-SL (PROVISIONAL)
 NEEDS_SWAP_NOT_UNDONE = "Not undone: {why}"
+NEEDS_SWAP_AGAIN = "⇄ Asked again: its new sentence comes next"     # NEEDS-TRUE: *Try again* on a ⇄ that failed
 NEEDS_SWAP_LEFT = "OK · the new card stays"
 NEEDS_SWAP_WAIT_LEFT = "OK · off the list"
 NEEDS_AUTO_OK = "OK · Automatic keeps choosing your level"          # AUTO-SAY (PROVISIONAL)
@@ -3312,8 +3313,10 @@ READY_LEFT = "≈ {minutes} min"
 READY_LEFT_UNDER = "< 1 min"
 READY_LEFT_CAP = "left"
 READY_LIST = "Making your list"
+READY_PAUSED = "{what} · paused"                           # NEEDS-TRUE: ス paused (as `PAUSED_HELD`), over PHASE_RESUME's button
 READY_WAITS_NAME = "Waits"
 READY_WAITS_CHIPS = (("鉱", "Cards"), ("順", "Order"), ("◆", "Anki sync"), ("届", "New arrivals"))
+READY_WAITS_CIRCLES = ("miner", "junban", "anki", "arrivals")     # ... each chip's circle: paused, its tip is PAUSED_WAITS
 READY_WAITS_TIP = "Waits until your library is ready, then goes on by itself"
 READY_CHIP = "<span style='color:{faint}'>{glyph}</span>&nbsp;{word}"   # a Waits chip: its glyph faint
 READY_CHIP_NAME = "{word}: {tip}"

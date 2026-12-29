@@ -703,6 +703,8 @@ def test_the_pressed_line_says_what_runs_or_what_it_waits_for(book, fake_miner, 
         return
     title, buttons = _line_of(path)
     assert said in title and got["title"] in title and buttons == ("dismiss",)
+    # NEEDS-TRUE: paused with a file under way, it says what the pause costs
+    assert (runner.LINING_UP_KEPT in _line_of(path, paused=True)[0]) == (said == "file 2 of 14")
     with Ledger(path) as ledger:
         ledger.set_state(job["id"], "dropped", reason="gone")
     assert _line_of(path) == (offer["say"], ("add_audio", "dismiss")), "it ended with no line-up: asked again"

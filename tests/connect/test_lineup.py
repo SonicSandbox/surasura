@@ -1286,3 +1286,73 @@ def test_a_clip_anki_miner_cant_listen_to_is_heard_as_nothing_and_all_refused_is
         f.write("\n")
     fake_miner.plan(speech={"installed": ["small"], "model": "small"}, unreadable_clips=[p[2][:6] for p in places])
     assert lineup.spot_check(fake_miner.path, "ja", None, audio, sub) is None
+
+
+# --- NEEDS-TRUE: what a line-up cut part-way keeps, said ------------------------------------------------------------ #
+def _progress(paired, stage, done=0):
+    """Anki Miner's own progress file of the pair's run, as it left it."""
+    where = os.path.join(lineup.folder(paired["key"]), "run", lineup.RUN_ID)
+    os.makedirs(where, exist_ok=True)
+    with open(os.path.join(where, "progress.json"), "w", encoding="utf-8") as f:
+        json.dump({"stage": stage, "stages": 6, "done": done, "total": 100}, f)
+
+
+def test_started_again_its_line_names_the_file_it_is_at_not_the_first(paired, fake_miner):
+    """Why (WALK-23's F9): with two of three files done, each start said *file 1 of 3* for two minutes: as if hours of
+    listening were lost."""
+    fake_miner.plan(speech={"installed": ["small"], "model": "small"}, sync={"files": paired["srts"], "hold": 20.0,
+                                                                             "report": {"grade": "A"}})
+    lineup.write(paired["key"], {"status": lineup.RUNNING, "file": 1, "of": 3, "started": 1.0})    # (its last look, older)
+    _progress(paired, 5, 38)
+    steps = paired["steps"]
+    try:
+        with pytest.raises(runner.Wait) as w:
+            steps.line_up("ja", _job(), paired["book"])
+        assert w.value.reason == runner.LINING_UP_FILE.format(k=3, n=3)
+        _until(lambda: (lineup.look(paired["key"]).get("heard") is not None))      # it goes by its kept files again
+        with pytest.raises(runner.Wait) as w:
+            steps.line_up("ja", _job(), paired["book"])
+        assert w.value.reason.startswith(runner.LINING_UP_FILE.format(k=3, n=3) + " · 66%")
+        # closed at once: what that start knew is known at the next
+        lineup._RUNNING.pop(paired["key"])[0].kill()
+        _progress(paired, 1)
+        assert lineup.look(paired["key"])["status"] == lineup.INTERRUPTED
+        with pytest.raises(runner.Wait) as w:
+            steps.line_up("ja", _job(), paired["book"])
+        assert w.value.reason == runner.LINING_UP_FILE.format(k=3, n=3)
+    finally:
+        held = lineup._RUNNING.pop(paired["key"], None)
+        if held:
+            held[0].kill()
+
+
+def test_what_was_kept_is_believed_for_its_first_minutes_only():
+    """Why: another speech model hears every file again: *file 5 of 6* all day would be the same lie the other way."""
+    state = {"started": 1000.0, "kept": 4}
+    at = lambda stage, now: lineup.with_progress(state, {"stage": stage, "stages": 12, "done": 50, "total": 100}, now=now)  # noqa: E731
+    assert (at(2, 1060.0)["file"], at(9, 1060.0)["file"], at(11, 1060.0)["file"]) == (5, 5, 6)
+    late = at(3, 1000.0 + lineup.PACE_GAP_S)
+    assert (late["file"], late["kept"]) == (2, 0)
+    passing = lineup.with_progress(state, {"stage": 4, "stages": 12, "done": 0, "total": 0}, now=1000.0 + 3600)
+    assert (passing["file"], passing["kept"]) == (5, 4), "forty files kept take longer than those minutes to go by"
+    assert lineup._kept({"kept": 4, "file": 5}, None, 6) == 4 == lineup._kept({}, {"stage": 9, "stages": 12}, 6)
+    assert lineup._kept({}, None, 6) == 0 == lineup._kept({"file": 5}, {"stage": 1, "stages": 2}, 1), "one file: none kept"
+
+
+def test_a_stop_and_a_pause_say_what_stays_and_what_begins_again():
+    """Why (F10): *goes on from where it was*, and the file at hand began at 0."""
+    from app.qt import strings
+    assert runner.LINING_UP_KEPT in runner.LINING_UP_STOPPED
+    assert runner.LINING_UP_STOPS[1] == "Lining up its audiobook stopped: Mine now goes on from where it was."  # 3.0.28's
+    assert "where it was" not in runner.LINING_UP_STOPPED and "where it stopped" not in " ".join(strings.PHASE_RESUME)
+    assert strings.PHASE_RESUME[1].endswith("A step it stopped begins again"), "the read of every file keeps nothing"
+
+
+def test_a_part_parked_by_the_stops_older_words_is_freed_too(tmp_path):
+    from app.connect.ledger import Ledger
+    with Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+        for item, why in ((1, runner.LINING_UP_STOPS[0]), (2, runner.LINING_UP_STOPS[1]), (3, runner.STOPPED_BY_YOU)):
+            ledger.queue("ja", item, "user", None)
+            ledger.set_state(ledger.job("ja", item)["id"], "waiting", reason=why)
+        runner._free_stopped(ledger, "ja")
+        assert [ledger.job("ja", item)["state"] for item in (1, 2, 3)] == ["queued", "queued", "waiting"]

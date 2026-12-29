@@ -183,6 +183,8 @@ def start_sync(miner, language, profile, key, book, audio):
     where = folder(key)
     run_dir = os.path.join(where, "run")
     os.makedirs(os.path.join(run_dir, RUN_ID), exist_ok=True)
+    old = read(key)
+    kept = _kept(old, anki_miner.read_progress(run_dir, RUN_ID), len(audio))
     for name in ("cancel", "progress.json"):            # a stop's file an earlier call left is never this one's
         try:
             os.remove(os.path.join(run_dir, RUN_ID, name))
@@ -197,9 +199,16 @@ def start_sync(miner, language, profile, key, book, audio):
     out = os.path.join(where, VERDICT)
     proc = anki_miner.start(miner, ["sync", job], out)
     _RUNNING[key] = (proc, out)
-    old = read(key)
     return write(key, {"status": RUNNING, "book": os.path.abspath(book), "audio": [os.path.abspath(a) for a in audio],
-                       "file": 1, "of": len(audio), "started": time.time(), "tries": old.get("tries") or 0})
+                       "file": kept + 1, "of": len(audio), "started": time.time(), "tries": old.get("tries") or 0,
+                       "kept": kept})
+
+
+def _kept(state, progress, files):
+    """NEEDS-TRUE (WALK-23's F9): how many of its audio `files` an earlier run of this pair finished — those before the
+    file its last progress was at, or what that run knew at its own start if it was cut before it had passed them."""
+    at = (progress["stage"] + 1) // 2 if progress and progress["stages"] == 2 * files else state.get("file") or 1
+    return max(0, min(files - 1, max(at - 1, state.get("kept") or 0)))
 
 
 def start_speech(miner, language, profile):
@@ -325,6 +334,12 @@ def with_progress(state, progress, now=None):
     now = time.time() if now is None else now
     stages, stage = progress["stages"], max(1, progress["stage"])
     files, part = max(1, stages // 2), min(1.0, (progress.get("done") or 0) / (progress.get("total") or 100))
+    first = 2 * (state.get("kept") or 0) + 1            # the file at hand: those kept go by first (their listening is
+    if stage < first:                                   # there: no share of it is told), never told as if it were at
+        if now - (state.get("started") or 0) >= PACE_GAP_S and stage % 2 and part:     # them again (F9) — unless, its
+            state = dict(state, kept=0)                 # first minutes over, it does listen to one again
+        else:
+            stage, part = first, 0.0
     heard = min(1.0, (stage // 2 + (part if stage % 2 else 0)) / files)     # lining up takes little beside listening
     if state.get("heard_at") is None or not 0 <= now - state["heard_at"] <= PACE_GAP_S or \
             now - (state.get("started") or 0) < PACE_GAP_S:

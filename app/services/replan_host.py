@@ -521,6 +521,13 @@ class Replan:
         keeper, _host = self._pair()
         keeper.marked("settings")
 
+    def list_wanted(self):
+        """NEEDS-TRUE: the one Generate of the first start after an update, asked again once ス's pause is over: a look
+        now — no quiet time, none of the rest a stopped run leaves (`JourneyKeeper.want`)."""
+        keeper = self._pair()[0]
+        keeper.changed("start")
+        keeper.want("start")
+
     def journey_wanted(self, reason="journey"):
         """A reader wants the journey now (*Journey ↗*, an export, the YouTube preview; Sonic 2026-11-06, A): the
         keeper's catch-up owed only to moves asked for at once (`JourneyKeeper.want`). -> True when one was owed (the

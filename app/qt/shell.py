@@ -642,6 +642,17 @@ class Services:
             return
         self._opening_look(session)
 
+    def reread_again(self, stage):
+        """(The scheduler's watcher; NEEDS-TRUE.) ス's pause is over in the middle of the whole re-read and its job isn't
+        there: asked for — every file's read, or the list. Returns at once."""
+        from app.services import gentle as gentle_module
+        if self.closing.is_set():
+            return
+        if stage == gentle_module.FILES:
+            self.chores.index(force=True)
+        elif self.replan is not None:
+            self.replan.list_wanted()
+
     def reread_changed(self, stage):
         """(The scheduler's watcher; FIRST-START.) The whole re-read ended (`stage` None): the start's look it held —
         Anki's look and sync, Connect's kick (B-10's and Kantan-G's way, on the settings as they are now) — then
@@ -3071,6 +3082,9 @@ class ShellWindow(QMainWindow):
         self.ready_screen.settings.connect(lambda: self._reread_to_side("settings"))
         self.ready_screen.tools.connect(lambda: self._reread_to_side("tools"))
         self.ready_screen.anyway.connect(self._reread_open_anyway)
+        self.ready_screen.resume.connect(lambda: self.set_paused(
+            getattr(self.services, "paused", frozenset()) - {phase_service.SURASURA}))
+        self.ready_screen.set_paused(getattr(self.services, "paused", frozenset()))
         self.pages.addWidget(self.ready_screen)
 
     def _reread_to_side(self, side):
@@ -3444,6 +3458,8 @@ class ShellWindow(QMainWindow):
         if circles == before:
             return
         self.phase.set_paused(circles)
+        if getattr(self, "ready_screen", None) is not None:
+            self.ready_screen.set_paused(circles)   # NEEDS-TRUE: *Getting your library ready* says it waits, or goes on
         resumed = self.services.set_paused(circles)
         for circle in phase_service.CIRCLES:
             if circle in circles - before:
@@ -5958,7 +5974,7 @@ def open_services(settings=None, freeze_gc=False, **kw):
             from app.services import gentle as gentle_module
             services.gentle = gentle_module.Gentle(services.registry,
                                                    lambda: settings_service.thaw(settings.get())).attach()
-            services.gentle.on_reread(services.reread_changed)
+            services.gentle.on_reread(services.reread_changed, services.reread_again)
             threading.Thread(target=reread_check, args=(services.gentle, language, settings), name="reread-check",
                              daemon=True).start()
         except Exception as e:

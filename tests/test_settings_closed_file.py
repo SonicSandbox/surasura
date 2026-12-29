@@ -9,6 +9,7 @@ What a wrong answer would cost:
 The file is really closed (`services_helpers.Closed`): another handle shared with nobody.
 """
 import contextlib
+import json
 import os
 import threading
 import time
@@ -190,16 +191,123 @@ def test_a_file_closed_past_the_start_is_known_as_unread_and_read_once_it_opens(
     assert h.until(lambda: heard, 10) == [False] and not service.held
     changed = {key for keys in told for key in keys}
     assert {"target_language", "anki_sync_decks", "connect_enabled", "logic", "words_per_day"} <= changed
-    assert "enable_koe" not in changed, "a key the file doesn't change is not told"
     got = service.get()
+    assert "show_words_per_day" in got and "show_words_per_day" not in changed, "a key that doesn't differ is not told"
     assert got["target_language"] == "zh" and got["logic"]["selection"]["band"] == "rare" and got["words_per_day"] == 7
     assert h.read_settings() == {**LEARNER, "words_per_day": 7}
+
+
+def test_a_change_made_while_the_file_is_unread_joins_what_the_file_holds(monkeypatch):
+    """The window shows the defaults then: a press writes a whole list or table made from them. Only what the press
+    changed may reach the learner's own, whichever way it was given, and the window shows the same at once."""
+    monkeypatch.setattr(service_module, "READ_WAIT", 0.1)
+    learner = {**LEARNER, "paused": ["miner", "anki"], "hints_seen": ["a", "star_ask"], "words_per_day": 9,
+               "placing_rules": {"hato": "now", "source": "wait"}, "known_from_anki": ["suspended"],
+               "connect_video_folders": {"ja": ["D:/動画"], "zh": ["D:/影片"]}}
+    h.write_settings(learner)
+    with h.Closed(h.settings_path()):
+        service = SettingsService(delay=0.0)
+        shown = service.get()
+        assert service.unread and not shown["paused"]
+        service.set({"paused": ["surasura"], "words_per_day": 5})
+        service.set({"paused": ["surasura", "stats"]})                         # a second press, on the first's answer
+        service.set({"hints_seen": ["x"], "logic.selection.band": "common"})
+        rules = dict(shown["placing_rules"])
+        service.set_if(lambda _now: {"placing_rules": {**rules, "hato": "soon"}})
+        service.set({"known_from_anki": [v for v in shown["known_from_anki"] if v != "suspended"] + ["buried"]})
+        service.set({}, update=lambda s: s.update(connect_video_folders={"ja": ["E:/アニメ"]}),
+                    keys=("connect_video_folders",))
+        assert service.get()["paused"] == ["surasura", "stats"], "shown as pressed meanwhile"
+    assert service.flush(10) and h.until(lambda: not service.unread, 10)
+    want = {**learner, "paused": ["miner", "anki", "surasura", "stats"], "words_per_day": 5,
+            "hints_seen": ["a", "star_ask", "x"], "known_from_anki": ["buried"],
+            "placing_rules": {"hato": "soon", "source": "wait"},
+            "connect_video_folders": {"ja": ["D:/動画", "E:/アニメ"], "zh": ["D:/影片"]},
+            "logic": {"selection": {"band": "common"}}}
+    assert h.read_settings() == want
+    assert service.get()["paused"] == want["paused"] and service.fresh()["paused"] == want["paused"]
+    service.set({"paused": ["miner"]})                                         # read now: a press is the whole answer
+    assert service.flush(10) and h.read_settings()["paused"] == ["miner"]
+
+
+@pytest.mark.parametrize("held,after", [({"ja": 100, "zh": 80}, {"ja": 50, "zh": 80}), (100, {"ja": 50, "zh": 100})])
+def test_one_languages_change_while_unread_leaves_the_others(monkeypatch, held, after):
+    """A per-language row re-applies its own entry onto the file's value, whichever shape that has: over the defaults
+    the other language's would be the default's."""
+    from app.qt import settings_catalog as catalog
+    monkeypatch.setattr(service_module, "READ_WAIT", 0.1)
+    h.write_settings({**LEARNER, "connect_backlog_cap": held})
+    with h.Closed(h.settings_path()):
+        service = SettingsService(delay=0.0)
+        row = next(r for r in catalog.ROW.values() if "connect_backlog_cap" in r.keys)
+        _changes, update = catalog.change(row, service.get(), "ja", 50)
+        service.set({}, update=update, keys=("connect_backlog_cap",))
+    assert service.flush(10)
+    assert h.read_settings() == {**LEARNER, "connect_backlog_cap": after}
+
+
+def test_a_change_made_while_unread_is_shown_with_the_learners_own_before_it_is_written(learner, monkeypatch):
+    """Read at last but not written yet (a program that only reads it): what is shown is already both."""
+    monkeypatch.setattr(service_module, "READ_WAIT", 0.1)
+    h.write_settings({**LEARNER, "paused": ["miner", "anki"]})
+    closed, refused, real = h.Closed(learner), [True], settings_manager.save_settings
+    monkeypatch.setattr(settings_manager, "save_settings", lambda *a, **k: False if refused else real(*a, **k))
+    try:
+        service = SettingsService(delay=0.0)
+        service.set({"paused": ["surasura"]})
+        closed.release()
+        assert h.until(lambda: not service.unread, 10)
+        assert service.pending() == ["paused"] and service.get()["paused"] == ["miner", "anki", "surasura"]
+        assert service.fresh()["paused"] == ["miner", "anki", "surasura"]
+        service.set({"paused": ["miner"]})                                     # the learner's next press, on that
+        assert service.get()["paused"] == ["miner"]
+    finally:
+        closed.release()
+        refused.clear()
+    assert service.flush(10) and h.read_settings()["paused"] == ["miner"]
+
+
+@pytest.mark.parametrize("contents", [json.dumps(LEARNER), BROKEN])
+def test_a_file_that_opens_is_read_though_nothing_can_be_or_is_written(monkeypatch, contents):
+    """`unread` ends by reading: a file that can't be replaced (read-only, or held by a reader) would hold the duties
+    for the whole session; and a broken one is started afresh by a change, never by the reading."""
+    monkeypatch.setattr(service_module, "READ_WAIT", 0.1)
+    path = h.settings_path()
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(contents)
+    heard, writes = [], []
+    with h.Closed(path):
+        service = SettingsService(delay=0.0)
+        service.on_held(heard.append)
+        monkeypatch.setattr(settings_manager, "save_settings", lambda *a, **k: writes.append(a) or False)
+    assert h.until(lambda: not service.unread, 10) and h.until(lambda: heard, 10) == [False]
+    assert service.get()["target_language"] == ("ja" if contents == BROKEN else "zh")
+    assert writes == [] and not os.path.exists(_copy())
+    with open(path, encoding="utf-8") as f:
+        assert f.read() == contents
+
+
+def test_a_quit_while_unread_hands_no_indexing_over(learner, monkeypatch):
+    """Which circles are paused isn't known: a windowless run would start against the learner's pause."""
+    from app import indexer
+    from app.services import chores
+    monkeypatch.setattr(service_module, "READ_WAIT", 0.1)
+    woken = []
+    monkeypatch.setattr(indexer, "wake", lambda language, settings: woken.append(language))
+    with h.Closed(learner):
+        service = SettingsService(delay=0.0)
+        chores.hand_over(service, left=("ja",))
+        assert woken == []
+    assert h.until(lambda: not service.unread, 10)
+    chores.hand_over(service, left=("ja",))
+    assert woken == ["ja"]
 
 
 def test_a_file_read_at_the_start_or_not_there_is_never_unread(learner):
     assert not SettingsService().unread
     os.remove(learner)
-    assert not SettingsService().unread
+    service = SettingsService()
+    assert not service.unread and not service.started_unread
 
 
 def test_a_file_closed_again_before_it_was_read_back_is_still_unread(learner, monkeypatch):
@@ -212,18 +320,47 @@ def test_a_file_closed_again_before_it_was_read_back_is_still_unread(learner, mo
             again.append(h.Closed(learner))
         return written
     monkeypatch.setattr(settings_manager, "save_settings", save)
+    read_late = SettingsService._read_late            # (kept out of the way: it could read the file before the write)
+    monkeypatch.setattr(SettingsService, "_read_late", lambda self: None)
     first = h.Closed(learner)
     try:
-        service = SettingsService(delay=0.0)
+        service, told = SettingsService(delay=0.0), []
+        service.subscribe(told.append)
+        service.set({"words_per_day": 7})
         first.release()
-        assert h.until(lambda: again, 10)
-        time.sleep(0.5)                               # (past its read back)
+        assert h.until(lambda: told, 10) == [["words_per_day"]] and again      # (written, its read back over)
         assert service.unread and service.held and service.get()["target_language"] == "ja"
     finally:
         for closed in (first, *again):
             closed.release()
-    assert h.until(lambda: not service.unread, 10)
-    assert service.get()["target_language"] == "zh" and h.read_settings() == LEARNER
+    read_late(service)
+    assert not service.unread and not service.held
+    assert service.get()["target_language"] == "zh" and h.read_settings() == {**LEARNER, "words_per_day": 7}
+
+
+def test_a_read_older_than_a_write_that_lands_meanwhile_is_not_taken(learner, monkeypatch):
+    """The reading thread met the file open, a change was written, and the file closed before that write was read back:
+    what the thread read lacks the change, and the window would show the old value."""
+    monkeypatch.setattr(service_module, "READ_WAIT", 0.1)
+    read_late, real, reads = SettingsService._read_late, service_module._read, []
+    monkeypatch.setattr(SettingsService, "_read_late", lambda self: None)
+    with h.Closed(learner):
+        service = SettingsService(delay=0.0)
+    as_written = service._as_written
+    monkeypatch.setattr(service, "_as_written", lambda written: (as_written(written)[0], False))
+
+    def read(**kw):
+        base = real(**kw)
+        if threading.current_thread() is here:
+            reads.append(True)
+            if len(reads) == 1:
+                service.set({"words_per_day": 7})
+                assert service.flush(10) and service.unread
+        return base
+    here = threading.current_thread()
+    monkeypatch.setattr(service_module, "_read", read)
+    read_late(service)
+    assert len(reads) == 2 and not service.unread and service.get()["words_per_day"] == 7
 
 
 def test_a_queued_saves_answer_holds_the_change_that_lands_while_it_reads(learner, monkeypatch):
@@ -379,9 +516,18 @@ def test_an_import_onto_a_file_closed_after_its_backup_changes_nothing(learner, 
         kept = real(path, *a, **kw)
         held.append(h.Closed(learner))
         return kept
+    read = settings_manager._read_file_as_is
+
+    def opens_after(*args):
+        try:
+            return read(*args)
+        except OSError:
+            held[0].release()                         # open again for the write: only the unread keys may stop it
+            raise
     monkeypatch.setattr(settings_io.path_utils, "backup_to_trash", backup)
+    monkeypatch.setattr(settings_manager, "_read_file_as_is", opens_after)
     try:
-        outcome = settings_io.apply(plan)
+        outcome = settings_io.apply(plan, wait=0.3)
     finally:
         for closed in held:
             closed.release()

@@ -27,6 +27,8 @@ TIER_NAMES = ("T0", "T1", "T2", "x")
 
 # The declared T1 starts (file, function, kind, call, target|tier) -> (count, why it is what the learner looks at).
 TIER1 = {
+    ('app/services/settings.py', 'SettingsService._start_unread', 'thread', 'window_idle.thread', 'self._read_late|T1'): (
+        1, "the settings the open window stands on: until they are read it shows the defaults, and says so"),
     ('app/qt/stats_jlpt.py', 'JlptSection._know', 'pool', 'run_in_worker', 'grammar_marks.apply|T1'): (
         1, "the learner's own ✓ on a grammar point: its toast waits for the write"),
     ('app/qt/stats_jlpt.py', 'JlptSection._undo', 'pool', 'run_in_worker', 'grammar_marks.undo|T1'): (

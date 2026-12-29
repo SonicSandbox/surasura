@@ -2742,10 +2742,12 @@ class NeedsYou(QObject):
         filled at Connect's next look (kicked); the card goes. Nothing to skip any more: said, the card stays."""
         skip, kick, lang, read_settings = (self.connect_calls["skip_words"], self.connect_calls.get("kick"),
                                            self.language, self.read_settings)
-        need_id = entry.data["need_id"]
+        need_id, wait = entry.data["need_id"], entry.data.get("wait")
 
         def run():
             ok = skip(lang, need_id)
+            if ok and wait:                     # NEEDS-LATE: a refused ⇄'s word: nothing of it waits any more
+                service.answer(lang, [wait])
             if ok and kick is not None:
                 kick(read_settings() or {})
             return ok
@@ -3165,8 +3167,14 @@ class NeedsYou(QObject):
         self.refresh()
 
     def _do_dismiss(self, entry, _line):
-        self._clear("dismiss", entry, self.connect_calls["dismiss"],
-                    entry.data.get("need_ids") or entry.data["need_id"],     # (several swaps' needs: each)
+        dismiss, lang, wait = self.connect_calls["dismiss"], self.language, entry.data.get("wait")
+
+        def run(need_ids):
+            gone = dismiss(need_ids)
+            if wait:                            # NEEDS-LATE: a failed ⇄'s card spoke for its waiting word: both put away
+                service.answer(lang, [wait])
+            return gone
+        self._clear("dismiss", entry, run, entry.data.get("need_ids") or entry.data["need_id"],   # (several swaps': each)
                     said=strings.NEEDS_DISMISSED)
 
     def _connect_done(self, text):

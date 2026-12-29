@@ -66,3 +66,24 @@ def test_skip_this_word_asks_connect_then_kicks_it_and_says_so(act, monkeypatch)
     ny.act("skip_words", _entry(22), None)
     assert wait_until(lambda: win.bar_line.full() == strings.NEEDS_SKIPPED_NOT, 5)
     assert calls == [("skip", ny.language, 22)]
+
+
+@pytest.mark.parametrize("press,kind", [("dismiss", "mine-failed"), ("skip_words", runner.MINE_REFUSED)])
+def test_a_swaps_card_put_away_or_skipped_puts_its_words_wait_away_with_it(act, press, kind):
+    # NEEDS-LATE: that card spoke for the word that still waits; its line closed, the wait came back as another card
+    _seed, win, _writer = act()
+    ny = win.needs_you
+    done = []
+    ny.connect_calls["dismiss"] = lambda need_id: done.append(need_id) or True
+    ny.connect_calls["skip_words"] = lambda lang, need_id: done.append(need_id) or "on"
+    ny.connect_calls["kick"] = lambda settings: object()
+    wait = {"id": 5, "word": "塗れ", "why": "tried", "failed": 21}
+    rec = {"needs": [{"id": 21, "kind": kind, "say": SAY, "item": 32, "title": None, "swap": True,
+                      "at": "2026-11-10T05:00:00Z", "seen_at": None}], "swaps": {"made": [], "waits": [wait]}}
+    [entry] = service.entries(None, connect=rec, cards_on=True)
+    ny.act(press, entry, None)
+    assert wait_until(lambda: entry.data["wait"] in service.read_answered(ny.language), 5) and done == [21]
+    del wait["failed"]
+    rec["needs"] = []
+    assert [e.kind for e in service.entries(None, connect=rec, cards_on=True)] == [service.SWAP_WAITS]
+    assert service.entries(None, connect=rec, cards_on=True, answered=service.read_answered(ny.language)) == []

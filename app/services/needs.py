@@ -832,6 +832,7 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
                          data={"need_id": n["id"], "item_id": n.get("item"), "connect": True, "at": n.get("at"),
                                **({"need_ids": tuple(ids)} if len(ids) > 1 else {}),
                                **({"swap": True} if n.get("swap") and kind == "mine-failed" else {}),
+                               **({"wait": _swap_wait_key(failed[n["id"]])} if n["id"] in failed else {}),
                                **({"part": n["part"]} if n.get("part") is not None else {}),
                                **_episode_of(by_id, n.get("item")), **_update_version(kind)}))
     for gap in reversed((connect or {}).get("gaps") or ()):
@@ -2045,10 +2046,11 @@ def _swap_entries(connect, seen, answered=frozenset()):
                     "swapped_say_journey" if made.get("by") == _swap().BY_JOURNEY else "swapped_say"]
         out.append(Entry(key=key, kind=SWAPPED, title=title, lines=(), actions=actions, unseen=key not in seen,
                          say=say, data={"id": int(made["id"]), "word": made.get("word"), "why": why}))
-    waits = [w for w in swaps.get("waits") or () if not w.get("failed")]   # NEEDS-LATE: a failed ⇄'s own card says it
+    waits = [w for w in swaps.get("waits") or () if not w.get("failed")    # NEEDS-LATE: a failed ⇄'s own card says it,
+             and _swap_wait_key(w) not in answered]                        # and that card put away puts its wait away
     if waits:
         # (one tried again on a press and answered no again: said again)
-        key = f"{SWAP_WAITS}:" + ",".join(f"{w['id']}@{w['no_at']}" if w.get("no_at") else str(w["id"]) for w in waits)
+        key = _swap_wait_key(*waits)
         if key not in answered:
             title = (STRINGS["swap_waits_title"].format(word=waits[0].get("word") or "") if len(waits) == 1 else
                      STRINGS["swap_waits_title_many"].format(n=len(waits)))
@@ -2107,6 +2109,10 @@ def _swap_mend_entries(swaps, seen):
 
 # what makes a waiting swap's card after all: nothing by itself, the learner's own sentence, or a new one
 SWAP_WAITS_SAY = {"never": "swap_waits_say_never", "line": "swap_waits_say_line", "other": "swap_waits_say"}
+
+
+def _swap_wait_key(*waits):
+    return f"{SWAP_WAITS}:" + ",".join(f"{w['id']}@{w['no_at']}" if w.get("no_at") else str(w["id"]) for w in waits)
 
 
 def _swap_wait_how(wait):

@@ -431,10 +431,10 @@ def test_try_again_of_a_failed_episode_or_a_line_of_another_language_is_no_swaps
 
 
 # --- NEEDS-LATE: one failed ⇄ is one card ---------------------------------------------------------------------------- #
-def _cards(lang):
+def _cards(lang, answered=frozenset()):
     """The cards *Needs you* shows of Connect's record as its status reads it now."""
     from app.connect import status
-    return needs.entries(None, connect=status.read([lang])["languages"][lang], cards_on=True)
+    return needs.entries(None, connect=status.read([lang])["languages"][lang], cards_on=True, answered=answered)
 
 
 @LANGS
@@ -507,3 +507,21 @@ def test_a_waiting_word_stands_on_its_newest_failure_and_never_behind_a_refusal_
 def status_wait(ledger, lang):
     [wait] = swap.status_of(ledger.conn, lang)["waits"]
     return wait
+
+
+@LANGS
+def test_a_failed_swaps_card_put_away_never_comes_back_as_its_wait(ledger, tmp_path, lang):  # noqa: F811
+    """Its line closes once the episode's own cards are made, and the word still waits: put away with the card that
+    spoke for it, it isn't said again. Another word's wait is."""
+    _steps_, _item, _word, _ask, need = _failed(ledger, tmp_path, lang)
+    [card] = _cards(lang)
+    ledger.conn.execute("UPDATE needs SET fixed_at = ? WHERE id = ?", (swap._now(), need))
+    [waits] = _cards(lang)
+    assert waits.kind == needs.SWAP_WAITS and card.data["wait"] == waits.key
+    left = frozenset([card.data["wait"]])
+    assert _cards(lang, left) == []
+    now = swap._now()
+    ledger.conn.execute("INSERT INTO swaps (language, word, reading, by, state, why, at, updated_at) VALUES "
+                        "(?, '学生', '', 'flag', ?, ?, ?, ?)", (lang, swap.WAITS, swap.TRIED, now, now))
+    [other] = _cards(lang, left)
+    assert other.data["words"] == ["学生"]

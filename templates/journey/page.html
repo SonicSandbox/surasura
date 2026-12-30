@@ -1523,7 +1523,7 @@ function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, sho
   const mute = ln[4] === 1 && !can;
   // VIDEO-FOUND (PROVISIONAL words): ▷ in the ▶'s place — its video isn't found; a press shows Surasura where
   const lost = lostLine(src) && !(mute && !HEAD.dirs.length);
-  const pl = lost ? `<button class="pl lost" data-play="${k}" aria-label="Its video isn't found: show where it is" data-tip="Can't find this line's video\nClick: show Surasura its folder${kt("line")}"><svg class="i" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z"/></svg></button>`
+  const pl = lost ? `<button class="pl lost" data-play="${k}" aria-label="Its video isn't found: show where it is" data-tip="Can't find this line's video\nClick: show Surasura the video${kt("line")}"><svg class="i" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z"/></svg></button>`
     : mute ? `<span class="pl mute" role="img" aria-label="No audio" data-tip="No audio: nothing to hear this line from\nIts card takes a line you can hear first"><svg class="i" viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11.5 6.5l3 3m0-3l-3 3"/></svg></span>` : `<button class="pl ${can ? "" : "none"} ${heard && SOUNDING.has(lid) ? "wait" : ""}" data-play="${k}" aria-label="Play the line" data-tip="▶ the line${kt("line")}"><svg class="i" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg></button>`;
   return `<div class="ln ${sel ? "sel" : ""}${meet ? " fm" : ""}" data-li="${p}">${pl}<div class="lt"><div class="tx">${hl(ln[0], w)}</div><div class="src" data-tip="${esc(named)}">${kindIcon(kind)}<span class="sn">${esc(label)}</span>${pg}</div>${atHtml(w, k)}</div><span class="lm">${cm}</span>${flag}</div>`;
 }
@@ -2370,7 +2370,7 @@ async function showVideo(id, k, src) {
     return;
   }
   if (a && a.asked) { SHOWN_VIDEO.set(lineItem(src), SHOWN_LOOKS); LOOKED.delete(lineItem(src)); lostSoon(); }
-  toast(a && a.asked ? "Surasura is asking for its folder." : a && (a.why || a.error) || "Surasura couldn't look for that video.");
+  toast(a && a.asked ? "Surasura is asking for its video." : a && (a.why || a.error) || "Surasura couldn't look for that video.");
 }
 let lostTimer = 0;
 function lostSoon() {

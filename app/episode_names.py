@@ -180,6 +180,47 @@ _SPECIALS_WORD = {"ova": "OVA", "oad": "OAD", "extra": "Extras", "extras": "Extr
 _KATAKANA_FOLD = {c: c - 0x60 for c in range(0x30A1, 0x30F7)}     # ァ…ヶ → ぁ…ゖ (as `library_store.search_fold`)
 
 
+# FINDS-1230: a name whose bytes were read by the wrong table (`mended`)
+_KANA_RUN = re.compile(r"(?<![A-Za-z])[ぁ-ゖァ-ヺ][ぁ-ゖァ-ヺー]|[ぁ-ゖァ-ヺ][ぁ-ゖァ-ヺー]{2}")
+_KANA_KANJI = re.compile(r"[ぁ-ゖァ-ヺ㐀-鿿々]")
+_HANZI_RUN = re.compile(r"[一-鿿]{2}")
+GARBLED = bytes(range(0x80, 0x100)).decode("cp437")     # every letter such a name is made of, bar the plain ones
+
+
+def _japanese(text):
+    """Is `text` (read as Shift_JIS) surely Japanese: kana side by side, or a kana or kanji whose second byte CP437
+    draws as a line or a Greek letter — never an accent and the letter after it (`Übel`, `Élève`, `Château` read so)."""
+    if _KANA_RUN.search(text):
+        return True
+    pairs = (c.encode("cp932") for c in _KANA_KANJI.findall(text))
+    return any(b[0] < 0xA0 and 0xB0 <= b[1] <= 0xF7 and b[1] != 0xE1 for b in pairs)      # (0xE1: ß)
+
+
+def mended(name):
+    """FINDS-1230: a file or folder name an unpacker garbled, as it was -> `オーバーロード - 11.srt` for
+    `âIü[âoü[âìü[âh - 11.srt`; any other name as it is. A zip made on Japanese or Chinese Windows (or a Mac) doesn't
+    say its names are Shift_JIS, GBK or UTF-8, and 7-Zip or Windows' own unpacker reads them as CP437. Strict: the whole
+    name goes back to CP437's bytes, those read whole in one of the three, and what comes out is surely Japanese or
+    Chinese (a real `Übel Blatt`, `Pokémon` or `Señorita` never is; measured on 265,000 anime titles: none changed).
+    A name of a kanji or two with none of those marks (`思い`) stays as it is; ポ and ソ, whose second byte no Windows
+    name can hold, were lost in the unpacking (ポ reads ダ). Ask it of a name as written, never one folded (a lower-cased
+    letter is another byte). Shown and looked up only: no file is renamed. Pure."""
+    if name.isascii():
+        return name
+    try:
+        raw = unicodedata.normalize("NFC", name).encode("cp437")
+    except UnicodeEncodeError:
+        return name
+    for codec, sure in (("utf-8", _KANA_KANJI.search), ("cp932", _japanese), ("gb2312", _HANZI_RUN.search)):
+        try:
+            text = raw.decode(codec)
+        except UnicodeDecodeError:
+            continue
+        if sure(text):
+            return text
+    return name
+
+
 def fold(text):
     """A name folded for comparing: NFKC (composed: an NFD name is its NFC name), case-folded, katakana as hiragana,
     whitespace runs as one space — `library_store.search_fold` without its Chinese script step (a reader comparing
@@ -366,16 +407,17 @@ def folder_title(path):
     Season 2`; a season the folder above already says is said once: `Show S01/Season 01`, `Show.S01/S01` → `Show
     Season 1`; an arc after it stays:
     `Season 2 - Arc` → `… Season 2 - Arc`); a specials folder the folder above and `Specials` (`OVA`, `OAD`, `Extras`
-    keep their word). FINISHED-ROWS (Sonic's Finished, 12-13: `Overlord/S01/Overlord S1 (01-13)` read as a path, no
+    keep their word). A garbled folder reads as its real name (`mended`). FINISHED-ROWS (Sonic's Finished, 12-13: `Overlord/S01/Overlord S1 (01-13)` read as a path, no
     cover): a season folder higher up names it the same way, the release folders below it that name the show again
     dropped (`Overlord Season 1`), any other part below it kept after it; a path with no season folder is its last
     folder (`Processed/<channel>` → `<channel>`), the folder above in front when that one only says a part (`<show>/Part
     2` → `<show> Part 2`, PROVISIONAL) — never the whole path, bar a last folder of no letters (`<show>/1`: as written). One folder: its name; nothing above it: as written. Pure."""
-    parts = (path or "").split("/")
+    parts = [mended(p) for p in (path or "").split("/")]
+    path = "/".join(parts)
     kind = season_folder(parts[-1]) if len(parts) > 1 else None
     if kind is None:
         if len(parts) < 2 or not all(p.strip() for p in parts):
-            return path or ""
+            return path
         at = next((n for n in range(len(parts) - 2, 0, -1) if season_folder(parts[n]) not in (None, "special")), None)
         if at is not None:
             above = folder_title("/".join(parts[:at + 1]))
@@ -428,8 +470,9 @@ def identity(name, folder_name=None, bare_numbers=False):
     """The one reading of a file name (the module's docstring): `name` a file name or a path (its last part is read);
     `folder_name` the folder it sits in (a season folder gives a name without one its season; the group names it);
     `bare_numbers` when the caller says every name of its pattern reads a bare number (A10). Pure (its answers
-    kept for the last names asked: the same name is read once)."""
-    raw = str(name or "").replace("\\", "/").rsplit("/", 1)[-1]
+    kept for the last names asked: the same name is read once). A garbled name is read as its real one (`mended`)."""
+    raw = mended(str(name or "").replace("\\", "/").rsplit("/", 1)[-1])
+    folder_name = mended(folder_name) if folder_name else folder_name
     stem = _EXT.sub("", raw)
     stem, langs, flags, two, track, off = _marks(stem)
     retimed = bool(off)
@@ -575,11 +618,12 @@ def video_stems(name):
     the marks `identity` reads (`Show - 05.ja.forced.srt` → `Show - 05`, `Show - 05 [CHS].ass` → `Show - 05`), and
     without one dot tag of up to three letters no list holds (a release's own: `ep01.alt.srt` goes with `ep01.mkv`, as
     it always did) or a version's (`.v2`, A5; `Show 1.5` never with `Show 1`), each in NFC and NFD (A24: a video from a
-    Mac or a zip is named in NFD)."""
+    Mac or a zip is named in NFD). A garbled name's (`mended`): as it stands on disk, then as its real name."""
     raw = str(name or "").replace("\\", "/").rsplit("/", 1)[-1]
     out = []
-    stems = [os.path.splitext(raw)[0], identity(raw).stem]
-    for stem in stems[:2]:                                      # (the stem as written, then without the marks read)
+    stems = [s for n in dict.fromkeys((raw, mended(raw)))
+             for s in (os.path.splitext(n)[0], _marks(_EXT.sub("", n))[0])]
+    for stem in stems[:]:                                       # (the stem as written, then without the marks read)
         base, tag = os.path.splitext(stem)
         if base and (tag[1:].isalpha() and len(tag) <= 4 or _DOT_VERSION.fullmatch(tag)):
             stems.append(base)

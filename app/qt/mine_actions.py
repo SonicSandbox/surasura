@@ -677,16 +677,18 @@ class MineActions(QObject):
 
     def show_video(self, asked):
         """VIDEO-FOUND, the journey's ▷ (`play.door_route`'s `asked`: the language, the episode's id, rel path, media
-        and label): the window in front, the folder picker at the episode's own folder; the folder picked is kept in
-        *Videos kept elsewhere* (`settings_store`'s write: Connect looks again too), read now, and the episode's video
-        looked for as ▶ looks. Not in it by its name: the video itself asked for, there (*Link…*'s picker and the
-        writer's `link_video`). One at a time; a cancelled picker changes nothing."""
+        and label): the window in front, *Link…*'s picker at the episode's own folder (FINDS-1230: the video itself, one
+        picker; before, a folder first, which shows no file); its folder is kept in *Videos kept elsewhere*
+        (`settings_store`'s write: Connect looks again too) and read now, so the show's other episodes are found by
+        their names. ▶ finds the picked one by its name: nothing more; else it is linked (the writer's `link_video`).
+        One at a time; a cancelled picker, or a file that is no video (said), changes nothing."""
         lang, label = asked["language"], asked["label"]
         if getattr(self.win, "language", None) != lang:
             return
         self.win.bring_to_front()                    # (pressed again: the picker open already comes back in front)
         if self._showing:
             return
+        from app.connect import link
         from app.services import own_folder
         data, opener = path_utils.get_data_path(lang), own_folder.opener_of(self.win)
         self._showing = True
@@ -701,33 +703,35 @@ class MineActions(QObject):
                     raise
             return run
 
-        def pick(start):
+        def pick(got):
             if not self._still(lang):
                 return
-            folder = self.pick_folder(strings.SHOW_VIDEO_TITLE.format(label=label), start or windows.content_folder())
-            if not folder or not self._still(lang):
+            patterns, start = got
+            video = self.pick_file(strings.SHOW_VIDEO_TITLE.format(label=label), start or windows.content_folder(), patterns)
+            why = link.not_a_video(video) if video else None        # (its words' types: read by `_video_patterns`)
+            if why is not None:
+                self.win.say(why)
+            if not video or why is not None or not self._still(lang):
                 self._showing = False
                 return
             self.win.say(strings.SHOW_VIDEO_LOOKING.format(label=label))
-            self._keep_videos_in(lang, os.path.normpath(folder))
-            qpress.run(None, ("show-video", "look"), lambda: (_video_patterns(), self._look_there(asked)),
-                       then=guarded(lambda got: found(folder, *got)), failed=failed, win=self.win)
+            self._keep_videos_in(lang, os.path.dirname(os.path.normpath(video)))
+            qpress.run(None, ("show-video", "look"), lambda: self._look_there(asked),
+                       then=guarded(lambda path: found(video, path)), failed=failed, win=self.win)
 
-        def found(folder, patterns, path):
+        def found(video, path):
             if not self._still(lang):
                 return
-            if path is None:
-                self.win.say(strings.SHOW_VIDEO_BUSY)
-            elif path:
+            same = path and os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(video))
+            moves = self.win.moves
+            if same:
                 self.win.say(strings.SHOW_VIDEO_FOUND.format(label=label))
-            elif self.win.moves is not None and self.win.moves.refused() is None:
-                video = self.pick_file(strings.SHOW_VIDEO_PICK.format(label=label), folder, patterns)
-                moves = self.win.moves
-                if video and self._still(lang) and moves is not None and moves.refused() is None:
-                    moves._give(drag.Ticket(strings.LINKING_ONE.format(label=label), (), (asked["id"],)),
-                                lambda t: moves.writer.link_video(asked["id"], video, label=t))
+            elif moves is not None and moves.refused() is None:     # (another found, or not read yet: his pick stands)
+                moves._give(drag.Ticket(strings.LINKING_ONE.format(label=label), (), (asked["id"],)),
+                            lambda t: moves.writer.link_video(asked["id"], video, label=t))
             self._showing = False
-        qpress.run(None, ("show-video", "start"), lambda: own_folder.read(opener, data, (asked["id"],), (asked["rel"],)),
+        qpress.run(None, ("show-video", "start"),
+                   lambda: (_video_patterns(), own_folder.read(opener, data, (asked["id"],), (asked["rel"],))),
                    then=guarded(pick), failed=failed, win=self.win)
 
     def _still(self, lang):

@@ -566,7 +566,7 @@ def _sqlite_version_of(dll):
             digest = hashlib.sha256(f.read()).hexdigest()
     except OSError:
         return _REAL_SQLITE_VERSION_OF(dll)
-    if digest not in _VERSIONS:
+    if not _VERSIONS.get(digest):                      # (None, a question that timed out too, is asked again)
         _VERSIONS[digest] = _REAL_SQLITE_VERSION_OF(dll)
     return _VERSIONS[digest]
 

@@ -2128,7 +2128,7 @@ def _failed_swap(title, wait):
     why, how = wait.get("why"), _swap_wait_how(wait)
     for after in ("other", "same") if how == "never" else ("other",):
         title = title.removesuffix(" " + runner.SWAP_NEXT[after])
-    line = () if why in (_swap().TRIED, _swap().LINE_FAILED) else (NeedLine(
+    line = () if _swap().failed_alone(why) else (NeedLine(
         key=f"{SWAP_WAITS}:{wait['id']}", text=STRINGS["swap_waits_line"].format(
             word=wait.get("word") or "", why=_swap_wait_why(why)), item_id=None, label=wait.get("word") or "", number=None,
         rel_path=None, actions=()),)
@@ -2136,9 +2136,9 @@ def _failed_swap(title, wait):
 
 
 def _swap_wait_why(why):
-    """A waiting swap's reason in the card's words (NEEDS-FIX); one kept before reasons were (NO_LINE) or unknown: the
-    plain one — never a reason it may not be."""
-    return STRINGS["swap_why"].get(why) or STRINGS["swap_why_other"]
+    """A waiting swap's reason in the card's words (NEEDS-FIX), or in Connect's own (ASK-WHY: `swap.line_said`); one kept
+    before reasons were (NO_LINE) or unknown: the plain one — never a reason it may not be."""
+    return STRINGS["swap_why"].get(why) or _swap().line_said(why) or STRINGS["swap_why_other"]
 
 
 def badge(entries_):

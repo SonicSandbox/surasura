@@ -84,6 +84,7 @@ TRIED = sentences.TRIED         # NEEDS-FIX: the episodes tried, none made a car
 # file now · another word's card holds it · the word's card holds it already · Connect tried it, no card came
 LINE_GONE, LINE_TAKEN, LINE_OWN, LINE_FAILED = "line gone", "line taken", "line own", "line failed"
 LINE_UNHEARD = "line unheard"   # ONLINE-LINE: an online title's video says something else there
+LINE_SAID = LINE_FAILED + ": "  # ASK-WHY: ... and why no card came, in the words Connect has for it already (`line_failed`)
 # #817 (PROVISIONAL words): Anki Miner's own answer for the word in the episodes tried, said in TRIED's place — its
 # dictionary has no entry for it, or it couldn't find it in its line (`ledger.LEFT_WHY`'s words on the card)
 NO_DEFINITION, NOT_FOUND = "no_definition", "not_found"
@@ -2123,21 +2124,46 @@ def _tried_why(ledger, language, row, tried):
     return NOT_FOUND if NOT_FOUND in said else TRIED
 
 
+def line_failed(said):
+    """ASK-WHY: the why of a pressed line no card came from, for a reason said elsewhere already (`pick.REASONS`,
+    `ledger.LEFT_WHY`, a job's own end); `line_said` reads it back. None: LINE_FAILED alone, never a guess."""
+    return LINE_SAID + said if said else LINE_FAILED
+
+
+def line_said(why):
+    """The reason a why of `line_failed`'s holds, or None: any other why."""
+    return why[len(LINE_SAID):] if isinstance(why, str) and why.startswith(LINE_SAID) else None
+
+
+def failed_alone(why):
+    """Does a wait's `why` say no more than that its job failed (its failed ⇄'s own *Needs you* card says that)?"""
+    from app.connect import runner
+    return why in (TRIED, LINE_FAILED) or line_said(why) in (runner.MINE_FAILED, runner.CRASH_FAILED)
+
+
 def _line_why(ledger, language, row, item_id):
     """CARD-SENT: why Connect made no card from the line pressed (its job on `item_id`): Anki Miner's answer
     (`_tried_why`), else the newest pick's own (`pick.REASONS`: the line gone, or another word's card's), else
-    LINE_FAILED."""
+    LINE_FAILED — with its reason (ASK-WHY, `line_failed`) wherever one is on record: the pick's, Anki Miner's other
+    answers for the word (`ledger.LEFT_WHY`), what the job failed or was set aside with."""
     from app.connect import pick
+    from app.connect.ledger import LEFT_WHY
     why = _tried_why(ledger, language, row, [item_id])
     if why != TRIED:
         return why
-    got = ledger.conn.execute("SELECT id FROM jobs WHERE language = ? AND item_id = ? AND kind = 'swap' ORDER BY id DESC "
-                              "LIMIT 1", (language, item_id)).fetchone()
-    said = {w.get("why") for w in ((ledger.picked(got[0]) or {}) if got else {}).get("left") or ()
-            if w.get("word") == row["word"]}
-    return next((ours for reason, ours in (("line-gone", LINE_GONE), ("line-taken", LINE_TAKEN), ("only-line", LINE_OWN),
-                                               ("line-unheard", LINE_UNHEARD))
-                 if pick.REASONS[reason] in said), LINE_FAILED)
+    job, state, reason = ledger.conn.execute(
+        "SELECT id, state, reason FROM jobs WHERE language = ? AND item_id = ? AND kind = 'swap' ORDER BY id DESC "
+        "LIMIT 1", (language, item_id)).fetchone() or (None, None, None)
+    said = [w["why"] for w in ((ledger.picked(job) or {}) if job else {}).get("left") or ()
+            if w.get("word") == row["word"] and w.get("why")]
+    own = next((ours for reason_, ours in (("line-gone", LINE_GONE), ("line-taken", LINE_TAKEN), ("only-line", LINE_OWN),
+                                           ("line-unheard", LINE_UNHEARD))
+                if pick.REASONS[reason_] in said), None)
+    if own or said:
+        return own or line_failed(said[0])
+    answered = [LEFT_WHY[o["outcome"]] for o in (ledger.outcomes(job) if job else ())
+                if o["outcome"] in LEFT_WHY and _same_word(o, row)]
+    return line_failed(answered[-1] if answered else reason if state in ("failed", "skipped") else None)
 
 
 def _tag_waiting(ledger, language, anki, flag=None):
@@ -2745,7 +2771,7 @@ def status_of(conn, language, newest=5):
         waits = [{"id": r[0], "word": r[1], "why": r[2], **({"no_at": int(r[3])} if r[2] == NO_DEFINITION and r[3] else {}),
                   **({"picked": True} if pressed({"line_id": r[4], "by": r[5], "page_line": r[6]}) else {}),
                   **next(({"failed": need} for need, kind, _j, word in failed
-                          if (kind == "mine-failed" or r[2] in (TRIED, LINE_FAILED))    # (a refusal's card gives no other why)
+                          if (kind == "mine-failed" or failed_alone(r[2]))    # (a refusal's card gives no other why)
                           and _same_word(word, {"word": r[7], "reading": r[8]})), {})} for r in rows]
         pairs = pairs_of(conn, language)
     except Exception:

@@ -310,7 +310,7 @@ def test_a_pressed_line_that_made_no_card_waits_says_why_and_is_tried_again_itse
     from app.connect import swap
     ms, text = _pressed_ms(lang)
     look = _ask(ledger, monkeypatch, lang, ms)
-    for n, (reason, why) in enumerate((("line-taken", swap.LINE_TAKEN), ("sung", swap.LINE_FAILED),
+    for n, (reason, why) in enumerate((("line-taken", swap.LINE_TAKEN), ("sung", swap.line_failed(pick.REASONS["sung"])),
                                        ("line-gone", swap.LINE_GONE)), 1):
         row = look()
         assert (row["state"], row["item_id"], row["line"]) == (swap.QUEUED, 3, text), n

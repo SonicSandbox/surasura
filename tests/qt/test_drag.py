@@ -1023,9 +1023,18 @@ class UndoingWriter(FakeWriter):
         return super().undo(change, label)
 
 
-def _undo_beside_an_import(world, how):
-    """A window of its own, a move, an import's view, then the Undo at once -> the seconds until the reader's view shows
-    it."""
+@pytest.mark.parametrize("how", ["toast", "ctrl_z"])
+def test_an_undo_while_an_import_lands_shows_at_once_not_behind_the_imports_next_view(world, how, monkeypatch):
+    """A4A-6 / IK-4: with the window's reader (a burst of commits is a few views a second), a learner's Undo pressed
+    just after an import's view waited for the burst's next view — up to a quarter second for their own command, the
+    one thing that must feel instant. The Undo hands its write over as urgent, as every other command does: its view
+    comes at once (the toast's Undo and Ctrl+Z alike).
+
+    Told apart by that wait, not by a quarter second's clock: a loaded PC stops for up to a second (tests/FLAKES.md).
+    Once the import's view stands, the burst's wait is made ten seconds: an Undo left behind it comes ten seconds late,
+    one handed over in milliseconds, a stop well between. The look the window asks for once an Undo has settled
+    (`_settled`) is put off: it builds at once, and would show an Undo left behind too. What an Undo costs in
+    milliseconds is not held here."""
     from tests.test_library_reader_storm import _arrival
     seed, win, writer = world(coalesce=True, writer=UndoingWriter)
     reader = win.services.library
@@ -1042,31 +1051,18 @@ def _undo_beside_an_import(world, how):
     rows_, works = _arrival(seed, 2, "星空キャンプ部 外伝")
     seed.library.commit(items=rows_, works=works, order=True)        # an import's batch: its view built now ...
     assert wait_until(lambda: any(rows_[0]["id"] in a.item_ids for _t, v in views for a in v.arrivals), 3)
-    t0 = time.monotonic()                                           # ... so anything else now is held back
+    monkeypatch.setattr(library_reader, "COALESCE_S", 10.0)          # ... so anything else now is held back, this long
+    monkeypatch.setattr(library_reader, "URGENT_S", 10.0)            # (its urgency as long: a stop never outlasts it)
+    win.moves._settle.setInterval(30_000)                            # (the window's second look never stands in for it)
+    t0 = time.monotonic()
     if how == "toast":
         win.toasts.card.buttons[0].click()
     else:
         QTest.keyClick(win, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
     assert writer.undone
-    assert wait_until(lambda: any([r.key for r in v.rows] == before for _t, v in views), 3)
+    assert wait_until(lambda: any([r.key for r in v.rows] == before for _t, v in views), 20)
     shown = next(t for t, v in views if [r.key for r in v.rows] == before)
-    return shown - t0
-
-
-@pytest.mark.parametrize("how", ["toast", "ctrl_z"])
-def test_an_undo_while_an_import_lands_shows_at_once_not_behind_the_imports_next_view(world, how):
-    """A4A-6 / IK-4: with the window's reader (a burst of commits is a few views a second), a learner's Undo pressed
-    just after an import's view waited for the burst's next view — up to a quarter second for their own command, the
-    one thing that must feel instant. The Undo hands its write over as urgent, as every other command does: its view
-    comes at once (the toast's Undo and Ctrl+Z alike).
-
-    The PC itself stops now and then under load (measured: up to a second, every program at once; tests/FLAKES.md),
-    and one Undo caught in it says nothing of Surasura's. So a slow one is tried again in a fresh window: a stop
-    passes, while an Undo that is slow by our own doing is slow each time."""
-    took = []
-    while not took or (took[-1] >= library_reader.COALESCE_S / 2 and len(took) < 3):
-        took.append(_undo_beside_an_import(world, how))
-    assert took[-1] < library_reader.COALESCE_S / 2, took
+    assert shown - t0 < library_reader.COALESCE_S / 2, shown - t0
 
 
 # --- Reduced motion -------------------------------------------------------------------------------------------------- #

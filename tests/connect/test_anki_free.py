@@ -254,7 +254,9 @@ def test_free_answers_as_waiting_does(anki, listens):  # noqa: F811
     anki.profile, anki.slow = "日本語", True
     assert not anki_session.free(URL, ON)
     anki.slow = False
+    anki.actions.clear()
     assert anki_session.free(URL, ON)
+    assert anki.actions == ["guiReviewActive", "requestPermission", "getActiveProfile"], "each once"
 
 
 def test_a_closed_anki_is_sent_no_request(anki, listens):  # noqa: F811

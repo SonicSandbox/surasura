@@ -158,6 +158,15 @@ def waiting(url, settings):
     if not on(settings):
         return None
     from app import anki_connect
+    why = _shut(url, settings)
+    if why is None and anki_connect.reviewing(url):
+        return REVIEWING
+    return why
+
+
+def _shut(url, settings):
+    """`waiting`'s reasons but the review: Anki closed, busy, or open on another profile; or None."""
+    from app import anki_connect
     state = look(url)
     if state == "closed":
         return CLOSED
@@ -187,8 +196,6 @@ def waiting(url, settings):
         return NO_PROFILE_YET
     if open_now != mine:
         return OTHER_PROFILE.format(mine, open_now)
-    if anki_connect.reviewing(url):
-        return REVIEWING
     return None
 
 
@@ -199,7 +206,8 @@ _AT_ONCE.set()
 def free(url, settings):
     """SOONER-CARDS: does `waiting` name nothing now? For a pause that waits on Anki and asks every few seconds: a closed
     Anki is told by its port (a request to one keeps Windows 1 to 2 s), a review or a busy Anki by the review's own
-    question; the rest is asked only past both."""
+    question (asked once: `waiting` waits a sync out for up to 20 s, and the pause must see the window close); the rest
+    is asked only past both."""
     from app import anki_connect
     if not anki_connect.listening(url):
         return False
@@ -208,7 +216,7 @@ def free(url, settings):
             return False
     except anki_connect.AnkiError:
         return False
-    return waiting(url, settings) is None
+    return _shut(url, settings) is None
 
 
 def _holds_your_decks(url, settings):

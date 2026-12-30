@@ -491,11 +491,13 @@ def test_a_sheet_read_from_its_file_is_the_drawn_one_pixel_for_pixel(qapp, dpr):
 
 
 def test_the_next_start_reads_the_sheet_and_draws_nothing(qapp, monkeypatch):
-    builds = []
+    builds, wrote, write = [], [], stones._write_sheet
     real = stones.build
     monkeypatch.setattr(stones, "build", lambda *key: builds.append(key) or real(*key))
+    monkeypatch.setattr(stones, "_write_sheet", lambda *a: wrote.append(write(*a)))
     assert stones.get(1.25, "M") is None
-    assert wait_until(lambda: any(n.endswith(".sheet") for n in _files()), timeout=10)    # drawn, shown, kept
+    assert wait_until(lambda: wrote, timeout=10) and wrote == [True]  # drawn, shown, kept (Windows shows a file's name
+    #                                                                   while it is swapped in, and refuses to open it)
     first = stones.get(1.25, "M")
     stones.clear()                                                    # the next start
     ready = []

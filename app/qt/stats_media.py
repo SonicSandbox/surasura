@@ -367,7 +367,12 @@ class MediaSection(Slab):
         return w
 
     def answer(self):
-        return plural(strings.STATS_ANSWER["media"], len(self.rows)).format(n=n(len(self.rows))) if self.rows else ""
+        return self.answer_from({"titles": self.rows})
+
+    @staticmethod
+    def answer_from(figures):
+        titles = len(figures.get("titles") or [])
+        return plural(strings.STATS_ANSWER["media"], titles).format(n=n(titles)) if titles else ""
 
     # --- the learner's picks ------------------------------------------------------------------------------------ #
     def _head(self, col):

@@ -455,3 +455,190 @@ def test_the_pictures_kept_stay_within_their_count_and_bytes_oldest_first_and_cl
     assert list(stones._PICTURES.values())[0][0] is lists[0] and len(stones._PICTURES) == 1
     stones.clear()
     assert stones._PICTURES == {} and stones._SEEN == {} and stones._picture_bytes[0] == 0
+
+
+# --- The sheet kept as a file (SOONER-WINDOW) ---------------------------------------------------------------------------- #
+# What a wrong answer would cost: a stone of an older drawing, or half a picture, shown beside a row for good; a start
+# that waits for a picture it has; a folder that grows by a sheet with every release.
+def _files():
+    folder = os.path.join(os.environ["SURASURA_TEST_ROOT"], "local", "stones")
+    return sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+
+
+def _same(a, b):
+    return (list(a.entries.items()) == list(b.entries.items()) and len(a.images) == len(b.images)
+            and all(x == y and x.format() == y.format() for x, y in zip(a.images, b.images)))
+
+
+@pytest.mark.parametrize("dpr", [1.0, 1.25, 1.5, 2.0])
+def test_a_sheet_read_from_its_file_is_the_drawn_one_pixel_for_pixel(qapp, dpr):
+    key = stones._key(dpr, "M")
+    drawn = stones.build(*key)
+    assert stones._read_sheet(key) is None                            # nothing kept yet
+    assert stones._write_sheet(key, drawn)
+    read = stones._read_sheet(key)
+    assert read.from_file and not drawn.from_file
+    assert _same(read, drawn)
+    assert (read.dpr, read.text_size, read.bytes) == (drawn.dpr, drawn.text_size, drawn.bytes)
+    a, b = (QImage(60, 60, QImage.Format.Format_ARGB32_Premultiplied) for _ in range(2))
+    for image, sheet in ((a, drawn), (b, read)):                      # ... and as a row blits it
+        image.fill(0)
+        p = QPainter(image)
+        sheet.draw(p, QPointF(30, 30), ("stone", "cut", "ruby", 2, "next"))
+        p.end()
+    assert a == b
+
+
+def test_the_next_start_reads_the_sheet_and_draws_nothing(qapp, monkeypatch):
+    builds = []
+    real = stones.build
+    monkeypatch.setattr(stones, "build", lambda *key: builds.append(key) or real(*key))
+    assert stones.get(1.25, "M") is None
+    assert wait_until(lambda: any(n.endswith(".sheet") for n in _files()), timeout=10)    # drawn, shown, kept
+    first = stones.get(1.25, "M")
+    stones.clear()                                                    # the next start
+    ready = []
+    assert stones.get(1.25, "M", ready=ready.append) is None          # (never read on the window's thread)
+    assert wait_until(lambda: ready, timeout=10)
+    assert builds == [(1.25, "M")]
+    assert ready[0].from_file and ready[0].thread_id != threading.get_ident()
+    assert _same(ready[0], first)
+
+
+@pytest.mark.parametrize("harm", ["empty", "cut short", "a pixel", "the table", "another file", "a folder"])
+def test_a_damaged_file_is_drawn_anew_and_mended(qapp, harm):
+    key = stones._key(1.0, "M")
+    drawn = stones.build(*key)
+    stones._write_sheet(key, drawn)
+    path = stones._sheet_path(key)
+    with open(path, "rb") as f:
+        data = bytearray(f.read())
+    if harm == "empty":
+        data = b""                                                    # a file a power cut left with no bytes
+    elif harm == "cut short":
+        data = data[:len(data) // 2]
+    elif harm == "a pixel":
+        data[-1000] ^= 1
+    elif harm == "the table":
+        data[len(stones.SHEET_MAGIC) + 40] ^= 1
+    elif harm == "another file":
+        data = "これは画像ではない".encode("utf-8") * 50
+    os.remove(path)
+    if harm == "a folder":
+        os.mkdir(path)
+    else:
+        with open(path, "wb") as f:
+            f.write(data)
+    assert stones._read_sheet(key) is None
+    ready = []
+    stones.get(*key, ready=ready.append)
+    assert wait_until(lambda: ready, timeout=10)
+    assert not ready[0].from_file and _same(ready[0], drawn)
+    if harm != "a folder":
+        assert wait_until(lambda: stones._read_sheet(key) is not None, timeout=10)     # the next start has it again
+
+
+def test_another_drawing_another_version_or_another_font_never_finds_the_old_picture(qapp, monkeypatch):
+    key = stones._key(1.0, "M")
+    stones._write_sheet(key, stones.build(*key))
+    first = stones._mark()
+
+    def changed(name, was, now):
+        """The mark with `was` -> `now` in the source of module `name`."""
+        with open(sys.modules[name].__file__, encoding="utf-8") as f:
+            source = f.read()
+        assert was in source
+        code = compile(source.replace(was, now, 1), name, "exec")
+        loader = type("Loader", (), {"get_code": staticmethod(lambda _name: code)})
+        with monkeypatch.context() as patched:
+            patched.setattr(sys.modules[name], "__spec__", type("Spec", (), {"loader": loader}))
+            patched.setattr(stones, "_MARK", [])
+            mark = stones._mark()
+            assert (stones._read_sheet(key) is None) == (mark != first)
+        return mark
+
+    assert changed("app.stone_shapes", "IMP = .7 ", "IMP = .71 ") != first             # the recipe
+    assert changed("app.theme", theme.GEM["ruby"][0], "#123456") != first              # a colour
+    assert changed("app.qt.stones", "drawEllipse", "drawRect") != first                # the painting
+    assert changed("app.qt.stones", "# --- Painting the display list", "# --- Painted") == first    # words alone
+    assert stones._mark() == first and stones._read_sheet(key) is not None
+    with monkeypatch.context() as patched:
+        patched.setattr("app.__version__", "9.9.9")
+        assert stones._read_sheet(key) is None
+    real = stones._count_path
+    with monkeypatch.context() as patched:                                              # the digits in another font
+        patched.setattr(stones, "_count_path", lambda text, x, y, size: real(text, x, y, size * 1.01))
+        patched.setattr(stones, "_MARK", [])
+        assert stones._mark() != first
+
+
+def test_the_mark_is_the_same_at_every_start():
+    """A set's order, and a string's hash, differ from one process to the next: the mark must not."""
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path.insert(0, sys.argv[1]); "
+            "from PyQt6.QtGui import QGuiApplication; a = QGuiApplication([]); from app.qt import stones; "
+            "print(stones._mark())")
+    marks = set()
+    for seed in ("1", "2"):
+        out = subprocess.run([sys.executable, "-c", code, ROOT], capture_output=True, text=True, timeout=60,
+                             env=dict(os.environ, PYTHONHASHSEED=seed))
+        marks.add(out.stdout.strip())
+    assert len(marks) == 1 and len(marks.pop()) == 16, out.stderr
+
+
+def test_old_files_go_and_two_windows_leave_each_others_alone(qapp, monkeypatch):
+    key = stones._key(1.0, "M")
+    sheet = stones.build(*key)
+    stones._write_sheet(key, sheet)
+    folder = os.path.dirname(stones._sheet_path(key))
+    ours = os.path.basename(stones._sheet_path(key))
+    old = ["stones-3.0.27-0123456789abcdef-1-M.sheet", f"stones-3.0.1-{stones._mark()}-1-M.sheet"]
+    for name in old + [ours + ".1.2.part", ours + ".3.4.part", "メモ.txt"]:
+        with open(os.path.join(folder, name), "wb") as f:
+            f.write(b"x")
+    long_ago = os.path.getmtime(stones._sheet_path(key)) - stones.PART_LEFT_S - 60
+    os.utime(os.path.join(folder, ours + ".1.2.part"), (long_ago, long_ago))
+    stones._write_sheet(key, sheet)
+    # another version's and another drawing's go, and a half file a crash left; one being written now stays
+    assert _files() == sorted([ours, ours + ".3.4.part", "メモ.txt"])
+    for n, dpr in enumerate((1.25, 1.5, 1.75, 2.0)):                  # a window carried over many screens
+        os.utime(stones._sheet_path(key), (long_ago, long_ago))
+        stones._write_sheet((dpr, "M"), sheet)
+    kept = [name for name in _files() if name.endswith(".sheet")]
+    assert len(kept) == stones.SHEETS_KEPT and ours not in kept       # the newest stay
+
+
+def test_two_windows_starting_at_once_both_get_a_whole_sheet(qapp):
+    key = stones._key(1.0, "M")
+    sheet = stones.build(*key)
+    wrong, stop = [], threading.Event()
+
+    def read():
+        while not stop.is_set():
+            got = stones._read_sheet(key)
+            if got is not None and not _same(got, sheet):
+                wrong.append(got)
+
+    readers = [threading.Thread(target=read) for _ in range(2)]
+    writers = [threading.Thread(target=lambda: [stones._write_sheet(key, sheet) for _ in range(15)]) for _ in range(2)]
+    for t in readers + writers:
+        t.start()
+    for t in writers:
+        t.join(30)
+    stop.set()
+    for t in readers:
+        t.join(30)
+    assert not wrong
+    stones._write_sheet(key, sheet)
+    assert _same(stones._read_sheet(key), sheet)
+    assert [n for n in _files() if n.endswith(".part")] == []
+
+
+def test_a_drive_that_takes_no_file_leaves_the_stones_drawn_as_ever(qapp, monkeypatch):
+    def full(*_a, **_k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(stones.os, "replace", full)
+    ready = []
+    stones.get(1.0, "M", ready=ready.append)
+    assert wait_until(lambda: ready, timeout=10)
+    assert not stones._write_sheet((1.0, "M"), ready[0])
+    assert [n for n in _files() if n.endswith(".sheet")] == []

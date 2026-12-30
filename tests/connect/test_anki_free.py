@@ -16,6 +16,7 @@ Real words (`FakeSteps`, ja and zh), a clock in place of the pause's sleep, Anki
 import socket
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -158,6 +159,17 @@ def test_a_sync_right_after_the_review_costs_seconds_too(tmp_path, ledger):
     steps = _steps(tmp_path, evening, blocked=lambda: next(doors, None))
     _run(steps, ledger, evening)
     assert evening.passes[:3] == [0, 25, 30] and _mined(steps) == [1]
+
+
+def test_the_tenth_review_of_an_evening_is_heard_as_the_first(tmp_path):
+    # why: the door's word stands only a few times in a row; each review seen starts that count again
+    early = 0
+    for _review in range(10):
+        answers = iter([False, True])
+        look = runner._AnkiFree(SimpleNamespace(anki_free=lambda: next(answers)), True, [], early)
+        assert not look() and look()
+        early = look.early
+    assert early < runner.EARLY_MAX
 
 
 @pytest.mark.parametrize("why", [runner.ON_BATTERY, runner.GENERATE_FIRST, runner.ANKI_MINER_OPEN])

@@ -380,6 +380,7 @@ NOT_AN_INSTALL = {
     ("app/manga_pages.py", "_stage"): "a manga volume and its pages: its copy's folder, gone after the read",
     ("app/token_index.py", "_digest"): "a JSON value's content",
     ("app/arrival_figures.py", "file_keys"): "New arrivals' files with their times, over the plan: no install",
+    ("app/qt/stones.py", "_mark"): "the drawing files' dates and sizes, Qt's version, a font's outlines: no path",
 }
 
 

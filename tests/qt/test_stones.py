@@ -507,7 +507,7 @@ def test_the_next_start_reads_the_sheet_and_draws_nothing(qapp, monkeypatch):
 
 
 @pytest.mark.parametrize("harm", ["empty", "cut short", "a pixel", "the table", "another file", "a folder"])
-def test_a_damaged_file_is_drawn_anew_and_mended(qapp, harm):
+def test_a_damaged_file_is_drawn_anew_and_mended(qapp, monkeypatch, harm):
     key = stones._key(1.0, "M")
     drawn = stones.build(*key)
     stones._write_sheet(key, drawn)
@@ -531,12 +531,14 @@ def test_a_damaged_file_is_drawn_anew_and_mended(qapp, harm):
         with open(path, "wb") as f:
             f.write(data)
     assert stones._read_sheet(key) is None
-    ready = []
+    ready, wrote, write = [], [], stones._write_sheet
+    monkeypatch.setattr(stones, "_write_sheet", lambda *a: wrote.append(write(*a)))
     stones.get(*key, ready=ready.append)
     assert wait_until(lambda: ready, timeout=10)
     assert not ready[0].from_file and _same(ready[0], drawn)
-    if harm != "a folder":
-        assert wait_until(lambda: stones._read_sheet(key) is not None, timeout=10)     # the next start has it again
+    assert wait_until(lambda: wrote, timeout=10)                      # (never by reading it: a file held open on
+    assert wrote == [harm != "a folder"]                              # Windows can't be swapped, and the write gives up)
+    assert (stones._read_sheet(key) is not None) == (harm != "a folder")     # the next start has it again
 
 
 def test_another_drawing_another_version_or_another_font_never_finds_the_old_picture(qapp, monkeypatch, tmp_path):

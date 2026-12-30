@@ -333,8 +333,13 @@ def test_a_reload_in_list_opens_at_the_word_he_was_on(tmp_path):
     url = "file:///" + path.replace("\\", "/")
     with Edge() as e:
         assert e.open(url, seconds=30), e.errors()
-        e.evaluate("""(async () => { const J = window.__J; let E = 0; while (J.page.ep(E).watched || J.page.ep(E).new < 8) E++;
-          J.go(E, 0); await J.loadEp(E); J.toggleList(); J.go(E, 6); await new Promise((r) => setTimeout(r, 500)); })()""")
+        # The page writes its place a moment after the move: reloaded once it can be read there, never after a fixed time
+        kept = e.evaluate("""(async () => { const J = window.__J; let E = 0; while (J.page.ep(E).watched || J.page.ep(E).new < 8) E++;
+          J.go(E, 0); await J.loadEp(E); J.toggleList(); J.go(E, 6);
+          const kept = () => JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith("surasura_journey_view_"))) || "{}");
+          for (const end = Date.now() + 30000; !(kept().list && kept().wi === 6) && Date.now() < end;) await new Promise((r) => setTimeout(r, 25));
+          return kept(); })()""")
+        assert kept.get("list") and kept.get("wi") == 6, kept
         assert e.open(url, seconds=30), e.errors()
         got = e.evaluate("""(async () => { await new Promise((r) => setTimeout(r, 200)); const J = window.__J, s = document.querySelector("#stage");
           const c = document.querySelector('.lc[data-k="6"]'); return { list: J.S.list, wi: J.S.wi, top: c ? c.getBoundingClientRect().top - s.getBoundingClientRect().top : null, h: s.clientHeight }; })()""")

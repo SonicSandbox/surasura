@@ -1024,11 +1024,17 @@ class UndoingWriter(FakeWriter):
 
 
 @pytest.mark.parametrize("how", ["toast", "ctrl_z"])
-def test_an_undo_while_an_import_lands_shows_at_once_not_behind_the_imports_next_view(world, how):
+def test_an_undo_while_an_import_lands_shows_at_once_not_behind_the_imports_next_view(world, how, monkeypatch):
     """A4A-6 / IK-4: with the window's reader (a burst of commits is a few views a second), a learner's Undo pressed
     just after an import's view waited for the burst's next view — up to a quarter second for their own command, the
     one thing that must feel instant. The Undo hands its write over as urgent, as every other command does: its view
-    comes at once (the toast's Undo and Ctrl+Z alike)."""
+    comes at once (the toast's Undo and Ctrl+Z alike).
+
+    Told apart by that wait, not by a quarter second's clock: a loaded PC stops for up to a second (tests/FLAKES.md).
+    Once the import's view stands, the burst's wait is made ten seconds: an Undo left behind it comes ten seconds late,
+    one handed over in milliseconds, a stop well between. The look the window asks for once an Undo has settled
+    (`_settled`) is put off: it builds at once, and would show an Undo left behind too. What an Undo costs in
+    milliseconds is not held here."""
     from tests.test_library_reader_storm import _arrival
     seed, win, writer = world(coalesce=True, writer=UndoingWriter)
     reader = win.services.library
@@ -1045,13 +1051,16 @@ def test_an_undo_while_an_import_lands_shows_at_once_not_behind_the_imports_next
     rows_, works = _arrival(seed, 2, "星空キャンプ部 外伝")
     seed.library.commit(items=rows_, works=works, order=True)        # an import's batch: its view built now ...
     assert wait_until(lambda: any(rows_[0]["id"] in a.item_ids for _t, v in views for a in v.arrivals), 3)
-    t0 = time.monotonic()                                           # ... so anything else now is held back
+    monkeypatch.setattr(library_reader, "COALESCE_S", 10.0)          # ... so anything else now is held back, this long
+    monkeypatch.setattr(library_reader, "URGENT_S", 10.0)            # (its urgency as long: a stop never outlasts it)
+    win.moves._settle.setInterval(30_000)                            # (the window's second look never stands in for it)
+    t0 = time.monotonic()
     if how == "toast":
         win.toasts.card.buttons[0].click()
     else:
         QTest.keyClick(win, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
     assert writer.undone
-    assert wait_until(lambda: any([r.key for r in v.rows] == before for _t, v in views), 3)
+    assert wait_until(lambda: any([r.key for r in v.rows] == before for _t, v in views), 20)
     shown = next(t for t, v in views if [r.key for r in v.rows] == before)
     assert shown - t0 < library_reader.COALESCE_S / 2, shown - t0
 

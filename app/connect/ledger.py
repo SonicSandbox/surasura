@@ -42,6 +42,7 @@ written again keeps it, a cleared reason clears it; a job inserted with a reason
 NULL (their wait shows no *since*). A Surasura before it ignores the column, and the trigger still runs harmlessly.
 """
 import datetime
+import functools
 import json
 import logging
 import os
@@ -586,6 +587,26 @@ def note_lines(ledger_path, ids, language="ja", strict=False):
         conn.close()
 
 
+def _read_only(read, db_path, none):
+    """`read(conn)` on the ledger opened read only; `none` when there's no ledger, None when it can't be read now."""
+    db_path = db_path or path()
+    if not os.path.isfile(db_path):
+        return none
+    from pathlib import Path
+    try:
+        conn = sqlite3.connect(Path(os.path.abspath(db_path)).as_uri() + "?mode=ro", uri=True, timeout=2.0,
+                               isolation_level=None)
+    except (sqlite3.Error, ValueError):
+        return None
+    try:
+        conn.execute("PRAGMA query_only=1")
+        return read(conn)
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+
+
 def used_lines(language, db_path=None, own=None):
     """ONE-LINE (Sonic, 2026-12-17: a line that gave a card is never another word's sentence, in any job): the lines
     the cards Connect made in `language` hold now, each `sentences.norm_line`d -> a frozenset, built once a job (one
@@ -597,22 +618,13 @@ def used_lines(language, db_path=None, own=None):
     ledger or it can't be read now (the pick's own per-job rule still holds). `Ledger.used_lines`: the same on an
     open ledger. `own` ((word, reading)): a swap's word — its own cards hold no line against it (ASK-MOVE-2: a line it
     was swapped away from, picked again; the swap's `avoid` keeps the others out)."""
-    db_path = db_path or path()
-    if not os.path.isfile(db_path):
-        return frozenset()
-    from pathlib import Path
-    try:
-        conn = sqlite3.connect(Path(os.path.abspath(db_path)).as_uri() + "?mode=ro", uri=True, timeout=2.0,
-                               isolation_level=None)
-    except (sqlite3.Error, ValueError):
-        return frozenset()
-    try:
-        conn.execute("PRAGMA query_only=1")
-        return _used_lines(conn, language, own)
-    except sqlite3.Error:
-        return frozenset()
-    finally:
-        conn.close()
+    return _read_only(lambda conn: _used_lines(conn, language, own), db_path, frozenset()) or frozenset()
+
+
+def held_lines(language, db_path=None):
+    """ASK-WHY 2: `used_lines` with whose card holds each -> {its `norm_line`: [the words, the oldest card's first]}, for
+    the journey page (`door_routes.held_route`); {} when there's no ledger, None when it can't be read now."""
+    return _read_only(lambda conn: _held_lines(conn, language), db_path, {})
 
 
 def _has(conn, table):
@@ -631,9 +643,20 @@ def _note(value):
 
 def _used_lines(conn, language, own=None):
     """`used_lines` on an open connection; raises its sqlite3.Error."""
+    return frozenset(_held_lines(conn, language, own))
+
+
+@functools.lru_cache(maxsize=1 << 15)
+def _normed(sentence):
+    """A card's sentence, `norm_line`d once a run: the page asks again at every return to it, and half the time went here."""
     from app.connect import sentences
+    return sentences.norm_line(sentence)
+
+
+def _held_lines(conn, language, own=None):
+    """`held_lines` on an open connection, `own`'s cards left out (`used_lines`); raises its sqlite3.Error."""
     if not _has(conn, "outcomes"):
-        return frozenset()
+        return {}
     gone = set()
     if _has(conn, "deleted"):
         gone.update(_note(n) for (n,) in conn.execute("SELECT note_id FROM deleted WHERE language = ?", (language,)))
@@ -650,15 +673,15 @@ def _used_lines(conn, language, own=None):
     for note, sentence, word in conn.execute(
             "SELECT o.note_id, o.sentence, o.word FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE j.language = ? AND "
             "o.outcome = 'made' AND o.note_id IS NOT NULL ORDER BY o.job_id, o.rowid", (language,)):
-        line[note] = None if own and word == own[0] else sentence       # (the note's newest made outcome last)
-    out = set()
-    for note, sentence in line.items():
+        line[note] = (None if own and word == own[0] else sentence, word)   # (the note's newest made outcome last)
+    out = {}
+    for note, (sentence, word) in line.items():
         if _note(note) in gone or not isinstance(sentence, str) or not sentence:
             continue
-        text = sentences.norm_line(sentence)
+        text = _normed(sentence)
         if len(text) >= 2:                  # (`same_line`'s two at least: an empty line is no line)
-            out.add(text)
-    return frozenset(out)
+            out.setdefault(text, []).append(word)
+    return out
 
 
 def timing_pick(ledger_path, language, item_id):

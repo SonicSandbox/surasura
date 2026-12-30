@@ -37,7 +37,7 @@ from app.qt import bridge, confirm, style
 from app.qt import press as qpress
 from app.qt import word_lists_strings as s
 from app.qt.windows import SecondaryWindow, say_in_bar, show
-from app.services import word_lists
+from app.services import window_idle, word_lists
 
 WORD = Qt.ItemDataRole.UserRole                           # a row's word, as the list holds it
 SOURCE = Qt.ItemDataRole.UserRole + 1                     # where it is held: "list" · "known" · "names" · "learning"
@@ -261,6 +261,7 @@ class WordListsWindow(SecondaryWindow):
         # `pending` and goes in the next write; `sent` is the write under way (one at a time); `batch` the last write
         # of many words, for its Undo: [(word, the row's mark it puts back)]
         self.pending, self.sent, self.batch = {}, None, None
+        self.asked = None                                 # `pending`'s number in `hand_marks` (`_hold`)
         self.writes = 0                                   # the mark writes made (a burst of presses: at most two)
         self._listing = 0                                 # a list write (Add, ✕) under way: marks wait for it
         self._places = {}                                 # {word: its place in `entries`}, made with the read
@@ -665,30 +666,44 @@ class WordListsWindow(SecondaryWindow):
         self._send()
         self._picked_changed()
 
+    def _marks_of(self, pending):
+        """What writes `pending`: a word made Still learning here goes back to its mark before (its ○: that word alone,
+        never its whole write); one Still learning from before is marked Known."""
+        return [(word, "learning" if after == "learning" else self.cleared.get(word, "known") if word in self.cleared
+                 else "known") for word, (after, _written) in pending.items()]
+
+    def _hold(self):
+        """The marks waiting, kept until they are written (`hand_marks`): a close in between loses none."""
+        services = getattr(self.shell, "services", None)
+        if services is not None:
+            self.asked = services.hand_marks.asked(self.language, self._marks_of(self.pending), instead=self.asked)
+
     def _send(self):
         """The marks waiting, written in one `mark_words` on a worker (the numbers follow once) — when no write is under
-        way; else they go when it answers. A word made Still learning here goes back to its mark before (its ○: that
-        word alone, never its whole write); one Still learning from before is marked Known."""
+        way; else they go when it answers."""
         services = getattr(self.shell, "services", None)
+        self._hold()
         if self.sent is not None or self._listing or not self.pending or services is None:
             return
         sent, self.pending = self.pending, {}
-        marks = [(word, "learning" if after == "learning" else self.cleared.get(word, "known") if word in self.cleared
-                  else "known") for word, (after, _written) in sent.items()]
+        asked, self.asked = self.asked, None
+        marks = self._marks_of(sent)
         language = self.language
         if self.gone:                                     # closed while they waited: written all the same, the bar says
             shell, spelled = self.shell, self.spelled     # what was done (nothing left to paint)
-            bridge.run_in_worker(services.mark_words, language, marks,
+            bridge.run_in_worker(services.mark_asked, asked, language, marks,
                                  then=lambda result: say_in_bar(shell, _marked_line(*_answer(result), sent, spelled)),
-                                 failed=lambda info: say_in_bar(shell, _marked_line(*_answer(info[0]), sent, spelled)))
+                                 failed=lambda info: say_in_bar(shell, _marked_line(*_answer(info[0]), sent, spelled)),
+                                 tier=window_idle.T1)
             return
         self.sent = sent
         self.writes += 1
         self.begin_write()
-        if qpress.run(None, "words:learning", services.mark_words, language, marks, win=self,
+        if qpress.run(None, "words:learning", services.mark_asked, asked, language, marks, win=self,
                       then=lambda result: self._marked(language, sent, result),
                       failed=lambda info: self._marked(language, sent, info[0])) is None:
-            self.sent, self.pending = None, {**sent, **self.pending}    # (nothing started: they go with the next)
+            self.sent, self.pending, self.asked = None, {**sent, **self.pending}, asked   # (nothing started: they go
+            #                                                                               with the next)
             self.end_write()
         self._writing()
 
@@ -1025,11 +1040,13 @@ class WordListsWindow(SecondaryWindow):
         words = self.loans_kept()
         if not words or services is None:
             return
-        language = self.language
+        language, marks = self.language, [(w, "known") for w in words]
+        asked = services.hand_marks.asked(language, marks)
         self.begin_write()
-        if qpress.run(self.loans_mark, "words:loans", services.mark_words, language, [(w, "known") for w in words],
+        if qpress.run(self.loans_mark, "words:loans", services.mark_asked, asked, language, marks,
                       win=self, then=lambda result: self._loans_marked(language, result),
                       failed=lambda info: self._loans_marked(language, info[0])) is None:
+            services.hand_marks.asked(language, (), instead=asked)     # (the press under way writes them)
             self.end_write()
 
     def _loans_marked(self, language, result):

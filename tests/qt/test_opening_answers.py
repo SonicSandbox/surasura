@@ -147,7 +147,7 @@ def test_a_kept_cards_in_anki_words_read_while_it_opens_show_what_they_are(peek,
         go.wait(5)
         asked.append(list(ws))
         return {words[2]: "learning"}
-    win.words.states = read
+    win.words.states = lambda ws: lambda: read(ws)
     QTest.mouseClick(lst.viewport(), Qt.MouseButton.LeftButton, pos=_new_part(lst, i)[1].center())
     card = win.words.card
     assert card.kept and motion.opening_of(card) is not None and not card.isVisible()
@@ -176,8 +176,8 @@ def test_a_mark_saved_while_its_card_opens_again_has_the_cards_words_asked_again
 
     def mark(pairs):
         go.wait(5)
-        return marks.mark(pairs)
-    win.words.mark, win.words.undo = mark, marks.undo
+        return marks.write(pairs)
+    win.words.mark, win.words.undo = lambda pairs: lambda: mark(pairs), marks.undo
     at = _new_part(lst, i)[1].center()
     QTest.mouseClick(lst.viewport(), Qt.MouseButton.LeftButton, pos=at)
     clock.advance(600)

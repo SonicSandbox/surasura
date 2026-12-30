@@ -115,7 +115,7 @@ class BackfillGuiTestCase(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         saver = mock.patch("app.settings_manager.save_settings",
-                           side_effect=lambda s: self.saved.update(s))
+                           side_effect=lambda s, **_kw: self.saved.update(s) or True)
         saver.start()
         self.addCleanup(saver.stop)
         # The library's data is there unless a test says otherwise (the sandbox has none).

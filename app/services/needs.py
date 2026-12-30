@@ -815,6 +815,7 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
         out.append(Entry(key=key, kind=FAILURE, title=title, lines=(),
                          actions=(GENERATE_ACTIONS if generate else ()) + ("open_logs", "save_logs"), unseen=unseen,
                          say="", data={"at": f.at, "text": f.text, "log": generate_log if generate else None}))
+    failed = {w["failed"]: w for w in ((connect or {}).get("swaps") or {}).get("waits") or () if w.get("failed")}
     for n in _one_per_cause((connect or {}).get("needs") or ()):
         kind = n.get("kind")
         title = n.get("paused" if connect.get("paused") else "lining") or n.get("say") or ""    # (*Line it up* pressed:
@@ -822,12 +823,16 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
         ids = n.get("need_ids") or (n["id"],)
         if len(ids) > 1:
             title = STRINGS["swaps_stopped"].format(n=f"{len(ids):,}", say=title)
-        out.append(Entry(key=f"connect:{n['id']}", kind=kind, title=title, lines=(),
+        lines, say = (), ""
+        if n["id"] in failed and kind == "mine-failed":
+            title, lines, say = _failed_swap(title, failed[n["id"]])
+        out.append(Entry(key=f"connect:{n['id']}", kind=kind, title=title, lines=lines,
                          actions=(() if n.get("lining") else CONNECT_ACTIONS.get(kind, ())) + ("dismiss",),
-                         unseen=not n.get("seen_at"), say="",
+                         unseen=not n.get("seen_at"), say=say,
                          data={"need_id": n["id"], "item_id": n.get("item"), "connect": True, "at": n.get("at"),
                                **({"need_ids": tuple(ids)} if len(ids) > 1 else {}),
                                **({"swap": True} if n.get("swap") and kind == "mine-failed" else {}),
+                               **({"wait": _swap_wait_key(failed[n["id"]])} if n["id"] in failed else {}),
                                **({"part": n["part"]} if n.get("part") is not None else {}),
                                **_episode_of(by_id, n.get("item")), **_update_version(kind)}))
     for gap in reversed((connect or {}).get("gaps") or ()):
@@ -2041,20 +2046,20 @@ def _swap_entries(connect, seen, answered=frozenset()):
                     "swapped_say_journey" if made.get("by") == _swap().BY_JOURNEY else "swapped_say"]
         out.append(Entry(key=key, kind=SWAPPED, title=title, lines=(), actions=actions, unseen=key not in seen,
                          say=say, data={"id": int(made["id"]), "word": made.get("word"), "why": why}))
-    waits = list(swaps.get("waits") or ())
+    waits = [w for w in swaps.get("waits") or () if not w.get("failed")    # NEEDS-LATE: a failed ⇄'s own card says it,
+             and _swap_wait_key(w) not in answered]                        # and that card put away puts its wait away
     if waits:
         # (one tried again on a press and answered no again: said again)
-        key = f"{SWAP_WAITS}:" + ",".join(f"{w['id']}@{w['no_at']}" if w.get("no_at") else str(w["id"]) for w in waits)
+        key = _swap_wait_key(*waits)
         if key not in answered:
             title = (STRINGS["swap_waits_title"].format(word=waits[0].get("word") or "") if len(waits) == 1 else
                      STRINGS["swap_waits_title_many"].format(n=len(waits)))
             lines = tuple(NeedLine(key=f"{SWAP_WAITS}:{w['id']}", text=STRINGS["swap_waits_line"].format(
                 word=w.get("word") or "", why=_swap_wait_why(w.get("why"))), item_id=None, label=w.get("word") or "",
                 number=None, rel_path=None, actions=()) for w in waits)      # NEEDS-FIX: each word, its own reason
-            how = {"never" if w.get("why") == "no_definition" else "line" if w.get("picked") else "other" for w in waits}
+            how = {_swap_wait_how(w) for w in waits}
             some = STRINGS["swap_waits_say_some"]
-            say = " ".join(some[k] for k in some if k in how) if len(how) > 1 else \
-                STRINGS[{"never": "swap_waits_say_never", "line": "swap_waits_say_line"}.get(*how, "swap_waits_say")]
+            say = " ".join(some[k] for k in some if k in how) if len(how) > 1 else STRINGS[SWAP_WAITS_SAY[(*how,)[0]]]
             out.append(Entry(key=key, kind=SWAP_WAITS, title=title, lines=lines, actions=("leave_swap_wait",),
                              unseen=key not in seen, say=say,
                              data={"words": [w.get("word") for w in waits]}))
@@ -2100,6 +2105,34 @@ def _swap_mend_entries(swaps, seen):
     return [Entry(key=key, kind=SWAP_MEND, title=title, lines=lines, actions=("swap_mend", "swap_mend_drop"),
                   unseen=key not in seen, say=STRINGS["swap_mend_say"],
                   data={"ids": [int(p["id"]) for p in pairs], "words": [p.get("word") for p in pairs]})]
+
+
+# what makes a waiting swap's card after all: nothing by itself, the learner's own sentence, or a new one
+SWAP_WAITS_SAY = {"never": "swap_waits_say_never", "line": "swap_waits_say_line", "other": "swap_waits_say"}
+
+
+def _swap_wait_key(*waits):
+    return f"{SWAP_WAITS}:" + ",".join(f"{w['id']}@{w['no_at']}" if w.get("no_at") else str(w["id"]) for w in waits)
+
+
+def _swap_wait_how(wait):
+    return "never" if wait.get("why") == "no_definition" else "line" if wait.get("picked") else "other"
+
+
+def _failed_swap(title, wait):
+    """NEEDS-LATE (one failed ⇄ is one card; PROVISIONAL): what a failed ⇄'s card says while its word waits (`wait`, the
+    record's `swaps.waits` entry with this need's id) -> (its title, its lines, its say): the failure's own title without
+    what is no longer so (*Another line is looked for next* once none was found; *tried again later* for a word with no
+    entry), the wait's reason unless the title says it (it was tried, no card came), and what makes the card after all."""
+    from app.connect import runner
+    why, how = wait.get("why"), _swap_wait_how(wait)
+    for after in ("other", "same") if how == "never" else ("other",):
+        title = title.removesuffix(" " + runner.SWAP_NEXT[after])
+    line = () if why in (_swap().TRIED, _swap().LINE_FAILED) else (NeedLine(
+        key=f"{SWAP_WAITS}:{wait['id']}", text=STRINGS["swap_waits_line"].format(
+            word=wait.get("word") or "", why=_swap_wait_why(why)), item_id=None, label=wait.get("word") or "", number=None,
+        rel_path=None, actions=()),)
+    return title, line, STRINGS[SWAP_WAITS_SAY[how]]
 
 
 def _swap_wait_why(why):

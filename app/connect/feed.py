@@ -31,6 +31,9 @@ Feed = namedtuple("Feed", "on mining items line state unseen updating")
 # stamp's last two parts (`miner_of`) — so a Feed moves when it does: the reader builds the rows' *Waits for Anki Miner*
 # again and *Needs you* gathers again (an update by hand, or *Update*'s, followed). None before any look
 Feed = namedtuple("Feed", Feed._fields + ("miner",), defaults=(None,))
+# `asks` (NEEDS-LATE): what Connect asks of the learner now (`asks_of`), so a question that comes alone, the line and
+# the rows as they were, still moves the Feed and *Needs you* gathers again. None before any look
+Feed = namedtuple("Feed", Feed._fields + ("asks",), defaults=(None, None))
 # `progress` / `doing` (laptop round 5 #23): a mining item's percent (0–99) and its step in words, else None
 # `stoppable` (laptop round 8 #47): True while the item's job can still be stopped (`actions.stop`: before its cards
 # are made, and not stopped already), else None
@@ -222,7 +225,17 @@ def build(record, language, now=None):
                                                      made=0, total=0))._replace(pressed=n)
     return Feed(on=True, mining=frozenset(mining), items=items, line=rec.get("line"), state=rec.get("state"),
                 unseen=rec.get("unseen") or 0, updating=bool(rec.get("updating")),
-                miner=miner_of((record or {}).get("stamp")))
+                miner=miner_of((record or {}).get("stamp")), asks=asks_of(rec))
+
+
+def asks_of(rec):
+    """NEEDS-LATE: every question *Needs you* reads from one language's record, to compare with the last look's — which
+    needs are open and their words, the swaps, the deleted cards, the tidies, the shelf's newest run, the newest gap, the
+    spoiler offer. Never when one was looked at, nor how far a line-up is (`NeedsYou._lining` follows that)."""
+    deleted, shelf = rec.get("deleted") or {}, rec.get("shelf") or {}
+    return ([(n.get("id"), n.get("kind"), n.get("say")) for n in rec.get("needs") or ()], rec.get("swaps"),
+            deleted.get("asked"), deleted.get("old"), rec.get("tidied"), rec.get("tidy_unsaved"),
+            (shelf.get("runs") or [None])[0], rec.get("gap"), rec.get("spoilers"))
 
 
 def listening_words(step, job, now=None):

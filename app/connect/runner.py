@@ -457,6 +457,13 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
     parked = {}                 # jobs waiting for the next start: never tried again this run (adversary P2.4-A #11)
                                 # — {job id: its ask when parked}; a newer ask tries it again (#42, review r42 #3)
     mining = None               # SORT-BAR: `kick.MINING`, held while a look works, never in the pause between looks
+    kicked = False              # NEEDS-LATE: a kick no offers look answered yet
+
+    def woken():
+        nonlocal kicked
+        woke = _woken(steps, ledger, parked)
+        kicked = kicked or bool(woke)
+        return woke
     try:
         while True:
             mining = _take_mining()
@@ -472,7 +479,8 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
                     break
                 continue
             summary["looks"] += 1
-            _woken(steps, ledger, parked)   # a kick before this look is answered by it: no extra look after (S19)
+            woken()                         # a kick before this look is answered by it: no extra look after (S19)
+            offers, kicked = kicked or (summary["looks"] - 1) % OFFER_EVERY == 0, False
             _copy_changed(ledger, parked)   # Michi-NT: a not-timed episode's subtitle fixed meanwhile
             outside = work = battery = unread = generate = False
             for lang in languages:
@@ -485,8 +493,9 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
                 if lang not in undos_looked:    # an undo a kill left half-way: finished whatever else runs (#5)
                     undos_looked.add(lang)
                     _finish_undos(steps, ledger, lang)
-                if (summary["looks"] - 1) % OFFER_EVERY == 0:     # Kura-AB3 A2 r2 B1: whatever the queue
-                    _add_audio_offers(steps, ledger, lang)          # (a book mined out has no job)
+                _answers_cut_off(ledger, lang)
+                if offers:                      # Kura-AB3 A2 r2 B1: whatever the queue (a book mined out has no job);
+                    _add_audio_offers(steps, ledger, lang)      # a kick's look too (an audiobook laid beside it since)
                 if not _open_jobs(ledger, lang, parked) and not _swap_due(ledger, lang):
                     _gone_look(steps, lang)     # nothing to mine: the deleted-cards look all the same (once a run)
                     continue                    # (SWAP-WHEN: a swap waiting is work, its job made in `_language`)
@@ -519,8 +528,11 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
                 # another episode: Michi-VF review B1) and let a parked job go: then one more pass, never an exit
                 # that leaves it parked for a start no one makes (a link puts nothing in the inbox). PRESS-WAIT: or left
                 # its ask in the inbox after the pass last read it — never read only by the next Connect, after the sync
-                if not (_woken(steps, ledger, parked) and any(_open_jobs(ledger, lang, parked) or _swap_due(ledger, lang)
-                                                              or _unread(steps, lang) for lang in languages)):
+                if not (woken() and any(_open_jobs(ledger, lang, parked) or _swap_due(ledger, lang)
+                                        or _unread(steps, lang) for lang in languages)):
+                    if kicked:                  # NEEDS-LATE: this run spent the kick: its audiobook asked about now
+                        for lang in languages:
+                            _add_audio_offers(steps, ledger, lang)
                     break
                 continue
             if not _window_open(steps):
@@ -534,7 +546,7 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
                 break
             if not _pause(LOOK_EVERY_S, sleep, cancel, lambda: steps.update_staged() or _start_over(steps)
                           or _plugged_in(steps, battery) or _generate_through(steps, generate)
-                          or _woken(steps, ledger, parked) or _replaced(steps) or not _window_open(steps)):
+                          or woken() or _replaced(steps) or not _window_open(steps)):
                 summary["stopped"] = "cancelled"
                 break
         return summary
@@ -1400,6 +1412,16 @@ def _finish_undos(steps, ledger, lang):
             pass
         except Exception as e:
             log.warning("Connect couldn't rename the cards' older tags; it tries again next run: %s", e)
+
+
+def _answers_cut_off(ledger, lang):
+    """Kyou-DW: a deleted card's answer the window's end cut off (`deleted.cut_off`), at every look: the window may close
+    and open again within one run. No Anki; one ledger read when there is none. Logged, never a reason to stop."""
+    try:
+        from app.connect import deleted
+        deleted.cut_off(lang, ledger)
+    except Exception:
+        log.exception("Connect couldn't settle an answer cut off half-way; it tries again at its next look")
 
 
 def _gone_look(steps, lang):

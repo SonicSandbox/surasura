@@ -400,7 +400,6 @@ PENDING = {
     ('app/qt/wizard.py', 'SetupWizard.read_watching', 'pool', 'run_in_worker', 'self.api.watching_rows'): (1, 'T1'),
     ('app/qt/wizard.py', 'SetupWizard.search_watching', 'pool', 'run_in_worker', 'self.api.watching_search'): (1, 'T1'),
     ('app/qt/wizard.py', 'WatchingPage.__init__', 'timer', 'QTimer', ''): (1, 'T1'),
-    ('app/qt/word_lists_window.py', 'WordListsWindow._send', 'pool', 'run_in_worker', 'services.mark_words'): (1, 'T1'),
     ('app/qt/word_lists_window.py', 'WordListsWindow.find', 'pool', 'run_in_worker', 'word_lists.find_words'): (1, 'T1'),
     ('app/qt/word_lists_window.py', 'WordListsWindow.read', 'pool', 'run_in_worker', '_read'): (1, 'T1'),
     ('app/qt/word_lists_window.py', 'WordListsWindow.read_loans', 'pool', 'run_in_worker', 'jlpt.read_loans'): (1, 'T1'),

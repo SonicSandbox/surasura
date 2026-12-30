@@ -972,6 +972,7 @@ PARTS = (
     ("install", "window_cache_*.json", "window_cache", MOVES, STAYS),
     ("install", "arrival_numbers_*.json", "window_cache", MOVES, STAYS),    # CLOSED-2: New arrivals' figures, kept
     ("install", "window_pending_*.json", "window_pending", MOVES, STAYS),
+    ("install", "window_marks_*.json*", "window_pending", MOVES, STAYS),   # MARKS-HOLD: ✓s not written at a close
     ("install", "needs_seen_*.json", "needs_seen", MOVES, STAYS),
     ("install", "covers", "covers", MOVES, STAYS),
     ("install", "journey", "journey_own_memo", MOVES, STAYS),   # JOURNEY-SPEED: the page's own-dictionary answers (own_dicts.Memo)

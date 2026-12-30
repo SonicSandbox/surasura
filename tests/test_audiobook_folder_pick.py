@@ -441,3 +441,37 @@ def test_an_audiobook_removed_before_comes_back_when_its_folder_is_picked_for_th
                         "other": []}
         assert item["tier"] != "arrivals"
         assert store.removed() == [], "nothing left to Put back: it is in"
+
+
+@pytest.mark.parametrize("language,title", (("ja", NEKO), ("zh", SAIYU)))
+def test_a_look_says_how_many_audiobooks_it_laid_beside_their_book_once(language, title):
+    """NEEDS-LATE: Connect is started for them (`shell._sources_looked`), so its question about a mined book comes in the
+    same sitting: the look that pairs one says so in its summary, the next look of the same folder doesn't."""
+    store, _epub_path = _book_in(language, title, "source")
+    store.close()
+    audio = os.path.join(_drive("audio"), title)
+    _audio_folder(audio, title, _fit(language))
+    looks = source_looks.SourceLooks(_Opener(language), language, kind=lambda _p: "local")
+    said = []
+    looks.on_result = lambda summary: said.append(summary["books_paired"])
+    try:
+        assert looks.add(audio, lambda _a: None) and looks.idle(30)
+        assert sum(said) == 1, said
+        with ls.open_store(language, *roots(language)) as store:
+            root = store.sources()[-1]["id"]
+        looks.look_at(root)
+        assert looks.idle(30)
+        assert sum(said) == 1 and len(said) > 1, said
+    finally:
+        looks.close()
+
+
+def test_an_audiobook_in_before_its_book_is_counted_when_the_book_comes():
+    """The other order: the audiobook alone first, weighed again when its book comes."""
+    store, _data = _empty("ja")
+    audio, books = os.path.join(_drive("audio"), NEKO), _drive("books")
+    _audio_folder(audio, NEKO, _fit("ja"))
+    with store:
+        assert _look(store, "ja", store.add_source(audio), full=True)["books_paired"] == 0
+        _epub(os.path.join(books, f"{NEKO}.epub"), NEKO, "ja")
+        assert _look(store, "ja", store.add_source(books), full=True)["books_paired"] == 1

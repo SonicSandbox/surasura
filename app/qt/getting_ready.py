@@ -27,7 +27,7 @@ under it; a chip whose own circle is paused says that in its tip, never *goes on
 """
 import time
 
-from PyQt6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QFontMetricsF, QPainter, QPen
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
@@ -40,6 +40,7 @@ from app.services import phase
 LOOK_MS = 500                   # the count read again (the indexer writes its line every 0.5 s)
 RATE_WINDOW_S = 15.0            # the rate is the files read over this many seconds
 READY_GUESS_AFTER_S = 15.0      # no time left told before this much of the count
+GAPS = tuple(n / 10 for n in range(10, 0, -1))      # NEEDS-LATE: the share of the slab's empty space kept (`_fit`)
 LIST_SHARE = 0.5                # the list's time after a re-read, as a share of the files' (measured 0.52–0.56)
 FILES, LIST = "files", "list"   # `gentle.FILES` / `gentle.LIST` (never imported here: the window's thread)
 
@@ -220,16 +221,14 @@ class GettingReady(QWidget):
         self.told = None                 # the last time left told (seconds): kept through a stall, never back to words
         px = frame._px
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(px(32), px(32), px(32), px(24))
         outer.addStretch(1)
         slab = QFrame(self)
         slab.setObjectName("readyslab")
         slab.setStyleSheet(f"QFrame#readyslab {{ background: {sc._c('slab').name()}; border: 1px solid "
                            f"{sc._c('line').name()}; border-radius: {px(12)}px; }}")
         slab.setMaximumWidth(round(theme.size("dialog", style.current()[1]) * 1.15))
-        box = QVBoxLayout(slab)
-        box.setContentsMargins(px(24), px(22), px(24), px(18))
-        box.setSpacing(px(10))
+        self.box = box = QVBoxLayout(slab)
+        self._spaces = []                # the taller gaps between its parts: (the spacer, its px)
         self.lead = frame.ActLead(None, slab, words=strings.READY_VERSION.format(version=version))
         box.addWidget(self.lead)
         head = QHBoxLayout()
@@ -244,10 +243,10 @@ class GettingReady(QWidget):
         head.addWidget(self.help)
         head.addStretch(1)
         box.addLayout(head)
-        box.addSpacing(px(8))
+        self._space(8)
         self.stones = Steps(slab)
         box.addWidget(self.stones)
-        box.addSpacing(px(4))
+        self._space(4)
         self.bar = Well(slab)
         box.addWidget(self.bar)
         self.words = QLabel(strings.READY_READING, slab)       # before the figures can be told, and the list's stage
@@ -264,13 +263,12 @@ class GettingReady(QWidget):
         self.figures.setObjectName("readyfigures")
         self.figures.setStyleSheet(f"QFrame#readyfigures {{ background: {sc._c('cut').name()}; border-radius: "
                                    f"{px(9)}px; }}")
-        cells = QHBoxLayout(self.figures)
-        cells.setContentsMargins(px(6), px(12), px(6), px(12))
+        self.cells = cells = QHBoxLayout(self.figures)
         self.percent, self.left = (self._figure(cells, caption) for caption in (strings.READY_PERCENT_CAP,
                                                                                  strings.READY_LEFT_CAP))
         self.figures.hide()
         box.addWidget(self.figures)
-        box.addSpacing(px(6))
+        self._space(6)
         box.addWidget(self._rule(slab))
         waits = QHBoxLayout()
         waits.setSpacing(px(6))
@@ -301,7 +299,49 @@ class GettingReady(QWidget):
         self.timer = QTimer(self)
         self.timer.setInterval(LOOK_MS)
         self.timer.timeout.connect(self.look)
+        self._fitted = None             # (its height, its slab's least) as the last fit left them
+        self._gaps(GAPS[0])
         self.show_stage(FILES)
+
+    def _space(self, height):
+        self.box.addSpacing(frame._px(height))
+        self._spaces.append((self.box.itemAt(self.box.count() - 1).spacerItem(), height))
+
+    def _gaps(self, share):
+        """The slab's empty space at `share` of its own."""
+        def px(v):
+            return round(frame._px(v) * share)
+        self.gaps = share
+        self.layout().setContentsMargins(frame._px(32), px(32), frame._px(32), px(24))
+        self.box.setContentsMargins(frame._px(24), px(22), frame._px(24), px(18))
+        self.box.setSpacing(px(10))
+        self.cells.setContentsMargins(frame._px(6), px(12), frame._px(6), px(12))
+        for spacer, height in self._spaces:
+            spacer.changeSize(0, px(height))
+        self.box.invalidate()
+
+    def _fit(self):
+        """NEEDS-LATE: in a window too low for all of it (the smallest one, *Resume* or the figures shown) the empty
+        space gives way, never its letters and stones: Qt would take the height from them. Its own fitting lays the
+        slab out again: that one finds the height and the parts it fitted, and ends there."""
+        if (self.height(), self.box.minimumSize().height()) == self._fitted:
+            return
+        was = self.gaps
+        for share in GAPS:
+            if share != self.gaps:
+                self._gaps(share)
+            margins = self.layout().contentsMargins()
+            if self.box.minimumSize().height() + 2 + margins.top() + margins.bottom() <= self.height():
+                break
+        self._fitted = (self.height(), self.box.minimumSize().height())
+        if self.gaps != was:
+            self.layout().invalidate()
+
+    def event(self, event):
+        """Its height, or what it shows, moved: its gaps with it."""
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest):
+            self._fit()
+        return super().event(event)
 
     def _figure(self, cells, caption):
         cell = QVBoxLayout()

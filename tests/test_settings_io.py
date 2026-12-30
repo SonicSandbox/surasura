@@ -227,7 +227,7 @@ def test_a_write_that_fails_leaves_the_file_as_it_was(ja, export_dir, monkeypatc
     path = _install(ja)
     old = _bytes(path)
 
-    def broken(_path, _data):
+    def broken(_path, _data, *_a, **_k):
         raise PermissionError(13, "held open")
     monkeypatch.setattr(settings_manager, "_write_atomically", broken)
     outcome = settings_io.apply(settings_io.read(out))

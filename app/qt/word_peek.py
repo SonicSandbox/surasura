@@ -822,11 +822,12 @@ class PeekHost(QObject):
         super().__init__(parent)
         self.card = WordPeek(parent)
         self.provider, self.view, self.tooltips, self.open_journey = provider, view, tooltips, open_journey
-        # Kotoba-K: `mark(marks)` / `undo()` write (a worker's: they block) and answer a `word_marks.Marked`; `say(line)`
-        # the bar's (a failure). Without them the card marks nothing (no ✓ / ⊘, no *I know all of these*).
+        # Kotoba-K: `mark(marks)` / `undo(undo_id)`, asked at the click on the window's thread (they touch no file), answer
+        # the write for the card's queue: called there, it blocks and answers a `word_marks.Marked`; `say(line)` the bar's
+        # (a failure). Without them the card marks nothing (no ✓ / ⊘, no *I know all of these*).
         self.mark, self.undo, self.say = mark, undo, say
-        # Mado-LT: `states(words)` (a worker's: `word_marks.states`) — what each In Anki word is now, read once a kept
-        # card; `toast(message, undo)` the window's toast (Still learning's line and its Undo).
+        # Mado-LT: `states(words)` (as `mark`: it answers the read, `word_marks.states`) — what each In Anki word is now,
+        # read once a kept card; `toast(message, undo)` the window's toast (Still learning's line and its Undo).
         self.states, self.toast = states, toast
         self._states_key = None                    # the kept card whose In Anki words were read
         self.card.tooltips = tooltips
@@ -932,7 +933,7 @@ class PeekHost(QObject):
             return
         self._states_key = key
         words = [a.word for a in card.anki]
-        self._write(self.states, (words,), lambda answer: self.card.set_anki_states(answer)
+        self._write(self.states(words), lambda answer: self.card.set_anki_states(answer)
                     if isinstance(answer, dict) and self._here(key) else None)
 
     def _show_now(self):
@@ -982,10 +983,10 @@ class PeekHost(QObject):
             self.card.card.anki, tuple) else set()
         # Mado-LT: an In Anki word made known again on the card is its loop mark cleared (known through Anki again)
         write = [(w, None if m == "known" and w in anki else m) for w, m in sent.items()]
-        self._write(self.mark, (write,), lambda answer: self._marked(answer, key, sent, before))
+        self._write(self.mark(write), lambda answer: self._marked(answer, key, sent, before))
 
-    def _write(self, fn, args, then):
-        """`fn(*args)` on the card's one write queue — the writes land in the order they were clicked (a review's
+    def _write(self, write, then):
+        """`write()` on the card's one write queue — the writes land in the order they were clicked (a review's
         finding: two clicks on a worker pool could race for the lock, a ✓ then its clear landing Known) — and
         `then(result or the error's words)` on the window's thread."""
         if self._writes is None:
@@ -996,7 +997,7 @@ class PeekHost(QObject):
 
         def job():
             try:
-                answer = fn(*args)
+                answer = write()
             except Exception as e:                  # (said in the bar; the queue goes on)
                 answer = str(e) or e.__class__.__name__
             relay.wrote.emit(then, answer)
@@ -1052,7 +1053,7 @@ class PeekHost(QObject):
             if self._here(key) and result.done:            # (an id no longer held undoes nothing: shown as it is)
                 self.card.set_marks({w: before.get(w) for w in self._still({w: "learning" for w in words})})
                 self._again()
-        self._write(self.undo, (undo_id,), then)
+        self._write(self.undo(undo_id), then)
 
     def _all_known(self, _checked=False):
         """*I know all of these*: the title's every unmarked *New here* word known, in one write; then the button is
@@ -1066,7 +1067,7 @@ class PeekHost(QObject):
             words, undo_id = list(card.all_done), card.all_undo_id
             p = press.begin(card.all_known, "words:undo-all", win=win)
             if p is not None:
-                self._write(self.undo, (undo_id,), lambda result, w=words: self._all_undone(result, w, key, p, win))
+                self._write(self.undo(undo_id), lambda result, w=words: self._all_undone(result, w, key, p, win))
             return
         words = [w.word for w in card.card.new if card.marked.get(w.word) is None]
         if not words:
@@ -1075,7 +1076,7 @@ class PeekHost(QObject):
         if p is None:
             return
         card.set_marks({w: "known" for w in words})
-        self._write(self.mark, ([(w, "known") for w in words],),
+        self._write(self.mark([(w, "known") for w in words]),
                     lambda result, w=words: self._all_marked(result, w, key, p, win))
 
     def _all_marked(self, result, words, key, p, win):

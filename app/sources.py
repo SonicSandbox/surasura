@@ -241,8 +241,8 @@ def _store_key(store):
 
 def _result(**values):
     out = {"reachable": True, "gone": False, "found": 0, "shows": 0, "added": 0, "attached": 0, "skipped": 0,
-           "short": 0, "waiting": 0, "recopied": 0, "restored": 0, "paired": 0, "switched": 0, "stopped": False,
-           "busy": False, "ids": [], "switched_works": []}
+           "short": 0, "waiting": 0, "recopied": 0, "restored": 0, "paired": 0, "books_paired": 0, "switched": 0,
+           "stopped": False, "busy": False, "ids": [], "switched_works": []}
     out.update(values)
     return out
 
@@ -1882,6 +1882,7 @@ class _Look:
             self.out["found"] += 1
             batch.append(f)
         self._commit(batch)
+        self.out["books_paired"] += sum(bool(f["audiobook"].get("book")) for f in batch)
         for same, _k, ab, _old in grown:                     # its records say what it holds now (Connect's list)
             fields = {x: v for x, v in audiobooks.record(ab).items() if x not in ("book", "ask")}
             self.store.pair_audiobook(same, fields=fields)
@@ -1894,6 +1895,7 @@ class _Look:
                 continue                                     # (Kura-AB5: its removed book's pair kept for Put back)
             if (said["book"], said["ask"]) != (rec.get("book"), rec.get("ask")):
                 self.store.pair_audiobook(item_id, book=said["book"], ask=said["ask"])
+                self.out["books_paired"] += bool(said["book"])
         if stale and (rule or self.store.meta().get(ls.AUDIOBOOKS_STALE) == "1"):
             self.store.audiobooks_weighed(pair_rule=rule)
         self._transcripts(due)

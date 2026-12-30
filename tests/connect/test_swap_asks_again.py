@@ -428,3 +428,100 @@ def test_try_again_of_a_failed_episode_or_a_line_of_another_language_is_no_swaps
     _run(steps, ledger, "ja")
     _run(steps, ledger, "ja")
     assert _lines(ledger, "ja") == [other], "an episode's own failed line stays: its words are still to make"
+
+
+# --- NEEDS-LATE: one failed ⇄ is one card ---------------------------------------------------------------------------- #
+def _cards(lang, answered=frozenset()):
+    """The cards *Needs you* shows of Connect's record as its status reads it now."""
+    from app.connect import status
+    return needs.entries(None, connect=status.read([lang])["languages"][lang], cards_on=True, answered=answered)
+
+
+@LANGS
+def test_a_failed_swap_is_one_card_that_says_whats_true_with_try_again(ledger, tmp_path, lang):  # noqa: F811
+    """Why (WALK-23, R2): the failure's card said *It is tried again later* and, below it, a second card said *No new
+    card for 「…」 yet*, each with half of what holds; ✕ on one left the other."""
+    _steps_, _item, word, ask, need = _failed(ledger, tmp_path, lang)
+    [card] = _cards(lang)
+    assert card.data["need_id"] == need and card.actions == ("try_again", "open_logs", "dismiss") and card.data["swap"]
+    assert f"「{word}」" in card.title and card.title.endswith(runner.SWAP_NEXT["same"]), "a picked line: tried again, true"
+    assert card.say == needs.STRINGS["swap_waits_say_line"] and card.lines == (), "and what else he can do"
+    from app.connect import status
+    status.dismiss(need)
+    assert _cards(lang) == [], "✕ takes the failure off, never a second card in its place"
+    # its own line over (a new try ended without a card for another reason): the waiting card says why, as before
+    ledger.conn.execute("UPDATE needs SET fixed_at = at")
+    swap._set(ledger, ask, why=swap.LINE_GONE)
+    [card] = _cards(lang)
+    assert card.kind == needs.SWAP_WAITS and word in card.title
+
+
+@LANGS
+def test_a_failed_swap_whose_next_line_never_came_no_longer_says_one_is_looked_for(ledger, tmp_path, lang):  # noqa: F811
+    """A flag's ⇄: *Another line is looked for next* is over once none was found — the card says why, and what helps."""
+    from app.connect import sentences
+    _steps_, item, word, ask, need = _failed(ledger, tmp_path, lang)
+    swap._set(ledger, ask, by="flag", line_id=None, page_line=None, why=sentences.ONE_LINE)
+    ledger.conn.execute("UPDATE needs SET say = replace(say, ?, ?)", (runner.SWAP_NEXT["same"], runner.SWAP_NEXT["other"]))
+    [card] = _cards(lang)
+    assert runner.SWAP_NEXT["other"] not in card.title and card.title.endswith("tried twice.")
+    assert [ln.text for ln in card.lines] == [needs.STRINGS["swap_waits_line"].format(
+        word=word, why=needs.STRINGS["swap_why"][sentences.ONE_LINE])]
+    assert card.say == needs.STRINGS["swap_waits_say"]
+    swap._set(ledger, ask, why=swap.NO_DEFINITION)                      # no line helps a word with no entry
+    [card] = _cards(lang)
+    assert card.say == needs.STRINGS["swap_waits_say_never"] and "again later" not in card.title
+
+
+@LANGS
+def test_another_words_wait_keeps_its_own_card_beside_the_failed_one(ledger, tmp_path, lang):  # noqa: F811
+    _steps_, _item, _word, _ask, need = _failed(ledger, tmp_path, lang)
+    now = swap._now()
+    ledger.conn.execute("INSERT INTO swaps (language, word, reading, by, state, why, at, updated_at) VALUES "
+                        "(?, '学生', '', 'flag', ?, ?, ?, ?)", (lang, swap.WAITS, swap.TRIED, now, now))
+    failed, waiting = sorted(_cards(lang), key=lambda c: c.kind)
+    assert failed.data["need_id"] == need and waiting.kind == needs.SWAP_WAITS and waiting.data["words"] == ["学生"]
+
+
+@LANGS
+def test_a_waiting_word_stands_on_its_newest_failure_and_never_behind_a_refusal_that_says_another_thing(ledger, tmp_path, lang):  # noqa: F811,E501
+    """Anki's refusal of the word, from before, still stands: this ask's failure is the newer one, and a wait with a
+    reason the refusal doesn't give keeps its own card."""
+    from app.connect import sentences
+    _steps_, _item, _word, ask, need = _failed(ledger, tmp_path, lang)
+    ledger.conn.execute("UPDATE needs SET kind = ? WHERE id = ?", (runner.MINE_REFUSED, need))
+    swap._set(ledger, ask, why=swap.TRIED)
+    assert status_wait(ledger, lang)["failed"] == need and len(_cards(lang)) == 1       # it says it: one card
+    swap._set(ledger, ask, why=sentences.ONE_LINE)
+    assert "failed" not in status_wait(ledger, lang)
+    assert sorted(c.kind for c in _cards(lang)) == sorted([runner.MINE_REFUSED, needs.SWAP_WAITS])
+    cols = [r[1] for r in ledger.conn.execute("PRAGMA table_info(needs)") if r[1] != "id"]
+    ledger.conn.execute(f"INSERT INTO needs ({', '.join(cols)}) SELECT "
+                        f"{', '.join(chr(39) + 'mine-failed' + chr(39) if c == 'kind' else c for c in cols)} FROM needs WHERE id = ?",
+                        (need,))
+    newer = ledger.conn.execute("SELECT MAX(id) FROM needs").fetchone()[0]
+    swap._set(ledger, ask, why=swap.TRIED)                              # (either card could say it: the newest)
+    assert status_wait(ledger, lang)["failed"] == newer
+
+
+def status_wait(ledger, lang):
+    [wait] = swap.status_of(ledger.conn, lang)["waits"]
+    return wait
+
+
+@LANGS
+def test_a_failed_swaps_card_put_away_never_comes_back_as_its_wait(ledger, tmp_path, lang):  # noqa: F811
+    """Its line closes once the episode's own cards are made, and the word still waits: put away with the card that
+    spoke for it, it isn't said again. Another word's wait is."""
+    _steps_, _item, _word, _ask, need = _failed(ledger, tmp_path, lang)
+    [card] = _cards(lang)
+    ledger.conn.execute("UPDATE needs SET fixed_at = ? WHERE id = ?", (swap._now(), need))
+    [waits] = _cards(lang)
+    assert waits.kind == needs.SWAP_WAITS and card.data["wait"] == waits.key
+    left = frozenset([card.data["wait"]])
+    assert _cards(lang, left) == []
+    now = swap._now()
+    ledger.conn.execute("INSERT INTO swaps (language, word, reading, by, state, why, at, updated_at) VALUES "
+                        "(?, '学生', '', 'flag', ?, ?, ?, ?)", (lang, swap.WAITS, swap.TRIED, now, now))
+    [other] = _cards(lang, left)
+    assert other.data["words"] == ["学生"]

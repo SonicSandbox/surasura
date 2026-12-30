@@ -44,9 +44,10 @@ def _middle(bars, name):
 # --- 1: the tile's levels ---------------------------------------------------------------------------------------- #
 @pytest.mark.parametrize("name", ["N5", "N1"])
 def test_a_level_pressed_on_the_tile_opens_the_section_at_it_and_the_tile_keeps_its_own(page, name):
-    bars, section = page.board.c_levels, page.sections["jlpt"]
+    bars = page.board.c_levels
     lit = bars.lit
     QTest.mouseClick(bars, Qt.MouseButton.LeftButton, pos=_middle(bars, name))
+    section = page.sections["jlpt"]                       # (made by the press)
     assert page.open_key == "jlpt" and section.isVisible()
     assert section.level == section.bars.lit == name and name in section.question.text()
     page.close_section()

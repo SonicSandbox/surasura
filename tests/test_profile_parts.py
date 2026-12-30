@@ -50,6 +50,7 @@ CALL_SITES = {
     "app/profile_reset.py": 1,
     "app/qt/settings_walk.py": 1,     # S4: the route's progress (settings_route.json)
     "app/qt/shell.py": 1,
+    "app/qt/stones.py": 1,                      # SOONER-WINDOW: stones/ (local data, PARTS)
     "app/replan_preview.py": 1,
     "app/report.py": 2,
     "app/scrub.py": 3,

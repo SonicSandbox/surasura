@@ -136,6 +136,8 @@ def test_the_page_paints_the_bank_at_once_then_redraws_only_what_changed(qapp, t
     stats.bank("ja", banked)
     page = stats_page.StatsPage(None, "ja")
     assert page.figures == banked and page.draws == 1           # drawn before any read came back
+    for key in stats_page.SECTIONS:
+        page.open_section(key)
     before = dict(page.drawn)
     page._show("ja", page.reads, dict(banked, piyo_keeping=False))     # only Piyo's figures moved
     moved = {k for k in page.drawn if page.drawn[k] != before.get(k)}

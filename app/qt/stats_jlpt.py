@@ -1033,7 +1033,11 @@ class JlptSection(parts.Slab):
 
     # --- the figures ------------------------------------------------------------------------------------------ #
     def answer(self):
-        head = jlpt_headline(self.levels)
+        return self.answer_from({"jlpt": self.levels})
+
+    @staticmethod
+    def answer_from(figures):
+        head = jlpt_headline(figures.get("jlpt") or [])
         return strings.STATS_ANSWER["jlpt"].format(level=head[0][0], pct=int(head[1] * 100)) if head else ""
 
     def show_figures(self, figures):

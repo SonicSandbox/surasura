@@ -8,6 +8,10 @@ tab that blocks the window while it reads; a tile that points at a section that 
 (tests/test_services_stats.py); here, what the tab draws of them. The bank (paint the last figures at once) has its
 own tests (test_stats_round3.py): here it is stubbed, so no test paints another test's banked figures.
 """
+import os
+import subprocess
+import sys
+
 import pytest
 
 pytest.importorskip("PyQt6")
@@ -163,13 +167,18 @@ def test_the_tab_is_built_the_first_time_it_shows_and_draws_how_far(main, monkey
     assert board.a_count.text() == "1,234" and board.a_hours.text() == strings.STATS_IMMERSED_VALUE.format(h=12.5)
     assert board.a_quiet.text() == strings.STATS_QUIET_LINE.format(pct=86, v="1.2 M")
     assert board.chart.months == FIGURES["known"]["months"] and board.chart.hours == {"2026-11": 10.0, "2026-12": 2.5}
-    overview = page.overview
+    overview = page.sections["overview"]
     assert overview.count.text() == "1,234"
     assert overview.count_caption.text() == strings.STATS_KNOWN_COUNT + " · " + strings.STATS_GAIN.format(n="54")
     assert _texts(overview.readout.cells) == ["87 %", "≈ 12.5 h", "57"]
     assert overview.chart.months == FIGURES["known"]["months"] and overview.chart.marks == FIGURES["milestones"]
     assert overview.span.text() == strings.STATS_SPAN.format(first="Oct 2026", last="Dec 2026")
-    assert page.drawn["words"] == 2 and page.drawn["media"] == 1, "W4's own read redraws Words & cards alone"
+    assert page.drawn == {}, "no section is made or drawn before it is opened"
+    for key in ("words", "media"):
+        page.open_section(key)
+    page.close_section()
+    page._show(page.language, page.reads, dict(page.figures, needed=[]))
+    assert page.drawn == {"words": 1}, "W4's own figures redraw Words & cards alone"
     found, _walked = problems(page)
     assert found == []
     main.show_tab("current")
@@ -210,7 +219,7 @@ def test_a_month_on_the_chart_names_its_words_and_its_gain(main, monkeypatch):
     # why: the chart's only words are its tooltips; a wrong month or gain there is the learner's wrong figure
     _answer(monkeypatch)
     page = _show(main)
-    chart = page.overview.chart
+    chart = page.sections["overview"].chart
     chart.resize(300, 220)
     assert chart.index_at(0) == 0 and chart.index_at(299) == 2 and chart.index_at(150) == 1
     assert chart.tip(0) == strings.STATS_CHART_TIP.format(month="Oct 2026", n="1,100")
@@ -237,7 +246,7 @@ def test_with_nothing_read_yet_every_tile_says_so_and_piyo_tells_not_used_from_n
     assert [parts[k][2].text() for k in ("media", "hours", "words", "piyo")] == [
         strings.STATS_TILE_EMPTY, strings.STATS_TILE_EMPTY, strings.STATS_TILE_NO_CARDS, strings.STATS_TILE_NO_PIYO]
     assert board.road.latest.full == strings.ACH_FIRST_NEXT
-    overview = page.overview
+    overview = page.sections["overview"]
     assert overview.chart.isHidden() and overview.empty.isVisibleTo(overview)
     media = page.sections["media"]
     assert media.empty.text() == strings.STATS_NO_TITLES and media.empty.isVisibleTo(media)
@@ -662,3 +671,125 @@ def test_a_tile_opens_its_section_under_the_rail_and_esc_back_and_close_give_the
         way.click()
         assert page.open_key is None and page.board.isVisible()
     assert problems(page)[0] == [], "every tile and rail button tipped and connected"
+
+
+# --- A section made when it is first opened (SOONER-WINDOW) ---------------------------------------------------------- #
+# What a wrong answer would cost: a tile or a rail entry whose figure isn't its section's; a section that opens empty, or
+# with the figures of a moment ago; a cover pressed that opens Titles at another one; a ✓ taken back by an older read.
+LEVELS = [["N5", 684, 612, 40, 12, 20, 0], ["N4", 640, 402, 120, 60, 58, 0], ["N3", 1740, 498, 700, 300, 242, 0]]
+
+
+@pytest.mark.parametrize("figures, language", [(FIGURES, "ja"), (FIGURES_ZH, "zh"), (EMPTY, "ja"), (EMPTY, "zh")])
+def test_the_board_opens_with_no_section_made_and_says_what_each_section_will(main, monkeypatch, figures, language):
+    _answer(monkeypatch, figures)
+    monkeypatch.setattr(stats, "jlpt_levels", lambda lang, *a, **k: LEVELS if lang == "ja" and figures is FIGURES else [])
+    main.show_tab("stats")
+    page = main.stats_page
+    page.set_language(language)
+    _settle(page)
+    assert dict(page.sections) == {}, "the board alone"
+    keys = [key for key in stats_page.SECTIONS if key != "jlpt" or language == "ja"]
+    before = {key: page.answer_of(key) for key in keys}
+    assert dict(page.sections) == {}, "asking for a figure makes no section"
+    assert bool(before["overview"]) == (figures is not EMPTY)
+    for n, key in enumerate(keys, 1):
+        page.open_section(key)
+        assert len(page.sections) == n and page.sections[key].isVisible()
+        assert page.answer_of(key) == before[key], key
+        assert [k for k, slab in page.sections.items() if slab.isVisible()] == [key]
+    page.close_section()
+    assert not any(slab.isVisible() for slab in page.sections.values()) and page.board.isVisible()
+    made = dict(page.sections)
+    page.open_section(keys[0])
+    assert dict(page.sections) == made, "made once"
+
+
+def test_a_section_opened_after_a_change_shows_the_newest_figures(main, monkeypatch):
+    _answer(monkeypatch)
+    page = _show(main)
+    page._show(page.language, page.reads, dict(page.figures, titles=page.figures["titles"][:1]))
+    page.open_section("media")
+    assert len(page.sections["media"].rows) == 1
+    page.set_language("zh")                                       # (its read is still on its way)
+    page.open_section("words")
+    assert page.answer_of("words") == "" and page.answer_of("media") == "", "never the language just left"
+    _settle(page)
+    assert page.sections["words"].figures == page.figures
+
+
+@pytest.mark.parametrize("n", [0, 2])                             # (two of Current: the board shows no other)
+def test_a_title_pressed_on_the_board_opens_titles_at_it_when_titles_was_never_opened(main, monkeypatch, n):
+    _answer(monkeypatch)
+    page = _show(main)
+    title = page.figures["titles"][n]
+    page.board.c_covers.opened.emit(title["key"])
+    media = page.sections["media"]
+    assert page.open_key == "media" and media.isVisible()
+    from PyQt6.QtCore import Qt
+    assert media.table.currentItem().data(0, Qt.ItemDataRole.UserRole) == title["key"]
+
+
+def test_a_mark_in_a_section_made_while_a_read_was_out_stands_over_that_read(main, monkeypatch):
+    # why: the read began before JLPT was ever opened; the ✓ made since is in the page's figures, not in the read's
+    _answer(monkeypatch)
+    monkeypatch.setattr(stats, "jlpt_levels", lambda *a, **k: LEVELS)
+    page = _show(main)
+    writes = page._jlpt_writes()                                  # as `_read_needed` takes it, the section not made
+    assert writes == 0 and "jlpt" not in page.sections
+    page.open_section("jlpt")
+    moved = [[*LEVELS[0][:2], LEVELS[0][2] + 1, *LEVELS[0][3:]], *LEVELS[1:]]
+    page.sections["jlpt"].writes += 1                             # (a ✓ there, as `_mark` counts and tells it)
+    page.levels_marked(moved)
+    page._needed_back(page.language, page.reads, [], LEVELS, writes=writes)
+    assert page.figures["jlpt"] == moved
+
+
+@pytest.mark.parametrize("size", ["S", "L"])
+def test_a_section_first_opened_after_the_text_size_changed_is_as_one_made_at_that_size(main, monkeypatch, size):
+    _answer(monkeypatch)
+    page = _show(main)
+    try:
+        main.set_look(size)
+        assert dict(page.sections) == {}
+        fresh = StatsPage(None, page.language)
+        fresh.figures = page.figures
+        for key in ("overview", "achievements", "media", "hours", "words", "piyo"):
+            page.open_section(key)
+            page.sections[key].ensurePolished()
+            assert page.sections[key].layout().contentsMargins() == fresh.sections[key].layout().contentsMargins(), key
+            assert page.sections[key].body.spacing() == fresh.sections[key].body.spacing(), key
+        main.set_look("M")                                        # ... and it follows the next change as every one does
+        assert page.sections["media"].body.spacing() == StatsPage(None, page.language).sections["media"].body.spacing()
+    finally:
+        main.set_look("M")
+
+
+def test_the_bird_never_outlives_its_page(tmp_path):
+    """Why: a page can now be freed for good, and the bird's timer called into it once it was gone: the program ended
+    (0xC0000005). A process of its own: a red here would end the whole run."""
+    code = """
+import os, sys, time
+sys.path.insert(0, sys.argv[1])
+from PyQt6.QtWidgets import QApplication, QWidget
+app = QApplication([])
+from app.qt import stats_road, style
+style.apply(app, "night", "M", "ja")
+def run(seconds):
+    end = time.perf_counter() + seconds
+    while time.perf_counter() < end:
+        app.processEvents()
+for _ in range(30):
+    top = QWidget()
+    top.kept = [top, stats_road.bird(40, top)]
+    top.show()
+    app.processEvents()
+    top.kept[1].rest.start(150)
+    run(.02)
+run(.5)
+print("alive", flush=True)
+os._exit(0)
+"""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    out = subprocess.run([sys.executable, "-c", code, root], capture_output=True, text=True, timeout=60,
+                         env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
+    assert "alive" in out.stdout, (out.returncode, out.stderr[-800:])

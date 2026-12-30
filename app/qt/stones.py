@@ -17,18 +17,23 @@ the shell asks for its sheet then, S1), and its rows paint stoneless meanwhile. 
 - pre-studied's add (J-STONES): one per single (its sheen and sparkle, on the stone's own anchor), one per cut group and
   ore picture (the sparkle at its shoulder), and the sparkle alone — blitted over the stone, never instead of it.
 The pictures themselves (their display lists, Qt-free) are `app/stone_shapes.py`'s; this file paints and holds them.
+**Kept as a file** (SOONER-WINDOW): a sheet drawn once is read back at the next starts (`_read_sheet`, `_write_sheet`).
 A stone is then a blit (`Sheet.draw`), never drawn per frame. Each picture keeps its anchor — the point that sits on the
 string's hairline (the kit's origin; a single stone's vertical centre is its own box's, so every stone sits on one line).
 
 **Budget:** ≤ `BUDGET_BYTES` over every sheet held (width × height × 4); the oldest goes first when a new one lands.
 `QImage` and a painter on it are fine off the GUI thread; a `QPixmap` is not, so the sheet stays a `QImage`.
 """
+import hashlib
+import json
 import math
+import os
+import sys
 import threading
 import time
 from collections import OrderedDict
 
-from PyQt6.QtCore import QObject, QPointF, QRectF, QSizeF, Qt, pyqtSignal
+from PyQt6.QtCore import QObject, QPointF, QRectF, QSizeF, Qt, pyqtSignal, qVersion
 from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QPolygonF, QTransform
 
 from app import theme
@@ -191,12 +196,13 @@ def _keep(key, ops, sx, sy, antialiased):
 class Sheet:
     """Every picture at one (device-pixel ratio, text size), packed into `images` (QImage atlases)."""
 
-    def __init__(self, dpr, text_size, images, entries, build_ms, thread_id):
+    def __init__(self, dpr, text_size, images, entries, build_ms, thread_id, from_file=False):
         self.dpr, self.text_size = dpr, text_size
         self.images = images
         self.entries = entries                  # what -> (image index, src QRectF device px, anchor QPointF, QSizeF)
         self.build_ms = build_ms
         self.thread_id = thread_id              # the thread that drew it (a test reads it)
+        self.from_file = from_file              # read back, not drawn: nothing to keep again
         self.bytes = sum(im.width() * im.height() * 4 for im in images)
 
     def __contains__(self, what):
@@ -257,6 +263,125 @@ def build(dpr, text_size):
                          QSizeF(w / dpr, h / dpr))
     p.end()
     return Sheet(dpr, text_size, [image], entries, (time.perf_counter() - t0) * 1000, threading.get_ident())
+
+
+# --- The sheet kept as a file (SOONER-WINDOW) ---------------------------------------------------------------------------- #
+# The sheet is the same picture at every start: drawn once, then read back. `<local data>/stones/`, a file a (scale, text
+# size), named by the version and by what draws it (`_mark`), so another drawing never finds an old picture. Whatever is
+# wrong with a file, the sheet is drawn as if there were none; the folder can be thrown away at any time.
+SHEET_MAGIC = b"Surasura stones 1\n"
+SHEETS_KEPT = 4                                 # files of this version and drawing kept (a scale each), the newest
+PART_LEFT_S = 3600                              # another window's file still being written is never this old
+_MARK = []
+
+
+def _drawn_by():
+    """The files that decide a pixel: this one, the shapes and the colours; in a built program, the program itself."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable]
+    return [sys.modules[name].__file__ for name in (__name__, "app.stone_shapes", "app.theme")]
+
+
+def _mark():
+    """What draws the pictures, as 16 characters: its files by date and size (`_drawn_by`; their code read and hashed
+    here waited 0.2 s for its turns in a start's crowd), Qt's version, and the outlines the counts' digits get from this
+    computer's fonts. Once a session, on the build's worker."""
+    if not _MARK:
+        stats = [os.stat(path) for path in _drawn_by()]
+        digits = _count_path("0123456789", 0, 0, _FONT_PX)
+        outline = [(e.type.value, e.x, e.y) for e in map(digits.elementAt, range(digits.elementCount()))]
+        told = repr((qVersion(), [(st.st_mtime_ns, st.st_size) for st in stats], outline))
+        _MARK.append(hashlib.sha256(told.encode()).hexdigest()[:16])
+    return _MARK[0]
+
+
+def _sheet_path(key):
+    from app import __version__, path_utils
+    return os.path.join(path_utils.get_local_data_path(), "stones",
+                        f"stones-{__version__}-{_mark()}-{key[0]:g}-{key[1]}.sheet")
+
+
+def _read_sheet(key):
+    """`key`'s sheet from its file (any thread), or None: not there, cut short, or a byte of it changed."""
+    t0 = time.perf_counter()
+    try:
+        with open(_sheet_path(key), "rb") as f:
+            data = f.read()
+        at = len(SHEET_MAGIC) + 32
+        if data[:at] != SHEET_MAGIC + hashlib.sha256(memoryview(data)[at:]).digest():
+            return None
+        end = at + 4 + int.from_bytes(data[at:at + 4], "little")
+        head = json.loads(data[at + 4:end])
+        images = []
+        for w, h, stride in head["images"]:
+            bits = data[end:end + stride * h]                   # (named: held until the copy is made)
+            image = QImage(bits, w, h, stride, QImage.Format.Format_ARGB32_Premultiplied).copy()
+            if image.isNull():
+                return None
+            images.append(image)
+            end += stride * h
+        entries = {tuple(what): (i, QRectF(*src), QPointF(*anchor), QSizeF(*size))
+                   for what, i, src, anchor, size in head["entries"]}
+    except Exception:                                           # noqa: BLE001 — no file, or none to trust: drawn
+        return None
+    return Sheet(key[0], key[1], images, entries, (time.perf_counter() - t0) * 1000, threading.get_ident(), True)
+
+
+def _write_sheet(key, sheet):
+    """Keep `sheet` for the next starts (any thread): written whole beside its name, then swapped in — two windows at
+    once each write their own, and the last one stands. Then the files of another version or drawing go. False when it
+    can't be kept: the next start draws, as this one did."""
+    part = None
+    try:
+        path = _sheet_path(key)
+        head = json.dumps({"images": [(im.width(), im.height(), im.bytesPerLine()) for im in sheet.images],
+                           "entries": [(what, i, src.getRect(), (anchor.x(), anchor.y()), (size.width(), size.height()))
+                                       for what, (i, src, anchor, size) in sheet.entries.items()]}).encode()
+        body = [len(head).to_bytes(4, "little"), head]
+        for im in sheet.images:
+            bits = im.constBits()
+            bits.setsize(im.sizeInBytes())
+            body.append(bytes(bits))
+        body = b"".join(body)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        part = f"{path}.{os.getpid()}.{threading.get_ident()}.part"
+        with open(part, "wb") as f:
+            f.write(SHEET_MAGIC + hashlib.sha256(body).digest() + body)
+        os.replace(part, path)
+    except Exception:                                           # noqa: BLE001 — a full or closed drive stops nothing
+        if part is not None:
+            _forget(part)
+        return False
+    _tidy_sheets(path)
+    return True
+
+
+def _tidy_sheets(path):
+    """The folder of `path` (just written) without what no start will read again."""
+    ours = os.path.basename(path).rsplit("-", 2)[0]             # this version's and drawing's files
+    kept, now = [], time.time()
+    try:
+        with os.scandir(os.path.dirname(path)) as found:
+            for e in found:
+                if e.name.endswith(".part"):
+                    if now - e.stat().st_mtime > PART_LEFT_S:
+                        _forget(e.path)
+                elif e.name.endswith(".sheet"):
+                    if e.name.rsplit("-", 2)[0] == ours:
+                        kept.append((e.stat().st_mtime, e.path))
+                    else:
+                        _forget(e.path)
+    except OSError:
+        return
+    for _at, old in sorted(kept, reverse=True)[SHEETS_KEPT:]:
+        _forget(old)
+
+
+def _forget(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass                                                    # (another window reads it: the next write's)
 
 
 # --- The sheets held, built on demand ----------------------------------------------------------------------------------- #
@@ -332,10 +457,17 @@ def get(dpr, text_size, ready=None):
 
 
 def _start(key):
-    """The build of `key`'s sheet, on a worker."""
+    """`key`'s sheet read from its file, or drawn and then kept, on a worker."""
     from app.qt import bridge
-    bridge.run_in_worker(build, key[0], key[1], then=lambda s, key=key: _landed(key, s),
-                         failed=lambda info, key=key: _broke(key, info))
+    from app.services import window_idle
+
+    def landed(sheet):
+        _landed(key, sheet)
+        if not sheet.from_file:
+            bridge.run_in_worker(_write_sheet, key, sheet, tier=window_idle.T2)
+
+    bridge.run_in_worker(lambda: _read_sheet(key) or build(key[0], key[1]), then=landed,
+                         failed=lambda info: _broke(key, info), tier=window_idle.T1)
 
 
 def _landed(key, sheet):
@@ -350,7 +482,6 @@ def _landed(key, sheet):
 
 
 def _broke(key, info):
-    import sys
     from app.qt import applog
     _BUILDING.pop(key, None)
     _FAILED.add(key)

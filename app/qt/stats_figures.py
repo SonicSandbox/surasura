@@ -219,7 +219,11 @@ class HoursSection(Slab):
         self.figures = {}
 
     def answer(self):
-        total = (self.figures.get("hours") or {}).get("total") or 0
+        return self.answer_from(self.figures)
+
+    @staticmethod
+    def answer_from(figures):
+        total = (figures.get("hours") or {}).get("total") or 0
         return strings.STATS_ANSWER["hours"].format(h=float(total)) if total else ""
 
     def show_figures(self, figures):
@@ -336,7 +340,11 @@ class WordsSection(Slab):
         self.figures = {}
 
     def answer(self):
-        made = (self.figures.get("made") or {}).get("total") or 0
+        return self.answer_from(self.figures)
+
+    @staticmethod
+    def answer_from(figures):
+        made = (figures.get("made") or {}).get("total") or 0
         return plural(strings.STATS_ANSWER["words"], made).format(n=n(made)) if made else ""
 
     def show_figures(self, figures):

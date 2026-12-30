@@ -369,7 +369,6 @@ PENDING = {
     ('app/qt/stats_page.py', 'StatsPage.read', 'pool', 'run_in_worker', 'work'): (1, 'T1'),
     ('app/qt/stats_road.py', 'NextRoad._lay', 'timer', 'QTimer.singleShot', 'self._grow'): (1, 'T1'),
     ('app/qt/stats_road.py', 'bird.Bird.__init__', 'timer', 'QTimer', ''): (1, 'T1'),
-    ('app/qt/stones.py', '_start', 'pool', 'run_in_worker', 'build'): (1, 'T1'),
     ('app/qt/toast.py', 'ToastHost.__init__', 'timer', 'QTimer', ''): (1, 'T1'),
     ('app/qt/tooltip.py', 'Tooltips.__init__', 'timer', 'QTimer', ''): (1, 'T1'),
     ('app/qt/windows.py', 'SecondaryWindow.changeEvent', 'timer', 'QTimer.singleShot', 'self._tuck'): (1, 'T1'),

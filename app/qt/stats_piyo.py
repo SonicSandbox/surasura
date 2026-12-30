@@ -221,7 +221,11 @@ class PiyoSection(Slab):
             self.calendar.updateGeometry()
 
     def answer(self):
-        days = (self.progress or {}).get("days_in_a_row") or 0
+        return self.answer_from({"piyo": self.progress})
+
+    @staticmethod
+    def answer_from(figures):
+        days = (figures.get("piyo") or {}).get("days_in_a_row") or 0
         return plural(strings.STATS_ANSWER["piyo"], days).format(n=days) if days else ""
 
     def _skills(self, levels):

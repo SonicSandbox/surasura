@@ -14,7 +14,7 @@ pytest.importorskip("PyQt6")
 
 from PyQt6.QtWidgets import QApplication, QWidget
 
-from app.qt import shell
+from app.qt import shell, stats_page
 from tests.qt.test_settings_live import fakes, make    # noqa: F401  (the fixture)
 from tests.qt.test_settings_page import ALL_ON
 from tests.qt.test_stats_page import FIGURES, FIGURES_ZH, _answer, _show, main, no_bank    # noqa: F401  (fixtures)
@@ -35,7 +35,7 @@ def test_no_page_of_the_window_names_anything_with_a_blank_left_in_it(main, monk
     page = _show(main)
     page.set_language(language)
     assert blanks(main) == [], "Stats as its board"
-    for key in page.sections:
+    for key in stats_page.SECTIONS:
         page.open_section(key)
         QApplication.processEvents()
         assert blanks(page) == [], key

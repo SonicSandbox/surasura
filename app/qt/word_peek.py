@@ -546,11 +546,11 @@ class WordPeek(motion.Overlay):
         self.close_button.setGeometry(self.width() - px - bs + round(4 * f), py - round(3 * f), bs, bs)
         self.close_button.setVisible(self.kept)
         self.journey.setVisible(self.kept and self.card is not None and self.card.episode is not None)
-        if self.journey.isVisible():
+        if not self.journey.isHidden():                # (not `isVisible`: the card itself may not be shown yet)
             self.journey.adjustSize()
             self.journey.move(px, self._foot_y + round(4 * f))
         self.all_known.setVisible(self.kept and self.card is not None and (bool(self.card.new) or bool(self.all_done)))
-        if self.all_known.isVisible():
+        if not self.all_known.isHidden():
             self.all_known.adjustSize()
             self.all_known.move(self.width() - px - self.all_known.width(), self._foot_y + round(4 * f))
         if self.hot_item is not None and self.hot_item not in items:   # (a relayout made new items)

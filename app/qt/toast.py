@@ -64,6 +64,7 @@ class ToastCard(motion.Overlay):
         self.message = ""
         self.base = self.tail = ""          # the message's own words, and what follows them (*· saving…*), never elided
         self.room = ""                      # words whose room the card keeps while it shows (it never moves for them)
+        self.other = ""                     # ... and the whole message it turns into, or was (`ToastHost.reword`)
 
     def _button(self, i):
         while len(self.buttons) <= i:
@@ -109,7 +110,7 @@ class ToastCard(motion.Overlay):
 
     def set_content(self, message, actions):
         """`actions`: [(label, tooltip, callback)], at most MAX_BUTTONS."""
-        self.room = ""
+        self.room = self.other = ""
         self.set_message(message)
         actions = actions[:MAX_BUTTONS]
         self._callbacks = [callback for _label, _tip, callback in actions]
@@ -127,8 +128,9 @@ class ToastCard(motion.Overlay):
         lay = self.body.layout()
         m = lay.contentsMargins()
         fm = QFontMetrics(self.text.font())
-        width = fm.horizontalAdvance(self.base) + max(fm.horizontalAdvance(self.tail),
-                                                      fm.horizontalAdvance(self.room)) + 2
+        width = max(fm.horizontalAdvance(self.base) + max(fm.horizontalAdvance(self.tail),
+                                                          fm.horizontalAdvance(self.room)),
+                    fm.horizontalAdvance(self.other)) + 2
         for b in self.buttons + ([self.why] if self.why is not None else []):
             if not b.isHidden():
                 width += lay.spacing() + b.sizeHint().width()
@@ -183,11 +185,12 @@ class ToastHost(QObject):
         self._paused = None                           # ms left while its card is open (the toast's time paused)
 
     # --- showing ---------------------------------------------------------------------------------------------- #
-    def show(self, message, undo=None, buttons=(), long=False, why=None, tip=None):
+    def show(self, message, undo=None, buttons=(), long=False, why=None, tip=None, becomes=None):
         """Show `message` (plain text). `undo`: a callback for *Undo*; `buttons`: [(label, tooltip, callback)] — each
         click runs its callback and closes the toast. `long`: 12 s (the Anki offer), else 6.5 s. `why`: what made it
         happen (`causes.Cause`, for what Surasura did by itself): a *Why?* at the end, outside the buttons' count.
-        `tip`: the toast's own tooltip (one short line; none by default)."""
+        `tip`: the toast's own tooltip (one short line; none by default). `becomes`: the words `reword` will give it
+        (Settings' *Saving…* → *✓ Saved*): their room kept from the start, so its Undo never moves."""
         self.card.setToolTip(tip or "")
         opening = motion.opening_of(self.card)
         if opening is not None:
@@ -198,6 +201,7 @@ class ToastHost(QObject):
         actions.extend((label, tip, self._closing(cb)) for label, tip, cb in buttons)
         self.text, self.saving = message, False
         self.card.set_content(message, actions)
+        self.card.other = becomes or ""
         self.cause, self._paused = why, None
         if why is not None and self.why_asked is not None:
             self.card.why_button(self._why).setVisible(True)
@@ -233,6 +237,8 @@ class ToastHost(QObject):
         that joined its show): the same toast, its time and Undo unchanged — only the words, told to a screen reader."""
         if not self.alive or message == self.text:
             return
+        if self.card.other:
+            self.card.other = self.text                # (its room stays as the longer of the two)
         self.text = message
         self.card.set_message(message, strings.TOAST_SAVING if self.saving else "")
         self.place()

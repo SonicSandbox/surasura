@@ -200,7 +200,8 @@ class _Stones(QWidget):
         return QSize(round(len(self.states) * 26 * sc._f()), round(26 * sc._f()))
 
     def minimumSizeHint(self):
-        return QSize(round(len(self.states) * 14 * sc._f()), round(26 * sc._f()))
+        # (11 a stone: *Spoilers*' three tiles fit the smallest window at text size L; at 14 they widened the whole page)
+        return QSize(round(len(self.states) * 11 * sc._f()), round(26 * sc._f()))
 
     def paintEvent(self, _event):
         p = QPainter(self)

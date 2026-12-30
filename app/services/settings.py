@@ -407,6 +407,11 @@ class SettingsService:
         with self._lock:
             return sorted(self._pending)
 
+    def waiting(self):
+        """True while a change given to `set` isn't in the file yet (*✓ Saved* waits for it). Safe on a window's thread."""
+        with self._lock:
+            return self._landed_upto < self._seq
+
     def subscribe(self, callback):
         """`callback(keys)` after each write lands, with the keys it wrote — on the writer's worker."""
         with self._lock:

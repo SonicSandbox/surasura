@@ -2147,18 +2147,19 @@ def _line_why(ledger, language, row, item_id):
     LINE_FAILED — with its reason (ASK-WHY, `line_failed`) wherever one is on record: the pick's, Anki Miner's other
     answers for the word (`ledger.LEFT_WHY`), what the job failed or was set aside with."""
     from app.connect import pick
-    from app.connect.ledger import LEFT_WHY
+    from app.connect.ledger import LEFT_WHY, _words
     why = _tried_why(ledger, language, row, [item_id])
     if why != TRIED:
         return why
-    job, state, reason = ledger.conn.execute(
-        "SELECT id, state, reason FROM jobs WHERE language = ? AND item_id = ? AND kind = 'swap' ORDER BY id DESC "
-        "LIMIT 1", (language, item_id)).fetchone() or (None, None, None)
+    job, state, reason = next((r[:3] for r in ledger.conn.execute(      # (this word's newest: never another's on that line)
+        "SELECT id, state, reason, words FROM jobs WHERE language = ? AND item_id = ? AND kind = 'swap' ORDER BY id DESC",
+        (language, item_id)) if any(_same_word({"word": w, "reading": rd}, row) for w, rd in _words(r[3]) or ())),
+        (None, None, None))
     said = [w["why"] for w in ((ledger.picked(job) or {}) if job else {}).get("left") or ()
             if w.get("word") == row["word"] and w.get("why")]
     own = next((ours for reason_, ours in (("line-gone", LINE_GONE), ("line-taken", LINE_TAKEN), ("only-line", LINE_OWN),
                                            ("line-unheard", LINE_UNHEARD))
-                if pick.REASONS[reason_] in said), None)
+                if pick.REASONS[reason_] in said), None)     # vet: ok — one word's reasons, one or two
     if own or said:
         return own or line_failed(said[0])
     answered = [LEFT_WHY[o["outcome"]] for o in (ledger.outcomes(job) if job else ())

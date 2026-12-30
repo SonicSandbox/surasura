@@ -76,6 +76,16 @@ def test_a_job_that_stopped_says_what_stopped_it(ledger, tmp_path, state, reason
     assert _ring("ja") == door_routes.ASK_NONE.format(reason)
 
 
+def test_another_words_job_on_the_same_line_never_gives_this_one_its_reason(ledger, tmp_path):  # noqa: F811
+    # why: two words pressed on one line are two jobs of one episode, and the newest one's end was read for both
+    look, row = _press(ledger, tmp_path, "ja")
+    _left(ledger, row, pick.REASONS["unsure"])
+    other = ledger.queue_swap("ja", 3, "触る", "サワル", "2026-12-30T00:00:00Z")
+    ledger.set_state(other, "failed", reason=runner.MINE_FAILED)
+    look()
+    assert _ring("ja") == door_routes.ASK_NONE.format(pick.REASONS["unsure"])
+
+
 def test_with_no_reason_on_record_the_plain_one_stands_never_a_guess(ledger, tmp_path):  # noqa: F811
     look, row = _press(ledger, tmp_path, "ja")
     ledger.set_state(row["job_id"], "done", reason=runner.NO_WORDS, picked={"words": [], "left": [

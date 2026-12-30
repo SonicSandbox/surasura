@@ -44,6 +44,9 @@ def main(qapp):
 def person(tmp_path, monkeypatch):
     """The probe person (Zoë Tanaka-Probe on DESKTOP-PROBE7, Anki profile *Probe Anki*), their Identity ready."""
     p = probe_person.make(tmp_path, monkeypatch)
+    # Windows keeps its first answer for a folder like Downloads until the process ends: asked while the profile is the
+    # probe's, it named the probe's Downloads to every later test of the run (tests/FLAKES.md). So it is never asked.
+    monkeypatch.setattr(report_ui.QStandardPaths, "writableLocation", lambda _place: os.path.join(p.home, "Downloads"))
     scrub.identity()
     yield p
     scrub.reset()

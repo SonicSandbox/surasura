@@ -708,11 +708,13 @@ class MineActions(QObject):
                 return
             patterns, start = got
             video = self.pick_file(strings.SHOW_VIDEO_TITLE.format(label=label), start or windows.content_folder(), patterns)
-            why = link.not_a_video(video) if video else None        # (its words' types: read by `_video_patterns`)
-            if why is not None:
-                self.win.say(why)
-            if not video or why is not None or not self._still(lang):
+            if not video or not self._still(lang):
                 self._showing = False
+                return
+            why = link.not_a_video(video)            # (`runner` is imported already: `_video_patterns`, on the worker)
+            if why is not None:
+                self._showing = False
+                self.win.say(why)
                 return
             self.win.say(strings.SHOW_VIDEO_LOOKING.format(label=label))
             self._keep_videos_in(lang, os.path.dirname(os.path.normpath(video)))

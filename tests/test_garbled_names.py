@@ -172,3 +172,20 @@ def test_a_garbled_folder_is_the_show_the_library_has_already(language):
         store.take_in(root, [late])                              # the garbled one second
         works = [_work(store, store.item_id(f["rel"]))[0] for f in (first, real, apart, late)]
         assert works[0] == works[1] != works[2] == works[3]
+
+
+def test_a_title_changed_between_the_read_and_the_write_is_kept(monkeypatch):
+    """The helper reads, then writes in its own command while the window writes too: the newer name stands."""
+    store, data_dir = _empty("ja")
+    bad = garbled(SHOW["ja"], "cp932")
+    with store:
+        item, _ = _finished(store, data_dir, "ja", garbled(f"{SHOW['ja']} - 11", "cp932") + ".srt")
+        _as_before(store, item, bad)
+        real = store._unpacked_title
+
+        def meanwhile(wid, title, fk):
+            _as_before(store, item, "Overlord")
+            return real(wid, title, fk)
+        monkeypatch.setattr(store, "_unpacked_title", meanwhile)
+        store.retitle_folder_works()
+        assert _work(store, item)[1] == "Overlord"

@@ -74,3 +74,5 @@ def test_chinese_is_told_in_the_script_the_page_shows(book):  # noqa: F811
     _made(book, "zh", 1, [(first, "", line, NOTE)])
     h.write_settings(target_language="zh", zh_script="s")
     assert _held("zh")["lines"] == [["这家店的牛肉面非常有名", "牛肉面"]]
+    _made(book, "zh", 2, [("有名", "", "这家店的牛肉面非常有名，", NOTE + 1)])       # the same line in a Simplified file
+    assert _held("zh")["lines"] == [["这家店的牛肉面非常有名", "牛肉面", "有名"]]

@@ -89,7 +89,16 @@ window.__held = async function () {
   const again = CALLS.slice(n).filter(([r]) => r === "lines/held");
   ok("asked again with what it has: one short question, nothing drawn again", again.length === 1 && again[0][1].have === stamp && $("#stage .lines") === before, again.map((x) => x[1]));
 
+  // two questions out at once: the older answer, come last, never takes the newer one's place
+  await open(f, []);
+  { const door = window.__J_FAKE_DOOR, late = []; let k = 0;
+    window.__J_FAKE_DOOR = (r, b) => r !== "lines/held" ? door(r, b) : new Promise((go) => { const me = k++; late.push(() => go({ ok: true, stamp: "q" + me, lines: me ? [[norm(line(id, 0)[0]), other]] : [] })); });
+    const both = [J.readHeld(), J.readHeld()]; late[1](); await wait(); late[0](); await Promise.all(both); await wait();
+    window.__J_FAKE_DOOR = door; }
+  ok("an older answer come late is left", marks() === "held ☆ -", marks());
+
   // List: each card its own
+  await open(f, [[norm(line(id, 0)[0]), other]]);
   J.toggleList(); await wait();
   const lc = [...document.querySelectorAll(`.lc[data-k="${f.wi}"] .ln`)].map((el) => { const m = el.querySelector(".lm .li"); return !m ? "-" : m.classList.contains("held") ? "held" : m.classList.contains("pick") ? "☆" : "?"; }).slice(0, 3).join(" ");
   ok("List says the same", lc === "held ☆ -", lc);

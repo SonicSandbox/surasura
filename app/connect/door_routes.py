@@ -563,7 +563,9 @@ def held_route(body, app):
     if lang == "zh" and held:
         from app.zh_script import convert, effective
         script = effective(lang, settings_manager.load_settings().get("zh_script"))
-        held = {convert(line, script): [convert(w, script) for w in words] for line, words in held.items()}
+        said, held = held, {}
+        for line, words in said.items():        # (two lines the card's own scripts told apart may be one here)
+            held.setdefault(convert(line, script), []).extend(convert(w, script) for w in words)
     lines = [[line, *dict.fromkeys(words)] for line, words in held.items()]
     stamp = hashlib.blake2b(json.dumps(lines, ensure_ascii=False).encode("utf-8", "replace"), digest_size=8).hexdigest()
     return {"stamp": stamp} if body.get("have") == stamp else {"stamp": stamp, "lines": lines}

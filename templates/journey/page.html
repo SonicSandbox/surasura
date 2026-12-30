@@ -1295,7 +1295,7 @@ function putAsk(key, x) { ASKS.set(key, x); if (x.state === "made") MADE_W.add(x
    on this page from the very line counts at once. ONE-LINE: such a line never gives a second card, so ☆ and *Add now*
    take the first free one; a line clicked stays that line. */
 const CARD_LINES = new Map();                                // a line as two are compared (`normLine`) → the words of its cards
-let CARD_STAMP = null, CARD_DRAW = false;
+let CARD_STAMP = null, CARD_DRAW = false, CARD_ASK = 0;
 const LINE_MARKS = /[\s　「」『』（）()【】〈〉《》“”"'‘’…‥・、，,。．.！!？?～〜ー―—–\-:;/]+/g;   // `sentences.norm_line`'s own (test_own_pick.py holds the two together)
 const normLine = (t) => t.replace(/\[sound:[^\]]*\]/g, "").replace(/&nbsp;/g, " ").replace(/<[^>]*>/g, "").replace(/\[[^\]]*\]/g, "").normalize("NFKC").replace(LINE_MARKS, "");
 function takenBy(w) {                                  // → (line, its key) → the other word whose card has it, "" none
@@ -1310,8 +1310,8 @@ function freeLine(id, w, ks = shownLines(id, w).ks) {  // the place of the first
 }
 async function readHeld() {
   if (!SWAP_SHOWN || !live() || !built("lines/held")) return;
-  const a = await doorCall("lines/held", { have: CARD_STAMP }, 6000);
-  if (!a || !a.ok || !Array.isArray(a.lines)) return;  // the same as it has, or not read now: as it was
+  const ask = ++CARD_ASK, a = await doorCall("lines/held", { have: CARD_STAMP }, 6000);
+  if (ask !== CARD_ASK || !a || !a.ok || !Array.isArray(a.lines)) return;  // (a newer question is out · the same as it has, or not read now: as it was)
   CARD_STAMP = a.stamp; CARD_LINES.clear();
   for (const [line, ...words] of a.lines) CARD_LINES.set(line, words);
   drawHeld();
@@ -1607,7 +1607,7 @@ function shownLines(id, w) {
 }
 function lineK(id = curWordId()) {                      // the chosen line (S.line: its place among those shown; another card's in List: CHOSEN), as the word's own number
   const w = id != null && wordNow(id), ks = w ? shownLines(id, w).ks : [];
-  return ks[id === curWordId() ? S.line : Math.min(CHOSEN.get(id) ?? Math.max(0, freeLine(id, w, ks)), ks.length - 1)] ?? ks[0] ?? 0;
+  return ks[id === curWordId() ? S.line : Math.min(CHOSEN.get(id) ?? askedLine(id, w), ks.length - 1)] ?? ks[0] ?? 0;
 }
 /* A chosen line is its word's own (JOURNEY-FIX, PROVISIONAL): CHOSEN keeps each word's (its place among the lines
    shown, this page only, never saved), so a word left and come back to keeps the line you chose, and in List each card

@@ -416,7 +416,7 @@ def test_the_plug_back_ends_the_pause_while_episodes_wait_on_battery(tmp_path, l
 
 
 def test_no_battery_wait_never_ends_the_pause_early(tmp_path, ledger):
-    # why: a wait on Anki keeps its 2-minute look: no early wake (no look every 5 s at a closed Anki)
+    # why: the plug's look wakes only what waits on battery (a wait on Anki has its own: test_anki_free.py)
     plan = {"line": {"ja": [1]}, "queue": {"ja": [1]}, "blocked": runner.ANKI_CLOSED}
     steps = FakeSteps(str(tmp_path), plan)
     steps.on_battery = lambda: False

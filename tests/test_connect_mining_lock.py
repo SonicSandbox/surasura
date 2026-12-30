@@ -46,7 +46,7 @@ def _pauses(monkeypatch, *answers):
     pause cancelled, the run ends); what each saw of the two locks is recorded."""
     seen = []
 
-    def pause(seconds, sleep, cancel, staged):
+    def pause(seconds, sleep, cancel, staged, *_ear):
         seen.append({"mining": locks.in_use(kick.MINING, looks=1, gap=0.0), "instance": kick.running()})
         return answers[len(seen) - 1]() if len(seen) <= len(answers) else False
     monkeypatch.setattr(runner, "_pause", pause)

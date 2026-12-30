@@ -29,6 +29,7 @@ no Tk. Every call that talks to Anki runs on a worker.
 """
 import os
 import re
+import threading
 import time
 
 LOOK_TIMEOUT = 3                # seconds a look waits for Anki (a closed port is refused at once)
@@ -157,6 +158,15 @@ def waiting(url, settings):
     if not on(settings):
         return None
     from app import anki_connect
+    why = _shut(url, settings)
+    if why is None and anki_connect.reviewing(url):
+        return REVIEWING
+    return why
+
+
+def _shut(url, settings):
+    """`waiting`'s reasons but the review: Anki closed, busy, or open on another profile; or None."""
+    from app import anki_connect
     state = look(url)
     if state == "closed":
         return CLOSED
@@ -186,9 +196,27 @@ def waiting(url, settings):
         return NO_PROFILE_YET
     if open_now != mine:
         return OTHER_PROFILE.format(mine, open_now)
-    if anki_connect.reviewing(url):
-        return REVIEWING
     return None
+
+
+_AT_ONCE = threading.Event()    # `free`'s: a busy Anki is an answer, never waited out (`anki_connect.patient`)
+_AT_ONCE.set()
+
+
+def free(url, settings):
+    """SOONER-CARDS: does `waiting` name nothing now? For a pause that waits on Anki and asks every few seconds: a closed
+    Anki is told by its port (a request to one keeps Windows 1 to 2 s), a review or a busy Anki by the review's own
+    question (asked once: `waiting` waits a sync out for up to 20 s, and the pause must see the window close); the rest
+    is asked only past both."""
+    from app import anki_connect
+    if not anki_connect.listening(url):
+        return False
+    try:
+        if anki_connect.reviewing(url, cancel=_AT_ONCE, errors=True):
+            return False
+    except anki_connect.AnkiError:
+        return False
+    return _shut(url, settings) is None
 
 
 def _holds_your_decks(url, settings):

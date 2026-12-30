@@ -776,7 +776,7 @@ def test_a_kick_while_connect_waits_asks_about_the_new_pair_at_its_next_look(boo
     monkeypatch.setattr(runner, "_kicked", lambda steps: kicks.pop() if kicks else None)
     looks = []
 
-    def pause(_every, _sleep, _cancel, woken):
+    def pause(_every, _sleep, _cancel, woken, *_ear):
         looks.append(len(_offers(ledger)))
         if len(looks) == 1:
             assert not woken()

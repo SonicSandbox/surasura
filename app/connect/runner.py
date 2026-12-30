@@ -24,8 +24,9 @@ day's words first:
 - **Waiting** (02 §2, one reason at a time): Anki closed (E1), you reviewing (E2, asked before each write), another
   profile (E3) — the session's `waiting` —, on battery (E32), Anki Miner open (E8), another program writing Anki: each
   may end while Connect runs, so it **stays running and looks again every 2 minutes** at below-normal priority (02
-  §2a). No video (E15: a cloud placeholder is never opened), not timed (E16, named once in *Needs you*), a language
-  Connect makes no cards in (E24; Chinese cards since Zh-C, 2026-11-12: `CARD_LANGUAGES`) and a setup Anki Miner lacks
+  §2a) — or within UPDATE_LOOK_S of Anki being free again, when it was Anki that held them, and at once at a press
+  (SOONER-CARDS: `_AnkiFree`, `kick.Ear`). No video (E15: a cloud placeholder is never opened), not timed (E16, named
+  once in *Needs you*), a language Connect makes no cards in (E24; Chinese cards since Zh-C, 2026-11-12: `CARD_LANGUAGES`) and a setup Anki Miner lacks
   wait for the next start. Not timed (Michi-NT, Mattias #XP44T6): the same subtitle
   re-timed beside its video (tsubasa's own output) is checked in its copy's place and mined from when timed; a copy
   that changed since its check, or *Check again* (`actions.check_again`), lets it go again in this run. **It exits when no job is left**, or when every job left waits
@@ -87,8 +88,9 @@ log = logging.getLogger("surasura-cli")
 _clock = time.monotonic          # Haya-LD: the run's and a batch's lengths (bound here: a test's own `time` stays its own)
 
 LOOK_EVERY_S = 120              # 02 §2a: while every job waits on something outside Connect
-OFFER_EVERY = 5                 # Kura-AB3 A2 r2 S4: the paired books looked at for *Add audio* at the first look and
-                                # every this many after (about 10 min at LOOK_EVERY_S; by looks: no clock read)
+OFFER_EVERY_S = 590             # Kura-AB3 A2 r2 S4: the paired books looked at for *Add audio* at the first look and
+                                # about every 10 min after (by the clock since SOONER-CARDS: a look can come early)
+EARLY_MAX = 3                   # SOONER-CARDS: `_AnkiFree`'s looks in a row on the door's word alone
 UPDATE_LOOK_S = 5               # K99: inside that pause, an update staged is looked for this often
 WAIT_S = 10.0                   # a verb's --wait inside the run (another Surasura writer, a Generate)
 ALL_GONE_MIN = 10               # the deleted-card check: this many notes or more, all gone at once -> nothing marked
@@ -198,7 +200,7 @@ BOOK_ASKED, BOOK_SAID = "book_audio_asked:", "book_audio_said:"
 # the narrator (`sound_source`'s AUDIOBOOK). ONE standing *Needs you* line a book (on the audiobook's item, as AB-Q4's
 # line), asked once (`ADD_AUDIO_ASKED<lang>:<book key>` -> {epub, item, title, notes, stage}) while it waits for its
 # line-up: its press (`actions.add_audio`) asks *Mine now* on its first part, whose job lines it up. Looked at for each
-# paired book at `run`'s looks whatever the queue (`_add_audio_offers`, every OFFER_EVERY looks: a book mined out has no
+# paired book at `run`'s looks whatever the queue (`_add_audio_offers`, every OFFER_EVERY_S: a book mined out has no
 # job) and at a part's own line-up. Once lined up, nothing is asked: the line goes, and Card sound's day memo is dropped
 # (`card_sound.forget`), so *Add sound*'s count holds the book's cards at the pass's end. The write is Card sound's.
 ADD_AUDIO_NEED = "book-add-audio"
@@ -458,6 +460,8 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
                                 # — {job id: its ask when parked}; a newer ask tries it again (#42, review r42 #3)
     mining = None               # SORT-BAR: `kick.MINING`, held while a look works, never in the pause between looks
     kicked = False              # NEEDS-LATE: a kick no offers look answered yet
+    offered = None              # when the last offers look was (`_clock`)
+    early = 0                   # SOONER-CARDS: the looks in a row Anki's coming free brought, still waiting on it
 
     def woken():
         nonlocal kicked
@@ -480,9 +484,12 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
                 continue
             summary["looks"] += 1
             woken()                         # a kick before this look is answered by it: no extra look after (S19)
-            offers, kicked = kicked or (summary["looks"] - 1) % OFFER_EVERY == 0, False
+            offers, kicked = kicked or offered is None or _clock() - offered >= OFFER_EVERY_S, False
+            if offers:
+                offered = _clock()
             _copy_changed(ledger, parked)   # Michi-NT: a not-timed episode's subtitle fixed meanwhile
             outside = work = battery = unread = generate = False
+            held, on_anki = False, []       # Anki held this pass at its door; its episodes' own waits on Anki
             for lang in languages:
                 stop = _stop(steps)
                 if stop:
@@ -512,6 +519,10 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
                     _working(ledger, lang, False)   # the pass ended: what is left waits for the next look (A2)
                 battery |= ON_BATTERY in out["waiting"].values()
                 generate |= any(line in GAP_LINES for line in out["waiting"].values())
+                if out.pop("held", False):
+                    held = True
+                else:
+                    on_anki += [why for why in out["waiting"].values() if anki_wait(why)]
                 out["waiting"] = {**earlier, **out["waiting"]}
                 _said(steps, lang, out)
                 stop = _stop(steps)                 # staged or switched off while its jobs ran: this step boundary
@@ -544,11 +555,15 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
                     summary["inbox_unread"] = True      # `connect_verbs._loop`: no start again for its pending inbox
                 log.info("Connect: what is left waits and no Surasura window is open: it stops until the next start")
                 break
-            if not _pause(LOOK_EVERY_S, sleep, cancel, lambda: steps.update_staged() or _start_over(steps)
-                          or _plugged_in(steps, battery) or _generate_through(steps, generate)
-                          or woken() or _replaced(steps) or not _window_open(steps)):
+            free = _AnkiFree(steps, held, on_anki, early)
+            with _ear(steps) as ear:
+                went = _pause(LOOK_EVERY_S, sleep, cancel, lambda: steps.update_staged() or _start_over(steps)
+                              or _plugged_in(steps, battery) or _generate_through(steps, generate)
+                              or woken() or _replaced(steps) or not _window_open(steps) or free(), ear)
+            if not went:
                 summary["stopped"] = "cancelled"
                 break
+            early = free.early
         return summary
     finally:
         _let_go(mining)
@@ -849,23 +864,73 @@ def _empty():
     return {"done": [], "dropped": [], "skipped": [], "failed": [], "waiting": {}, "needs": []}
 
 
-def _pause(seconds, sleep, cancel, staged):
+def _pause(seconds, sleep, cancel, staged, ear=None):
     """The pause between looks -> False when cancelled. Looks for an update staged every UPDATE_LOOK_S and ends at
     once when one is (the loop's next `_stop` names it): the update waits seconds for a sleeping Connect, never 2
-    minutes (K99). A test's own `sleep` (no `cancel`) is called once, with the whole pause."""
+    minutes (K99). A test's own `sleep` (no `cancel`) is called once, with the whole pause. `ear` (`_ear`): slept on, so
+    a press ends the pause as it comes, one that came during the pass before it at once."""
     if cancel is None and sleep is not None:
         sleep(seconds)
         return True
-    wait = cancel.wait if cancel is not None else time.sleep
+    if ear is not None and ear.is_set():
+        return True
+    wait = cancel.wait if cancel is not None else time.sleep if ear is None else ear.wait
     waited = 0
     while waited < seconds:
         step = min(UPDATE_LOOK_S, seconds - waited)
         if wait(step):
-            return False                # the Event set (time.sleep answers None)
+            return cancel is None       # the Event set (time.sleep answers None), or a press heard
         waited += step
         if staged():
             break
     return True
+
+
+def _ear(steps):
+    """SOONER-CARDS: what a pause sleeps on, a kick since the run's last look at its wake mark (`kick.Ear`) -> a context
+    manager giving it, or None for a stand-in without the mark."""
+    if not hasattr(steps, "_woken"):
+        return contextlib.nullcontext()
+    from app.connect import kick
+    return kick.Ear(steps._woken, lambda: True)
+
+
+class _AnkiFree:
+    """SOONER-CARDS: a pause that waits on Anki ends once Anki goes from not free to free (`Steps.anki_free`: open, on
+    your profile, no review), asked every UPDATE_LOOK_S, so a card asked for meanwhile starts within seconds. The pass
+    looks at Anki again itself: this never lets a card be written. `held`: Anki held the pass at its door (`_blocked`:
+    not free then, nothing sent). `waits`: the waits on Anki its episodes ended with. Neither: Anki is never asked.
+
+    Never a pass again and again on something that fails while Anki answers. `early` counts the looks in a row this
+    brought that still ended waiting on Anki, until Anki is seen not free again:
+    - one that ended busy or on a failed request waits the whole pause, nothing asked (its own request may be what
+      keeps Anki busy, so a change seen would prove nothing);
+    - any other needs Anki seen not free in the pause, the door's word standing for that EARLY_MAX times;
+    - Anki free at the first look, with no change to go by: the whole pause, nothing more asked."""
+
+    def __init__(self, steps, held, waits, early):
+        from app.connect import anki_session
+        failed = any(why in (ANKI_SLOW, WRITER_BUSY, anki_session.BUSY) for why in waits)
+        self.early = early if held or waits else 0
+        self._ask = getattr(steps, "anki_free", None) if (held or waits) and not (early and failed) else None
+        self._gone = held and early < EARLY_MAX or not early and any(
+            why not in (ANKI_SLOW, WRITER_BUSY) for why in waits)
+
+    def __call__(self):
+        if self._ask is None:
+            return False
+        try:
+            free = bool(self._ask())
+        except Exception:
+            log.warning("Connect couldn't look whether Anki is free; the pause goes on", exc_info=True)
+            self._ask = None
+            return False
+        if not free:
+            self._gone, self.early = True, 0
+            return False
+        self._ask = None
+        self.early += bool(self._gone)
+        return bool(self._gone)
 
 
 def _generate_waits(steps):
@@ -1023,17 +1088,18 @@ def _language(steps, ledger, lang, prepared, parked, out):
     a new first one goes next."""
     if lang not in CARD_LANGUAGES:      # E24: a language Connect makes no cards in waits (none since Zh-C)
         return _waiting_all(ledger, lang, parked, out, CHINESE, False)
-    wait = store_now = None
+    wait = door = store_now = None
     only_asked = False          # on battery with a *Mine now* waiting: this pass mines the asked ones alone (M-3)
     held = ON_BATTERY           # ... or a Generate first on a gentle PC (Haya-LD): the rest wait with its reason
     try:
         again = _reimport_wait(steps, ledger, lang)     # first: done is done, whatever Anki shows
-        wait = _blocked(steps, lang, None) or again
+        door = _blocked(steps, lang, None)
+        wait = door or again
         if wait is not None and wait.reason in (ON_BATTERY, GENERATE_FIRST) and (_swap_due(ledger, lang) or any(
                 j.get("asked_at") for j in _open_jobs(ledger, lang, parked))):
             # PRESS-POWER: a journey press (⇄, *Add now*) is no job yet — `_swap_look`, past this gate, makes it one
             only_asked, held = True, wait.reason
-            wait = _blocked(steps, lang, None, asked=True)
+            wait = door = _blocked(steps, lang, None, asked=True)
         if wait is None:
             with _held():                   # two store reads, one open
                 steps.mine_line(lang)       # the store answers first: never an empty top 20 for a busy one
@@ -1049,6 +1115,8 @@ def _language(steps, ledger, lang, prepared, parked, out):
             out["needs"].append(n.say)
         wait = Wait(n.say, look=False)
     if wait is not None:
+        if wait is door and anki_wait(wait.reason):
+            out["held"] = True          # SOONER-CARDS: for `run`'s pause (a journey press waiting is no job yet: no line)
         return _waiting_all(ledger, lang, parked, out, wait.reason, wait.look)
     _swap_look(steps, ledger, lang, store_now)     # Kantan-SL: the swap queue's asks become jobs before the rest
     _spoiler_offer(steps, ledger, lang)             # SPOILER-SAFE D2: switched on, its one offer worked out once
@@ -5032,6 +5100,11 @@ class Steps:
         if os.environ.get("SURASURA_NO_ANKI_SYNC"):
             return Wait(ANKI_OFF, look=False)
         return anki_session.waiting(self.url, self.loaded)
+
+    def anki_free(self):
+        """SOONER-CARDS: may Connect read and write Anki now? The pause's question (`_AnkiFree`)."""
+        from app.connect import anki_session
+        return not os.environ.get("SURASURA_NO_ANKI_SYNC") and anki_session.free(self.url, self.loaded)
 
     def on_battery(self):
         from app.connect import power

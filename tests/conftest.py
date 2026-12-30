@@ -500,6 +500,9 @@ def pytest_sessionfinish(session, exitstatus):
               + "\n".join(f"  {what} - at {site} (thread {thread})" for what, site, thread in _TIERS_LATE),
               file=sys.stderr)
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
+    lints = sys.modules.get("tests.flake_lints")
+    if lints is not None:           # (the sources the guards parsed, let go: pytest ends with five full collections, and
+        lints._TREE.clear()         #  each walked every tree still kept: ~10 s a --guards process after its last test)
     if not _TIMES["path"]:
         return
     try:

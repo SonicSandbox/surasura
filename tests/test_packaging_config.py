@@ -3,6 +3,7 @@ must pass. The spec is parsed (ast) or executed with PyInstaller's build steps s
 post-build checks run on small folders shaped like a built program."""
 import ast
 import functools
+import hashlib
 import json
 import os
 import sys
@@ -545,6 +546,33 @@ def _stand_in_archives(monkeypatch, fake_site):
     monkeypatch.setattr(package_app, "BINARY_ROOTS", [str(fake_site), os.path.join(PROJECT, "packaging")])
 
 
+@pytest.fixture(autouse=True)
+def _read_once(monkeypatch):
+    """Two slow answers that can't change during a run are the real ones, asked once: this tree's data formats (~35,000
+    lines parsed for every stubbed build) and the version a sqlite3.dll reports (a fresh Python for each program; the
+    same bytes give the same answer, other bytes are asked anew). They were half of this file's time in --guards."""
+    monkeypatch.setattr(package_app, "_data_formats", lambda: dict(_formats()))
+    monkeypatch.setattr(package_app, "sqlite_version_of", _sqlite_version_of)
+
+
+@functools.lru_cache(maxsize=None)
+def _formats():
+    return _REAL_DATA_FORMATS()
+
+
+def _sqlite_version_of(dll):
+    try:
+        with open(dll, "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return _REAL_SQLITE_VERSION_OF(dll)
+    if digest not in _VERSIONS:
+        _VERSIONS[digest] = _REAL_SQLITE_VERSION_OF(dll)
+    return _VERSIONS[digest]
+
+
+_VERSIONS = {}                                         # a sqlite3.dll's sha256 -> the version it reports
+_REAL_DATA_FORMATS, _REAL_SQLITE_VERSION_OF = package_app._data_formats, package_app.sqlite_version_of
 FROZEN = {}
 _REAL_FROZEN_MODULES = package_app.frozen_modules      # taken at import, before the fixture
 _REAL_ARCHIVE_MODULES = package_app.archive_modules    # what the real frozen_modules reads with

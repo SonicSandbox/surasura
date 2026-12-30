@@ -224,6 +224,7 @@ button.st { cursor:pointer; border-radius:50%; } button.st:hover { background:va
 .st.wait::after, .st.queued::after { position:absolute; right:-8px; bottom:-6px; }
 /* list view */
 .lv .lc { border-bottom:1px solid var(--line); padding:18px 0 14px; }
+.lv .lc.far { content-visibility:auto; contain-intrinsic-height:auto 330px; }   /* laid out once it comes near the screen (`LIST_NEAR`) */
 .lv .lc.cur { border-left:2px solid var(--accent); padding-left:14px; margin-left:-16px; }
 .lv .lc .w { font-size:calc(var(--wsz) * .62); }
 .lv .acts { margin:8px 0 6px; }
@@ -2004,16 +2005,23 @@ function reachEnd(i, told) {
 /* ---- List view (§1.1): the episode's words as cards; the card under the top edge is the one the keys act on ---- */
 let LIST_EP = -1, listObs = null;
 const D14_MS = 1000;
+/* A long episode's List (100 words and up) laid out every card before it showed one. Only the cards more than LIST_NEAR past
+   his word wait (`far`) until they come near the screen: every card above his word has its real height, so the page
+   goes to the very card and nothing moves it after. */
+const LIST_NEAR = 12;
 function drawList() {
   const st = $("stage"), i = S.ep;
   if (!epReady(i)) { setHtml(st, `<div class="sk">Opening ${esc(epTitle(i))}…</div>`); loadEp(i).then(() => { resetSeqEp(i); if (S.list && S.ep === i) { drawList(); toWord(true); } }); return; }
   const s = seq(i) || [], own = LIST_EP === i && !!st.querySelector(".lv") && ownTop();
   RC.drawList = (RC.drawList || 0) + 1;
+  const off = () => { const c = st.querySelector(".lc.cur"); return c ? c.getBoundingClientRect().top - st.getBoundingClientRect().top : null; };
+  const was = LIST_EP === i && !own ? off() : null;     // (he scrolled: the card he is at stays where it was, whatever guess above it turns real)
   SINCE = { id: null, t: 0 };
   let h = `<div class="lv"><div class="meta"><span class="ml" data-tip="${esc(epTitle(i))}">${kindIcon(EPS[i][5], gemOf(i))} ${esc(epTitle(i))}</span> · ${s.length} words</div>`;
-  s.forEach((id, k) => { h += `<div class="lc ${k === S.wi ? "cur" : ""}" data-k="${k}">${wordHtml(id, wordNow(id), true)}</div>`; });
+  s.forEach((id, k) => { h += `<div class="lc ${k === S.wi ? "cur" : ""}${k > S.wi + LIST_NEAR ? "far" : ""}" data-k="${k}">${wordHtml(id, wordNow(id), true)}</div>`; });
   h += `<div class="lend" data-ep="${i}">${EPS[i][7] ? endHtml(i) : nothingHtml(i)}</div></div>`;
   setHtml(st, h);
+  if (was != null) { const now = off(); if (now != null && Math.abs(now - was) >= 1) { st.scrollTop += now - was; KEPT_TOP = st.scrollTop; } }
   LIST_EP = i;
   if (own) toWord(BROUGHT);                            // drawn again (the door's first answer), its cards' heights changed: still at his word
   watchListEnd();
@@ -2042,7 +2050,7 @@ function listAt(k) {                                  // List: card k is the wor
 /* the word he went to, seen: List at its card (its first at the very top, its end at the end card), the word view at the
    word. That scroll is the page's own, so it never makes another card the word (near List's end the card can't reach
    the top: `listScrolled`), nor an end card it brought on screen one he read to: `BROUGHT` (his next move ends it) */
-let OWN_TOP = -1, OWN_WI = -1, SEEN_TOP = 0, BROUGHT = false;
+let OWN_TOP = -1, OWN_WI = -1, SEEN_TOP = 0, BROUGHT = false, KEPT_TOP = -1;   // (KEPT_TOP: a redraw's own scroll, no card made the word by it)
 function moved() {                                    // he goes on in List himself: its end card on screen counts from now
   if (!BROUGHT) return;
   BROUGHT = false;
@@ -2058,7 +2066,8 @@ function toWord(brought) {
 const ownTop = () => $("stage").scrollTop === OWN_TOP && S.wi === OWN_WI;   // still where the page put him
 function listScrolled() {
   const st = $("stage"), to = st.scrollTop, down = to > SEEN_TOP;
-  if (!S.list || ownTop()) return;
+  if (!S.list || ownTop() || to === KEPT_TOP) return;
+  KEPT_TOP = -1;
   OWN_TOP = -1; SEEN_TOP = to; if (down) moved();
   const top = st.getBoundingClientRect().top + 8;
   for (const el of st.querySelectorAll(".lc")) {
@@ -3096,7 +3105,7 @@ function afterFirstWord() {
   if (window.JSELFTEST && /[?&]selftest=/.test(location.search)) setTimeout(() => window.JSELFTEST(window.__J), 50);
 }
 window.__J = { S, page, normLine, readHeld, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, SHOWN_NEW, isNew, newCount, FLAGGED, ASKS, CHOSEN, setAsks, readSwaps, ASK_POLL_MS, BUSY_RETRY_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
-  RC, go, step, walk, walkNext, epStep, markWord, pickLine, selLine, chooseLine, hasCard, pickOff, srcOf, shownLines, drawPart, drawActs, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
+  RC, go, step, drawWord, walk, walkNext, epStep, markWord, pickLine, selLine, chooseLine, hasCard, pickOff, srcOf, shownLines, drawPart, drawActs, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
   openSettings, openKeys, openFlag, flagLine, closeLayer, doAction, curWordId, wordNow, seq, loadEp, epReady, blob, blobNow, kanjiTip, lineId, lineItem, stoneSvg, setDoor, mediaUrl, playWord,
   CHUNKS, RECORDED, SIDX, WORDS, SLN, buildSearch, findLines, goBack, placeNow, goPlace, restoreBack, backView, FOUND: () => ({ F, RES, RESI }), tipText, nextEp, listScrolled, D14_MS, get SWAP_SHOWN() { return SWAP_SHOWN; }, get OUTSIDE() { return OUTSIDE; }, MSIZES, msize, meaningSize, toggleMeaning, worthHtml, drawWorth };
 start();

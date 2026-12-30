@@ -42,13 +42,22 @@ def _sha256(path):
     return digest.hexdigest()
 
 
+def not_a_video(path):
+    """Why a picked file can't be a video, in plain words (None: its name says it can: `runner.video_name`)."""
+    from app.connect import runner
+    if runner.video_name(os.path.basename(path)):
+        return None
+    return f"That file isn't a video Surasura can use. It uses {', '.join(runner.VIDEO_EXTENSIONS)}."
+
+
 def record(video_path, subtitle_path, language):
     """The pairing record for `subtitle_path` (the library's copy, absolute) and `video_path` -> a dict. Raises
     `Refused` for a video that can't be linked (see `link`)."""
     from app.connect import runner, videos
     video_path = os.path.abspath(video_path)
-    if os.path.splitext(video_path)[1].lower() not in runner.VIDEO_EXTENSIONS:
-        raise Refused("That file isn't a video Connect can make cards from.")
+    why = not_a_video(video_path)
+    if why is not None:
+        raise Refused(why)
     if not os.path.isfile(video_path):
         raise Refused("That video isn't there any more.")
     if not runner._on_disk(video_path):

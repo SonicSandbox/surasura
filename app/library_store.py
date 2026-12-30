@@ -3518,21 +3518,28 @@ class Store:
     def retitle_folder_works(self):
         """In the helper's run: a title still named by its folder's path (`Show/S01`, as a season folder's work was
         named before alpha 7) gets its folder's title (`folder_title`: `Show Season 1`), the path kept among its other
-        titles (search still finds it). Never a title the user named, one with no folder or one already its folder's;
+        titles (search still finds it). So does a title an unpacker garbled (FINDS-1230, `_unpacked_title`), folder or
+        none. Never a title the user named, one with no folder or one already its folder's;
         no item, order or folder key touched, so it is done once and every later run finds nothing. One command (the
         window reads the works). Returns the ids retitled."""
-        found = [(w, folder_title(t), t) for w, t, fk in self.conn.execute(
+        found = {w: (folder_title(t), t, fk) for w, t, fk in self.conn.execute(
             "SELECT id, title, folder_key FROM works WHERE title_by_user = 0 AND folder_key IS NOT NULL "
             "AND instr(title, '/') > 0")                       # a path title has a '/': the rest is never read again
-            if path_key(t) == fk and _season_last(t) and folder_title(t) != t]
+            if path_key(t) == fk and _season_last(t) and folder_title(t) != t}
+        from app.episode_names import GARBLED
+        for w, t, fk in self.conn.execute("SELECT id, title, folder_key FROM works WHERE title_by_user = 0 AND "
+                                          "title GLOB ?", (f"*[{GARBLED}]*",)).fetchall():
+            title = self._unpacked_title(w, t, fk)          # (few titles hold such a letter: the rest is never read)
+            if title != t:
+                found[w] = (title, t, fk)
         if not found:
             return []
         with self._command("retitle_folder_works", "sync") as cmd:
             done = []
-            for wid, title, old in found:
+            for wid, (title, old, fk) in found.items():
                 row = self.conn.execute("SELECT title, titles, folder_key, title_by_user FROM works WHERE id = ?",
                                         (wid,)).fetchone()
-                if row is None or row[0] != old or row[2] != path_key(old) or row[3]:
+                if row is None or row[0] != old or row[2] != fk or row[3]:
                     continue                    # renamed, merged or gone since the read: as it is now, it stands
                 titles = row[1]
                 others = [t for t in json.loads(titles or "[]") + [old] if t != title]
@@ -3544,6 +3551,21 @@ class Store:
             if done:
                 cmd.touch()
             return done
+
+    def _unpacked_title(self, wid, title, fk):
+        """A title as its garbled name really is (`episode_names.mended`; a folder's path: `folder_title`), else as it
+        is. One read from its files' names (a loose episode's) was written NFKC, which loses some of the bytes (き's `½`):
+        it is read from those names again, when each is garbled, holds the title and says one show."""
+        from app.episode_names import mended
+        name = folder_title(title) if path_key(title) == fk else mended(title)
+        if name != title:
+            return name
+        files = [r.rsplit("/", 1)[-1] for (r,) in self.conn.execute("SELECT rel_path FROM items WHERE work_id = ?", (wid,))
+                 if r]
+        if not files or not all(mended(f) != f and title in unicodedata.normalize("NFKC", f) for f in files):
+            return title
+        shows = {show_of_name(f) for f in files}
+        return (shows.pop() if len(shows) == 1 else None) or title
 
     def join_same_shows(self):
         """Once, in the helper's run (a8, Sonic 2026-10-31: "the existing pairs joined once"; PROVISIONAL): the titles
@@ -5501,7 +5523,8 @@ class Store:
         from app.episode_names import show_key
         from app.extract import NAME_LIMIT, clean_name
         # (folded as the titles' names are: a Chinese library's 臺 is 台)
-        names = [search_fold(n, self.language) for n in (show, fk) if n]
+        # (the folder as its title reads: a garbled one's real name, FINDS-1230, is found by it)
+        names = [search_fold(n, self.language) for n in (show or folder_title(_below_tier(rel)), fk) if n]
         names += [c for c in (clean_name(n) for n in names) if c and c not in names]     # its cut (`…sur`)
         wants = [k for k in dict.fromkeys(show_key(n) for n in names) if k]
         if not wants:

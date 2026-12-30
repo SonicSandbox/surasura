@@ -149,6 +149,7 @@ body:not(.zh) .rd { margin-top:12px; }
    (warn). The first meeting has none (Sonic 12-11: its setting already puts it first) */
 .ln .lm .cm::before { content:"★"; } .ln .lm .cm.pick::before { content:"☆"; }
 .ln .lm .cm.pick { border-style:dashed; opacity:.8; } .ln .lm .cm.pick.ask { opacity:1; background:color-mix(in srgb, var(--ok) 22%, transparent); }
+.ln .lm .cm.held { border-color:var(--ink-faint); color:var(--ink-faint); }   /* another word's card has it: its ★, never green */
 .ln .lm .ak { color:var(--ink-dim); } .ln .lm .li svg.i { vertical-align:0; }
 .ln .lm .ak.waits { width:14px; height:14px; border:1.5px solid var(--warn); border-radius:50%; color:var(--warn); } .ln .lm .ak.waits::before { content:"!"; }
 .src { display:flex; align-items:center; gap:6px; font:500 12px var(--f-ja); color:var(--ink-dim); margin-top:2px; }
@@ -939,6 +940,7 @@ async function sayHello() {
       D.notyet.clear();
       setDoor("on");
       changed = await readState();
+      readHeld();
     } finally { HELLO = null; }                           // (the queue's sending is not waited for: a later focus asks)
     await flushQueue();
     if (changed || had !== JSON.stringify(routes)) { drawWord(); rail.update("all"); }   // only what the answers changed
@@ -1243,8 +1245,8 @@ const ASK_SENT = "Card asked: sending it to Surasura…";
 const ASK_POLL_MS = 10000, ASK_POLL_MAX = 60000;      // while one waits: `swaps` alone, read again (slower while nothing changes)
 const askKey = (word, lid) => word + "\u0001" + lid;
 const ASK_LOOK = { chosen: ["Your sentence", "☆ "], pending: ["Card asked", "☆ "], running: ["Making its card", ""], waits: ["No card yet", ""] };
-function askTag(x) {
-  const [name, glyph] = ASK_LOOK[x.state] || ASK_LOOK.pending, why = x.queued ? waitWord().replace("⧗ ", "") : x.why || (x.state === "pending" ? ASK_SENT : x.state === "chosen" ? "Its card will hold this one" : "");
+function askTag(x, by) {                               // `by`: the word whose card has this line (`takenBy`), "" none
+  const [name, glyph] = ASK_LOOK[x.state] || ASK_LOOK.pending, why = by && x.state === "waits" ? `On another card: ${by}. Click another sentence` : x.queued ? waitWord().replace("⧗ ", "") : x.why || (x.state === "pending" ? ASK_SENT : x.state === "chosen" ? "Its card will hold this one" : "");
   const rest = why.startsWith(name) ? why.slice(name.length).replace(/^[:.]\s*/, "") : why;
   const tip = glyph + name + (rest ? "\n" + rest[0].toUpperCase() + rest.slice(1) : "");
   // a card not made yet is one look: the dashed ☆, lit on the line you chose
@@ -1282,13 +1284,44 @@ function setAsks(list, seq, chosen) {                  // the record's asks and 
   ASKS.clear(); MADE_W.clear();
   for (const [k, y] of next) { ASKS.set(k, y); if (y.state === "made") MADE_W.add(y.word); }
   if (words.size) syncLine();
-  if (had !== [...MADE_W].sort().join("\u0001")) rail.update("marks");   // the rail's ★
+  if (had !== [...MADE_W].sort().join("\u0001")) { rail.update("marks"); readHeld(); }   // the rail's ★; the line it holds
   ASK_WAIT = words.size ? ASK_POLL_MS : Math.min(ASK_POLL_MAX, ASK_WAIT * 2);
   watchAsks();
   return words;
 }
 function putAsk(key, x) { ASKS.set(key, x); if (x.state === "made") MADE_W.add(x.word); drawAsk(x.word); ASK_WAIT = ASK_POLL_MS; watchAsks(); }
-function drawAsk(word) { drawPart("lines", word); drawPick(word); drawCards(S.ep); }   // the marks, ⇄ (dim on the card's own line), an end card's waiting words
+/* ASK-WHY 2: the sentences other words' cards have. `lines/held` says them once (the record Connect's own picks go by,
+   `ledger.used_lines`), then only that they changed: read at each hello and when a card asked here is made. A card asked
+   on this page from the very line counts at once. ONE-LINE: such a line never gives a second card, so ☆ and *Add now*
+   take the first free one; a line clicked stays that line. */
+const CARD_LINES = new Map();                                // a line as two are compared (`normLine`) → the words of its cards
+let CARD_STAMP = null, CARD_DRAW = false;
+const LINE_MARKS = /[\s　「」『』（）()【】〈〉《》“”"'‘’…‥・、，,。．.！!？?～〜ー―—–\-:;/]+/g;   // `sentences.norm_line`'s own (test_own_pick.py holds the two together)
+const normLine = (t) => t.replace(/\[sound:[^\]]*\]/g, "").replace(/&nbsp;/g, " ").replace(/<[^>]*>/g, "").replace(/\[[^\]]*\]/g, "").normalize("NFKC").replace(LINE_MARKS, "");
+function takenBy(w) {                                  // → (line, its key) → the other word whose card has it, "" none
+  const asked = new Map();
+  for (const [k, x] of ASKS) if (x.word !== w[0] && x.state !== "chosen" && x.state !== "waits") asked.set(k.slice(x.word.length + 1), x.word);
+  return (ln, lid) => asked.get(lid) || CARD_LINES.size && (CARD_LINES.get(normLine(ln[0])) || []).find((o) => o !== w[0]) || "";
+}
+function freeLine(id, w, ks = shownLines(id, w).ks) {  // the place of the first line shown that no other card has; -1: each has one
+  if (!CARD_LINES.size && !ASKS.size) return ks.length ? 0 : -1;
+  const by = takenBy(w);
+  return ks.findIndex((k) => !by(w[9][k], lineId(w[9][k], srcOf(id, w[9][k][1]))));
+}
+async function readHeld() {
+  if (!SWAP_SHOWN || !live() || !built("lines/held")) return;
+  const a = await doorCall("lines/held", { have: CARD_STAMP }, 6000);
+  if (!a || !a.ok || !Array.isArray(a.lines)) return;  // the same as it has, or not read now: as it was
+  CARD_STAMP = a.stamp; CARD_LINES.clear();
+  for (const [line, ...words] of a.lines) CARD_LINES.set(line, words);
+  drawHeld();
+}
+function drawHeld() {                                  // the lines on screen, once, when the page is idle (List: every card's)
+  if (CARD_DRAW) return;
+  CARD_DRAW = true;
+  idle(() => { CARD_DRAW = false; syncLine(); drawPart("lines"); drawPart("acts"); });
+}
+function drawAsk(word) { drawPart("lines", word); drawPick(word); drawCards(S.ep); drawHeld(); }   // the marks, ⇄ (dim on the card's own line), an end card's waiting words
 async function readSwaps() {                           // the asks alone (a press's read-back; the wait's look)
   const seq = ASK_SEQ, a = await doorCall("state", { since: sinceMs(), only: ["swaps", "chosen"] }, 6000);
   if (a && a.ok && Array.isArray(a.swaps)) for (const w of setAsks(a.swaps, seq, a.chosen)) drawAsk(w);
@@ -1500,7 +1533,7 @@ function onCard(w, k, lid) {
   const ask = ASKS.size ? ASKS.get(askKey(w[0], lid)) : null;
   return !!ask && ask.state === "made" || k === cardLine(w) && !MADE_W.has(w[0]);
 }
-function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, shown p-th; `meet`: the first-meeting one (unmarked: its class only); `pick`: Surasura's pick
+function lineHtml(id, w, k, p, sel, meet, pick, by, none) {   // line k of the word's, shown p-th; `meet`: the first-meeting one (unmarked: its class only); `pick`: Surasura's pick
   const ln = w[9][k], src = srcOf(id, ln[1]);
   const label = src ? src[0] : "", kind = src ? src[1] : "", play = src ? src[3] : "";
   const named = Number.isInteger(ln[5]) ? `${label} · p.${ln[5]}` : label;   // M2: a manga line's page (ln[5])
@@ -1517,7 +1550,8 @@ function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, sho
   const carded = onCard(w, k, lid), picked = !carded && pick;   // (`pick`: never an asked word's)
   // the ask's mark too (JOURNEY-ICONS, Sonic 12-10): an icon in the same place, never a text tag
   const cm = carded ? `<span class="li anki cm" role="img" aria-label="On your card" data-tip="${CARD_TIP}${ecTip(w)}"></span>`
-    : picked ? `<span class="li anki cm pick" role="img" aria-label="Surasura's pick" data-tip="${PICK_TIP}${ecTip(w)}"></span>` : ask ? askTag(ask) : "";
+    : picked ? `<span class="li anki cm pick" role="img" aria-label="Surasura's pick" data-tip="${PICK_TIP}${ecTip(w)}"></span>`
+    : by && (!ask || ask.state === "chosen") ? `<span class="li anki cm held" role="img" aria-label="On another card" data-tip="${esc(heldTip(w, by, !!ask, none))}"></span>` : ask ? askTag(ask, by) : "";
   // marked silent (SPEC § 4.5: the render sets ln[4] only while Always include one with audio is on): in the ▶'s
   // place, never beside a ▶ that plays
   const mute = ln[4] === 1 && !can;
@@ -1550,6 +1584,10 @@ function atHtml(w, k) {
 const cardLine = (w) => (w[6] & 8) && Number.isInteger(w[10]) && w[10] >= 0 && w[10] < w[9].length ? w[10] : -1;
 const CARD_TIP = "★ On your card\nYour Anki card holds this sentence";
 const PICK_TIP = "☆ Surasura's pick\nThe sentence its card would take, until you click another";
+/* a line another word's card has (ASK-WHY 2; words PROVISIONAL, the word never with an English 's): whose, then what it
+   means for this word where it means something: you chose it, or no sentence is left (`none`) */
+const heldTip = (w, by, chosen, none) => `★ On another card: ${by}` + (hasCard(w) || MARK.get(w[0]) ? "" : none ? `\n${ALL_HELD}: ${w[0]} waits for a free one` : chosen ? `\nYour sentence, but it gives no second card: click another one` : "");
+const ALL_HELD = "Every sentence here is on another card";
 function linesShown(w) { const n = Number(SET.sentences) || 0; return n > 0 ? Math.min(n, w[9].length) : w[9].length; }
 /* The first-meeting line (SPEC § Sentences are the list's; Sonic: its own marked line, shown by default, hideable):
    of the lines shown, the first whose source is the episode the word is first met in (its own, w[5]; outside Only i+1
@@ -1569,7 +1607,7 @@ function shownLines(id, w) {
 }
 function lineK(id = curWordId()) {                      // the chosen line (S.line: its place among those shown; another card's in List: CHOSEN), as the word's own number
   const w = id != null && wordNow(id), ks = w ? shownLines(id, w).ks : [];
-  return ks[id === curWordId() ? S.line : Math.min(CHOSEN.get(id) ?? 0, ks.length - 1)] ?? ks[0] ?? 0;
+  return ks[id === curWordId() ? S.line : Math.min(CHOSEN.get(id) ?? Math.max(0, freeLine(id, w, ks)), ks.length - 1)] ?? ks[0] ?? 0;
 }
 /* A chosen line is its word's own (JOURNEY-FIX, PROVISIONAL): CHOSEN keeps each word's (its place among the lines
    shown, this page only, never saved), so a word left and come back to keeps the line you chose, and in List each card
@@ -1577,12 +1615,12 @@ function lineK(id = curWordId()) {                      // the chosen line (S.li
    the word changes (before: S.line went back to 0 at every word, the same place on every List card). */
 const CHOSEN = new Map();
 function syncLine() {
-  const id = curWordId(), w = id != null && (CHOSEN.has(id) || ASKS.size) && wordNow(id);   // (ASKS: the asks and the choices)
+  const id = curWordId(), w = id != null && (CHOSEN.has(id) || ASKS.size || CARD_LINES.size) && wordNow(id);   // (ASKS: the asks and the choices)
   S.line = !w ? 0 : CHOSEN.has(id) ? Math.max(0, Math.min(CHOSEN.get(id), shownLines(id, w).ks.length - 1)) : askedLine(id, w);
 }
 function askedLine(id, w) {                             // ASK-MOVE: no line chosen here yet: the one its card was asked from (a reload)
   const open = openAsks(w[0]).filter(([, x]) => x.state !== "chosen" || !hasCard(w)).map(([k]) => k);
-  return open.length ? Math.max(0, shownLines(id, w).ks.findIndex((k) => open.includes(askKey(w[0], lineId(w[9][k], srcOf(id, w[9][k][1])))))) : 0;
+  return Math.max(0, open.length ? shownLines(id, w).ks.findIndex((k) => open.includes(askKey(w[0], lineId(w[9][k], srcOf(id, w[9][k][1]))))) : freeLine(id, w));
 }
 /* the word's parts, each its own region, so a setting or a press redraws only its own */
 function readingPart(w) {
@@ -1599,11 +1637,16 @@ function pickOff(id, w, k = lineK(id)) {
   if (lineItem(src) == null) return "This sentence's file isn't in your library: pick another one";
   return onCard(w, k, lineId(ln, src)) ? "Its card has this sentence: pick another one" : "";
 }
+/* ASK-WHY 2: the button dims on a line another card has and says whose; a press is still that very line's (CARD-SENT) */
+function heldOff(id, w) {
+  const ln = w[9][lineK(id)], by = ln && takenBy(w)(ln, lineId(ln, srcOf(id, ln[1])));
+  return !by ? "" : freeLine(id, w) < 0 ? ALL_HELD : `On another card (${by}): pick another one`;
+}
 function actsPart(id, w) {
   const m = MARK.get(w[0]) || "", mw = shownWait(MWAIT.get(w[0]));
   const b = (a, label, tipOn, tipOff) => `<button class="btn ${m === a ? "lit " + a + " " + mw : ""}" data-act="${a}" data-tip="${m === a ? tipOn : tipOff}${kt(a)}${m === a && mw === "queued" ? "\n" + waitWord() : ""}">${label} <span class="kc">${esc(keyOf(a))}</span></button>`;
   const route = hasCard(w) ? "swap/queue" : "card/make";
-  const off = pickOff(id, w);
+  const off = pickOff(id, w) || heldOff(id, w);
   const pick = SWAP_SHOWN && built(route) ? `<button class="btn${off ? " dim" : ""}" data-act="pick" data-tip="${off ? "⇄ " + off : hasCard(w) ? "⇄ Make its card from the highlighted sentence instead" : "Add now: make its card from the highlighted sentence"}${kt("pick")}">⇄ <span class="kc">${esc(keyOf("pick"))}</span></button>` : "";
   const look = lookOn() ? `<a class="ib" href="https://nadeshiko.co/en/search/${encodeURIComponent(w[0])}${lookQuery()}" target="_blank" rel="noopener noreferrer" aria-label="Look the word up" data-tip="⌕ Look it up in your browser${kt("lookup")}">⌕</a>` : "";
   return `<div class="actw" data-r="acts" data-w="${esc(w[0])}"><div class="acts">${b("known", "✓ Known", "Known: press again to clear it", "Known: off your list")}${b("ignore", "⊘ Ignore", "Ignored: press again to clear it", "Ignore: never study it")}${pick}</div>${look}</div>`;
@@ -1615,10 +1658,11 @@ function linesPart(id, w, list) {
   let h = "";
   const sel = !list ? S.line : CHOSEN.has(id) ? Math.min(CHOSEN.get(id), ks.length - 1) : -1;   // List: only a line chosen on its card
   // Surasura's pick, the dashed ☆ (Sonic 12-11): the card that will be made — only a word with no card (none in Anki,
-  // none asked, chosen or made here) that you neither know nor ignore, on the first line shown (the one ⇄ / Add now takes until you
+  // none asked, chosen or made here) that you neither know nor ignore, on the first free line shown (the one ⇄ / Add now takes until you
   // choose another)
-  const pk = !hasCard(w) && !MARK.get(w[0]) && !(ASKS.size && openAsks(w[0]).length) ? ks[0] : -1;
-  ks.forEach((k, p) => { h += lineHtml(id, w, k, p, p === sel, k === meet, k === pk); });
+  const at = freeLine(id, w, ks), by = takenBy(w);     // (never one another card has: ASK-WHY 2)
+  const pk = !hasCard(w) && !MARK.get(w[0]) && !(ASKS.size && openAsks(w[0]).length) ? ks[at] : -1;
+  ks.forEach((k, p) => { h += lineHtml(id, w, k, p, p === sel, k === meet, k === pk, by(w[9][k], lineId(w[9][k], srcOf(id, w[9][k][1]))), at < 0); });
   // ASK-MOVE-2: the sentence its card takes isn't a line shown (a new list, fewer lines a word): said, never no mark at all (PROVISIONAL words)
   const away = ASKS.size && openAsks(w[0]).find(([key]) => askOf(w, key.slice(w[0].length + 1))), look = away && ASK_LOOK[away[1].state];
   const gone = away && !ks.some((k) => askKey(w[0], lineId(w[9][k], srcOf(id, w[9][k][1]))) === away[0]) ? `<div class="more" data-away="1"${away[1].why ? ` data-tip="${esc(away[1].why)}"` : ""}>${look[1]}${look[0]} · its sentence isn't listed here now. Click one to change it</div>` : "";
@@ -2144,7 +2188,7 @@ function sheet(id, html) {
   $("layer").innerHTML = `<div class="scrim" data-close="1"><div class="sheet" id="${id}" role="dialog" aria-modal="true">${html}</div></div>`;
 }
 const HELP = {
-  lines: [["Sentences", ["★ at a sentence's right: it is on your card — your Anki card holds it.", "☆ (dashed): Surasura's pick — the card to be made: the sentence it takes, while the word has no card.", "☆ lit: the sentence you chose for its card. Click another one and it moves there. ← → only look.", "The spinner: making its card · ! in a ring: no card yet. Hover one for what it waits for.", "The rest follow in your list's ranking.", "▶ plays the line where your file can be played here.", "With Always include one with audio on, a line with no audio shows a muted speaker: its card takes one you can hear."]], ["Under each line", ["Its kind (anime, book, YouTube…), the show and the episode.", "⚑ flags a line for Send report: you see it before anything is sent."]]],
+  lines: [["Sentences", ["★ at a sentence's right: it is on your card — your Anki card holds it.", "☆ (dashed): Surasura's pick — the card to be made: the sentence it takes, while the word has no card.", "☆ lit: the sentence you chose for its card. Click another one and it moves there. ← → only look.", "★ grey: another word's card has it, so it gives no second one. Hover it for whose.", "The spinner: making its card · ! in a ring: no card yet. Hover one for what it waits for.", "The rest follow in your list's ranking.", "▶ plays the line where your file can be played here.", "With Always include one with audio on, a line with no audio shows a muted speaker: its card takes one you can hear."]], ["Under each line", ["Its kind (anime, book, YouTube…), the show and the episode.", "⚑ flags a line for Send report: you see it before anything is sent."]]],
   more: [["More", ["Forms you'll meet: the forms of the word in your content.", "Kanji: hover one for its meaning and readings."]]],
   tones: [["Tones", ["1 high · 2 rising · 3 dipping · 4 falling.", "A dot a syllable, in its tone's colour."]]],
   rail: [["The rail", ["‹ › the episode before and after (PgUp / PgDn).", "The title opens the picker: every show, one row each.", "Ready to watch, on its top: each show's next episode with every word learned; when none is, each show's next with its words to learn.", "The stone is the episode's state in Surasura; click it to mark it pre-studied."]], ["Marks", ["✦ high leverage · ⚖ lots soon, rare later · 文 a reading word.", "✓ known · ⊘ ignored, greyed in the list."]], ["Stones", ["Rock: no cards yet · raw gem: cards in Anki · cut gem: watched or read.", "The sheen and sparkle: pre-studied."]]],
@@ -3051,7 +3095,7 @@ function afterFirstWord() {
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && D.state !== "unopened") hello(); });
   if (window.JSELFTEST && /[?&]selftest=/.test(location.search)) setTimeout(() => window.JSELFTEST(window.__J), 50);
 }
-window.__J = { S, page, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, SHOWN_NEW, isNew, newCount, FLAGGED, ASKS, CHOSEN, setAsks, readSwaps, ASK_POLL_MS, BUSY_RETRY_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
+window.__J = { S, page, normLine, readHeld, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, SHOWN_NEW, isNew, newCount, FLAGGED, ASKS, CHOSEN, setAsks, readSwaps, ASK_POLL_MS, BUSY_RETRY_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
   RC, go, step, walk, walkNext, epStep, markWord, pickLine, selLine, chooseLine, hasCard, pickOff, srcOf, shownLines, drawPart, drawActs, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
   openSettings, openKeys, openFlag, flagLine, closeLayer, doAction, curWordId, wordNow, seq, loadEp, epReady, blob, blobNow, kanjiTip, lineId, lineItem, stoneSvg, setDoor, mediaUrl, playWord,
   CHUNKS, RECORDED, SIDX, WORDS, SLN, buildSearch, findLines, goBack, placeNow, goPlace, restoreBack, backView, FOUND: () => ({ F, RES, RESI }), tipText, nextEp, listScrolled, D14_MS, get SWAP_SHOWN() { return SWAP_SHOWN; }, get OUTSIDE() { return OUTSIDE; }, MSIZES, msize, meaningSize, toggleMeaning, worthHtml, drawWorth };

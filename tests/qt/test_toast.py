@@ -80,6 +80,22 @@ def test_a_reworded_toast_shows_its_new_words_at_once_whether_or_not_it_reads_sa
     assert host.text == JA and host.card.base == JA and host.saving
 
 
+@pytest.mark.parametrize("first, then", [("保存中", "✓ 設定を保存しました"), ("正在保存设置…", "✓ 已保存")])
+def test_a_toast_that_becomes_other_words_never_moves_its_undo(clock, stage, first, then):
+    """SMALL-24: *Saving…* turns into *✓ Saved* while the pointer may be on Undo: the longer one's room is kept from
+    the start, and after."""
+    host = toast.ToastHost(stage)
+    host.show(first, undo=lambda: None, becomes=then)
+    _up(host, clock)
+    card = host.card
+    before = (card.geometry(), card.buttons[0].geometry())
+    host.reword(then)
+    QApplication.processEvents()
+    assert card.text.text() == then and (card.geometry(), card.buttons[0].geometry()) == before
+    host.show(first)                                          # the next toast is as wide as its own words again
+    assert card.width() < before[0].width()
+
+
 def test_a_long_message_is_elided_within_92_percent_and_kept_whole_in_its_tooltip(clock, stage):
     host = toast.ToastHost(stage)
     long_zh = ZH * 8

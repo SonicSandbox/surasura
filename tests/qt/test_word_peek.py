@@ -148,7 +148,7 @@ def test_a_card_opened_by_a_click_alone_has_its_two_buttons_at_its_foot_at_once(
     win, lst, i, provider = peek
     row = lst.model().entries[i][1]
     win.words._cards = {row.key: _card(row, new=words)}        # its words are here already (the pointer passed over it)
-    provider.ask = lambda *_a: None                            # ... and no later answer lays the card out again
+    provider.ask = provider.sentences = lambda *_a: None       # ... and no later answer lays the card out again
     QTest.mouseClick(lst.viewport(), Qt.MouseButton.LeftButton, pos=_new_part(lst, i)[1].center())
     card = win.words.card
     assert wait_until(lambda: card.isVisible() and card.kept, 3)

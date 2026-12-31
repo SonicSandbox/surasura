@@ -10,9 +10,10 @@ import os
 import threading
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
 
-from app import theme
+from app import path_utils, theme
 from app.qt import bridge, strings, style, tooltip
 from app.services import window_idle
 
@@ -34,6 +35,7 @@ class Going(QWidget):
         style.apply(app)
         self.setObjectName("startgate")
         self.setWindowTitle(strings.WORDMARK_NAME)
+        self.setWindowIcon(QIcon(path_utils.get_icon_path()))
         f = theme.text_factor(style.current()[1])
         root = QVBoxLayout(self)
         root.setContentsMargins(*[round(24 * f)] * 4)

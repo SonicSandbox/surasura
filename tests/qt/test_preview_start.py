@@ -18,6 +18,7 @@ def goes(qapp, pc, monkeypatch):  # noqa: F811
     def made(self, app, version):
         real(self, app, version)
         shown.append(self.heading.text())
+        assert not self.windowIcon().isNull()                                     # Surasura's own, on the taskbar too
     monkeypatch.setattr(preview_start.Going, "__init__", made)
 
     def go(**kw):

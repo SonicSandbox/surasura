@@ -34,6 +34,11 @@ moved out of the window, its rules called where they live (`update_checker`, `up
   nothing changed). `back_version()` / `go_back()` (↩ Back): the version kept before it, put back by the updater's own
   Go back (`prepare_go_back`), this version skipped so the older one never offers it again by itself — the update's
   own path (the wait list, the locks, the hand-over), its state's `back` set.
+- PREVIEW-FIRST: **a new preview goes in at the start**, before the library opens (`preview_for_start`,
+  `install_at_start`: the window's `app/qt/preview_start.py`): copied, then the close's own steps (`_put_in`), the swapper
+  opening the new version. Each version has one try at a start, written down before it (`updater.note_start_try`). A
+  finished copy is kept for the next start and checked again before use (`updater.keep_stage` / `kept_stage`). While
+  the window is open the feed is looked at every FEED_EVERY s (`look_at_feed`). A close gives way to a new start.
 - `reconcile()` at start (`consume_result`): `ok` → the telemetry update event; `failed` → `record_failed_version`,
   `write_report`, a `failed` state and a *Needs you* entry (seen stops counting, stays listed: P1.2-1); `failure()` is
   the newest unseen one as a `StatusService` provider reads a line.
@@ -72,10 +77,12 @@ _MB = 1 << 20
 Program = namedtuple("Program", "key name can_stop")
 Failure = namedtuple("Failure", "text at seen version report")
 State = namedtuple("State", "state version cls body notes_url critical open_now done total programs message report "
-                            "needs_you updated seq retry check_failed back back_to",
-              defaults=(False, None, False, ""))
+                            "needs_you updated seq retry check_failed back back_to quiet",
+              defaults=(False, None, False, "", None))
 # `back_to` (BETA-AUTO): after an update landed, ↩ Back's version (`back_version`, read by `reconcile` on its worker),
 # or "": the next start's 🔥 toast offers it.
+# `quiet` (PREVIEW-FIRST): the preview that goes in by itself, for the bar's one line -> ("copying" | "ready", version), or
+# None.
 # A check that couldn't check (UPDATE-SAYS): `why` "busy" · "offline" · "certificate" · "error" (update_checker.CheckFailure's), `at`
 # when (epoch seconds), `reset` when GitHub answers again (or None), `detail` the error as the app log has it.
 CheckFailed = namedtuple("CheckFailed", "why at reset detail")
@@ -93,9 +100,15 @@ BACK_FAILED = "Couldn't go back: {error}. Nothing changed."
 # (`_stage_for_close`) and put in when the window closes (`install_on_close`). A 🧪 beta from GitHub still asks
 # (PROVISIONAL: the ruling names previews); a stable release always asks.
 AUTO_CHANNELS = ("preview",)
-CLOSE_WAIT = 45.0       # s the closing window gives Surasura's other programs to end (Piyo's server steps aside by
-                        # itself once the update lock is held: two looks, then a read under way gets its 30 s)
+CLOSE_WAIT = 180.0      # s the closing window gives Surasura's other programs to end (Piyo's server steps aside by
+                        # itself once the update lock is held; Connect after its batch of cards, often past the 45 s this
+                        # was: PREVIEW-FIRST, PROVISIONAL). Nobody waits on it: a new start ends it (`_opened_again`)
 CLOSE_POLL = 0.5
+# PREVIEW-FIRST: at a start the new preview goes in before the library opens (`install_at_start`).
+START_WAIT = 60.0       # s its small window waits for Surasura's other programs (*Not now* ends it; Connect took 41-50 s to
+                        # leave with Anki hung). Once a version: a later start puts it in only when nothing runs
+START_LOCK_WAIT = 5.0   # s for the update lock: a close still waiting lets it go once it sees this start
+FEED_EVERY = 120.0      # s between two looks at the feed while the window is open (a list of its files, `feed_mark`)
 OFFLINE = ("Couldn't reach GitHub to download the update. Check your connection, then Try again — or download it from "
            "the releases page.")
 # TLS-ROOTS (PROVISIONAL): GitHub answered, its certificate wasn't accepted here: not the connection's fault
@@ -208,6 +221,9 @@ class UpdateService:
         self._back_to = ""              # BETA-AUTO: ↩ Back's version, read once an update landed
         self._staging = None            # BETA-AUTO: the version being copied for the close, or None
         self._ready = None              # BETA-AUTO: (info, marker) staged, put in when the window closes
+        self._quiet = None              # PREVIEW-FIRST: the state's `quiet`
+        self._feed_mark = None          # PREVIEW-FIRST: the feed as last read (`look_at_feed`)
+        self._looks_end = threading.Event()  # the window closes: the looks at the feed end
         self._kept = None               # BETA-AUTO: the locks an armed close holds until this process ends
         self._subscribers = []
         self._state = State(NONE, "", "NONE", "", "", False, False, None, None, (), None, None, (), None, 0)
@@ -251,6 +267,9 @@ class UpdateService:
             if not os.environ.get("SURASURA_NO_UI_TIMERS"):
                 self.reconcile()
             self.check(now=True)
+            if not os.environ.get("SURASURA_NO_UI_TIMERS") and os.environ.get(update_checker.PREVIEW_FEED_ENV):
+                while not self._looks_end.wait(FEED_EVERY):    # PREVIEW-FIRST: a preview whose files came after the start
+                    self.look_at_feed()
         threading.Thread(target=work, name="update-begin", daemon=True).start()
 
     def reconcile(self):
@@ -260,7 +279,10 @@ class UpdateService:
             res = updater.consume_result()
         except Exception:
             res = None
-        updater.clean_leftovers()                     # a cancelled update's stage, once nothing holds it
+        if self._previews_on():                       # a cancelled update's stage, once nothing holds it — never a
+            updater.clean_leftovers(keep_ready=True)  # preview's finished copy (PREVIEW-FIRST)
+        else:
+            updater.clean_leftovers()
         if not res:
             return "none"
         if res.get("status") == "success":
@@ -384,15 +406,7 @@ class UpdateService:
         info = self._newer_preview(info)
         if info is not None:
             try:
-                cls = update_checker.classify_update(__version__, info)
-                failed = updater.failed_version(current)
-                cls = updater.effective_class(
-                    cls, info,
-                    skipped_version=current.get("skipped_version", ""),
-                    auto_enabled=current.get("auto_update_enabled", True),
-                    can_apply=updater.can_auto_apply(info),
-                    failed_version=failed,
-                )
+                cls, failed = self._class_of(info, current)
             except Exception as e:                    # a step on this PC (a frozen-only one): a newer release is still
                 cls = self._manual(info)              # offered, as a download (fail closed), and the log says where
                 import traceback
@@ -414,6 +428,18 @@ class UpdateService:
             outcome, line = "none", f"up to date (v{__version__}; the latest is v{info.version})"
         path_utils.write_app_log(f"updates: {line}")
         return info, cls, failed, gone_wrong, outcome
+
+    @staticmethod
+    def _class_of(info, current):
+        """What `info` is for this install and these settings -> (class, the version whose in-app update failed)."""
+        failed = updater.failed_version(current)
+        return updater.effective_class(
+            update_checker.classify_update(__version__, info), info,
+            skipped_version=current.get("skipped_version", ""),
+            auto_enabled=current.get("auto_update_enabled", True),
+            can_apply=updater.can_auto_apply(info),
+            failed_version=failed,
+        ), failed
 
     @staticmethod
     def _newer_preview(info):
@@ -504,12 +530,154 @@ class UpdateService:
         from app.services.settings import thaw
         return settings_manager.update_test_versions_on(thaw(self.settings.get()))
 
+    def _previews_on(self):
+        """Do previews go in by themselves here: a feed on this PC, the check on, 🧪 on (never raises)."""
+        try:
+            if not os.environ.get(update_checker.PREVIEW_FEED_ENV) or not self._may_check():
+                return False
+            from app import settings_manager
+            from app.services.settings import thaw
+            return settings_manager.update_test_versions_on(thaw(self.settings.get()))
+        except Exception:
+            return False
+
+    def _feed_preview(self):
+        """The feed's preview when it is whole, newer than this version and goes in by itself, else None."""
+        from app.services.settings import thaw
+        info = update_checker.preview_info()
+        if info is None or update_checker.parse_version(info.version) <= update_checker.parse_version(__version__):
+            return None
+        return info if self._installs_on_close(info, self._class_of(info, thaw(self.settings.get()))[0]) else None
+
+    def look_at_feed(self):
+        """(The service's own thread, every FEED_EVERY s.) PREVIEW-FIRST: a preview that came, or became whole, since the
+        start is copied now. The feed is read only when its files changed since the last look; GitHub isn't asked."""
+        try:
+            mark = update_checker.feed_mark()
+            if mark is None or mark == self._feed_mark or not self._previews_on():
+                return False
+            with self._lock:
+                if self._checking or self._staging or self._update is not None or self._quitting:
+                    return False                      # (the mark isn't kept: looked at again next time)
+                offered = getattr(self._info, "version", "")
+            info = self._feed_preview()
+            self._feed_mark = mark
+            if info is None or (offered and update_checker.parse_version(offered) >=
+                                update_checker.parse_version(info.version)):
+                return False
+            return self._stage_for_close(info)
+        except Exception as e:
+            path_utils.write_app_log(f"updates: the look at the preview feed failed ({type(e).__name__}: {e})")
+            return False
+
+    @staticmethod
+    def _copy(info):
+        """`info`'s program beside this one: the finished copy an earlier session kept, else made now and kept."""
+        marker = updater.kept_stage(info)
+        if marker is None:
+            marker = updater.prepare_update(info, window=False)
+            updater.keep_stage(marker)
+        return marker
+
+    def _say_quiet(self, quiet):
+        with self._lock:
+            if self._quiet == quiet or self._quitting:
+                return
+            self._quiet = quiet
+            snap = self._assign(self._state.state, keep=True)
+        self._send(snap)
+
+    # --- PREVIEW-FIRST: a new preview goes in at the start ------------------------------------------------------- #
+    def preview_for_start(self):
+        """(Before the library opens; milliseconds.) The preview this start puts in first, or None: previews off, the
+        feed not whole or not newer, the last swap's marker or result still there (its outcome is told first), or this
+        version already had its try at a start (`updater.note_start_try`: never a loop). Never raises."""
+        try:
+            if not self._previews_on() or getattr(self.settings, "unread", False) is True:
+                return None
+            if os.path.exists(updater.marker_path()) or os.path.exists(updater.result_path()):
+                return None                           # (the marker first: the swapper writes its result, then removes it)
+            info = self._feed_preview()
+            if info is None:
+                return None
+            version, step = updater.start_tried()
+            if version == info.version:
+                kept = updater.kept_marker().get("target_version") == info.version
+                if step == updater.START_WAITED:
+                    return None if updater.running_children() else info
+                if step != updater.START_COPY or not kept:
+                    return None
+            return info
+        except Exception as e:
+            path_utils.write_app_log(f"updates: the start's look for a preview failed ({type(e).__name__}: {e})")
+            return None
+
+    def install_at_start(self, info, progress=None, waits=None, stop=None, wait=START_WAIT, poll=CLOSE_POLL,
+                         clock=time.monotonic, sleep=time.sleep):
+        """(A worker's, the start's small window up, the library not open.) `info` copied — or its kept copy checked —
+        and put in as at a close (`_put_in`), the swapper opening the new version, or this one again should it fail.
+        `stop()` -> why to leave it (*Not now*), looked at until it is armed; `waits(programs)`: what it waits for.
+        -> ("installed", "") : this process ends now, this service kept until then (its locks); else (why not, in
+        words): open this version. Never raises."""
+        version, said = info.version, []
+
+        def give_up(why, result):
+            path_utils.write_app_log(f"updates: 🔥 v{version} not put in at this start ({why}); v{__version__} opens")
+            said.append(why)
+            return result
+
+        def report(done, total):
+            if stop is not None and stop():
+                raise updater.Cancelled("not now")
+            if progress is not None:
+                progress(done, total)
+        lock, result = None, "broke"
+        try:
+            until = clock() + START_LOCK_WAIT
+            lock = updater.take_update_lock()
+            while lock is None and clock() < until:
+                sleep(poll)
+                lock = updater.take_update_lock()
+            if lock is None:
+                return give_up("another Surasura update holds its lock", "locked"), said[-1]
+            again = updater.start_tried() == (version, updater.START_WAITED)
+            kept = updater.kept_marker().get("target_version") == version
+            if not updater.note_start_try(version, updater.START_PUT_IN if kept else updater.START_COPY):
+                return give_up("its try couldn't be written down", "no note"), said[-1]
+            try:
+                marker = updater.kept_stage(info, report) if kept else None
+                if kept and marker is None:
+                    return give_up("its copy was damaged: it is made again", "gone"), said[-1]
+                if marker is None:
+                    marker = updater.prepare_update(info, progress_cb=report, window=False)
+                    updater.keep_stage(marker)
+            except updater.Cancelled as e:
+                result = "stopped"
+                return give_up(str(e), result), said[-1]
+            except Exception as e:
+                updater.write_report("copy at the start", e, to_version=version)
+                return give_up(str(e), "no copy"), said[-1]
+            held, lock = lock, None                   # (`_put_in`'s to let go, or to keep)
+            result = self._put_in(info, dict(marker, window=True), held, 0 if again else wait, poll, clock, sleep, give_up,
+                                  stop=stop, waits=waits,
+                                  before=lambda: updater.note_start_try(version, updater.START_PUT_IN))
+            return result, (said[-1] if said else "")
+        except Exception as e:
+            return give_up(f"{type(e).__name__}: {e}", "broke"), said[-1]
+        finally:
+            if lock is not None:
+                updater.drop_update_lock(lock)
+            if result == "busy":                      # nothing failed: tried again — with no wait — at the next start
+                updater.note_start_try(version, updater.START_WAITED)
+            elif result in ("stopped", "upkeep"):
+                updater.note_start_try("", "")
+
     def _stage_for_close(self, info, stage=None):
         """(A worker.) `info`'s program put together beside this one (`updater.prepare_update`, headless: no splash, no
         new window after the swap) — no update lock, nothing held, nothing stepping aside: the learner's work goes on.
         One at a time; a version already staged isn't staged again. A failure is logged and left: the next check (the
         next start) tries again. -> True when staged."""
-        stage = stage or (lambda i: updater.prepare_update(i, window=False))
+        stage = stage or self._copy
         version = getattr(info, "version", "")
         with self._lock:
             ready = self._ready
@@ -517,6 +685,7 @@ class UpdateService:
                     or (ready is not None and ready[0].version == version):
                 return False
             self._staging, self._ready = version, None   # (a newer copy discards the older one's folder first)
+        self._say_quiet(("copying", version))
         marker = None
         try:
             marker = stage(info)
@@ -530,6 +699,7 @@ class UpdateService:
                     self._ready = (info, marker)
                 else:
                     marker = None
+            self._say_quiet(("ready", version) if marker is not None else None)
         if marker is not None:
             path_utils.write_app_log(f"updates: 🔥 v{version} is ready: it goes in when Surasura closes")
         return marker is not None
@@ -553,7 +723,7 @@ class UpdateService:
         with self._lock:
             ready, staging, update = self._ready, self._staging, self._update
         if staging:                                   # (a newer copy may be discarding the ready one's folder)
-            path_utils.write_app_log(f"updates: 🔥 v{staging} was still being copied at the close: next close")
+            path_utils.write_app_log(f"updates: 🔥 v{staging} was still being copied at the close: next start")
             return "staging"
         if ready is None:
             return "none"
@@ -573,19 +743,37 @@ class UpdateService:
 
         def give_up(why, result):
             path_utils.write_app_log(f"updates: 🔥 v{version} not put in at this close ({why}); "
-                                     f"v{__version__} keeps running, tried again next close")
+                                     f"v{__version__} keeps running, tried again next start")
             return result
 
         lock = updater.take_update_lock()
         if lock is None:
             return give_up("another Surasura update holds its lock", "locked")
-        held = None
+        return self._put_in(info, marker, lock, wait, poll, clock, sleep, give_up, stop=self._opened_again)
+
+    @staticmethod
+    def _opened_again():
+        """(A close, its window's claim let go.) A start that came after it puts the preview in itself: the close leaves,
+        or each would wait for the other."""
+        from app.instance_name import window_open
+        return "Surasura was opened again" if window_open() else ""
+
+    def _put_in(self, info, marker, lock, wait, poll, clock, sleep, give_up, stop=None, waits=None, before=None):
+        """A close's and a start's last steps, the update lock (`lock`) held: the wait for other programs, the library's
+        locks, its copy, the swapper armed. `stop()` -> why to leave it; `before()`: the start's try written down, False:
+        not armed. -> "installed" (the locks kept until this process ends), else `give_up`'s answer, every lock let go."""
+        version, held = getattr(info, "version", ""), None
         try:
             deadline = clock() + wait
             while True:
+                why = stop() if stop is not None else ""
+                if why:
+                    return give_up(why, "stopped")
                 left = updater.running_children(list(self._active() or ()))
                 if not left:
                     break
+                if waits is not None:
+                    waits([str(c.get("name")) for c in left])
                 if clock() >= deadline:
                     return give_up("still running: " + ", ".join(sorted({str(c.get("name")) for c in left})), "busy")
                 sleep(poll)
@@ -599,13 +787,18 @@ class UpdateService:
             except Exception as e:
                 updater.write_report("keep a copy", e, to_version=version)
                 return give_up(f"the library's copy couldn't be kept: {e}", "no copy")
+            why = stop() if stop is not None else ""
+            if why:                                   # (while the library was copied)
+                return give_up(why, "stopped")
+            if before is not None and not before():
+                return give_up("its try couldn't be written down", "no note")
             update_snapshot.record(__version__, version, channel, snapshot, newer)
             try:
                 path_utils.write_install_note()
             except Exception as e:
                 print(f"Install note: {e}")
             try:
-                updater.arm_and_launch(marker)
+                updater.arm_and_launch(dict(marker, app_pid=os.getpid()))
             except Exception as e:
                 updater.write_report("start updater", e, to_version=version)
                 return give_up(f"the updater couldn't start: {e}", "no updater")
@@ -994,6 +1187,7 @@ class UpdateService:
     def quit(self):
         """The window closes (the Tk `on_closing`): an update still waiting is cancelled and nothing held starts. Call it
         before the registry's `quit`."""
+        self._looks_end.set()
         with self._lock:
             self._quitting = True
             update = self._update
@@ -1056,13 +1250,15 @@ class UpdateService:
         now = self._state
         if keep:
             self._state = now._replace(needs_you=tuple(self._needs), updated=self._updated, open_now=False,
-                                       seq=now.seq + 1, check_failed=self._check_failed, back_to=self._back_to)
+                                       seq=now.seq + 1, check_failed=self._check_failed, back_to=self._back_to,
+                                       quiet=self._quiet)
             return self._state
         update = self._update
         if update is not None and update.back and not update.ended:   # ↩ Back under way: its version, no offer's words
             self._state = State(state, version if version is not None else update.info.version, "BACK", "", "", False,
                                 False, done, total, tuple(programs), message, report, tuple(self._needs),
-                                self._updated, now.seq + 1, False, self._check_failed, True, self._back_to)
+                                self._updated, now.seq + 1, False, self._check_failed, True, self._back_to,
+                                self._quiet)
             return self._state
         info = self._info
         cls = self._cls if info is not None else "NONE"
@@ -1070,7 +1266,8 @@ class UpdateService:
             state, version if version is not None else getattr(info, "version", ""), cls,
             body(cls, info, self._failed_version) if info is not None else "", getattr(info, "notes_url", "") or "",
             bool(getattr(info, "critical", False)), open_now, done, total, tuple(programs), message, report,
-            tuple(self._needs), self._updated, now.seq + 1, retry, self._check_failed, False, self._back_to)
+            tuple(self._needs), self._updated, now.seq + 1, retry, self._check_failed, False, self._back_to,
+            self._quiet)
         return self._state
 
     def _send(self, snap):

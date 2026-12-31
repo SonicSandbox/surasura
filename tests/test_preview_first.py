@@ -1,0 +1,289 @@
+"""PREVIEW-FIRST: a new preview goes in at the start, before the library opens (`updates.install_at_start`).
+
+A signed stand-in feed built by the packager, an installed program in a temp folder with a Japanese name, the real copy
+and the real swapper (`updater_helper.run_folder`, Windows' part played by `FakeOps`). What a wrong answer would cost:
+  * a loop: a start that tries, fails, opens the old version and tries again for ever;
+  * a learner's ✓ or a running batch of cards lost through the swap;
+  * the preview missed again and again: a late feed, a copy thrown away, a close that met a batch of cards.
+"""
+import json
+import os
+import threading
+
+import pytest
+
+import updater_helper
+from app import ed25519
+from app import path_utils
+from app import update_checker
+from app import updater
+from app.services import updates as U
+from app.services.jobs import JobRegistry
+from tests import services_helpers as h
+from tests import update_kit as kit
+from tests.test_services_updates import FakeSettings, TICK_ON
+
+CONNECT = {"pid": 7, "name": updater.CONNECT_ROW, "stop": None}
+
+
+class PC:
+    """One PC: its installed program, its feed, what else of Surasura's runs, and each start of the window."""
+
+    def __init__(self, tmp_path, monkeypatch):
+        self.m, self.children, self.log, self.copied, self.launched, self.services = monkeypatch, [], [], [], [], []
+        kit.isolate_registry(monkeypatch)
+        self.root = kit.install(tmp_path, monkeypatch)
+        monkeypatch.setattr(U, "__version__", kit.OLD)
+        monkeypatch.setattr(update_checker, "PREVIEW_KEYS", (ed25519.public_key(kit.SEED),))
+        self.feed = kit.build_release(tmp_path, monkeypatch)
+        monkeypatch.delenv(update_checker.UPDATE_SOURCE_ENV)
+        monkeypatch.setenv(update_checker.PREVIEW_FEED_ENV, str(self.feed))
+        monkeypatch.delenv("SURASURA_NO_UPDATE_CHECK", raising=False)
+        monkeypatch.setattr(update_checker, "get_update_info", lambda *a, **k: None)
+        monkeypatch.setattr(updater, "running_children", lambda *a, **k: list(self.children))
+        monkeypatch.setattr(updater, "hold_library_locks", lambda *a, **k: [])
+        monkeypatch.setattr(path_utils, "write_app_log", self.log.append)
+        monkeypatch.setattr(path_utils, "write_install_note", lambda *a, **k: None)
+        real = updater.prepare_update
+        monkeypatch.setattr(updater, "prepare_update", lambda info, progress_cb=None, window=True: (
+            self.copied.append(info.version), real(info, progress_cb, window))[1])
+        monkeypatch.setattr(updater, "_launch_swapper", self._launch)
+        # the swapper's part: no splash on the screen, its recovery entry never written to the real RunOnce key
+        monkeypatch.setattr(updater_helper, "show_splash", lambda *a, **k: None)
+        monkeypatch.setattr(updater_helper, "arm_recovery", lambda *a, **k: None)
+        monkeypatch.setattr(updater_helper, "forget_recovery", lambda *a, **k: None)
+
+    def _launch(self, marker):
+        self.launched.append(marker)
+        updater.write_marker(marker)
+
+    def start(self, settings=None):
+        svc = U.UpdateService(settings or FakeSettings(TICK_ON), JobRegistry(), on_quit=lambda: None)
+        self.services.append(svc)
+        return svc
+
+    def first(self, svc=None, **kw):
+        """A start: its preview put in first when there is one -> the outcome, or None (the window opens at once)."""
+        svc = svc or self.start()
+        info = svc.preview_for_start()
+        return None if info is None else svc.install_at_start(info, poll=0.01, **{"wait": 0.05, **kw})[0]
+
+    def end(self, svc):
+        """That start's process ends: the OS lets its locks go."""
+        svc.quit()
+        if svc._kept:
+            updater.drop_update_lock(svc._kept[0])
+            svc._kept = None
+
+    def swap(self, **ops):
+        """The swapper runs, its app gone -> what it asked of Windows."""
+        ops = kit.FakeOps(**ops)
+        clock = iter(range(10 ** 6))
+        updater_helper.run_folder(updater.marker_path(), self.launched[-1], ops, clock=lambda: next(clock),
+                                  sleep=lambda _s: None)
+        with open(updater.result_path(), encoding="utf-8") as f:
+            ops.result = json.load(f)
+        return ops
+
+    def copied_in_session(self):
+        """A session that copies the preview quietly and is closed with nothing put in."""
+        svc = self.start()
+        svc._stage_for_close(svc._feed_preview())
+        assert svc._ready is not None
+        self.end(svc)
+
+    def part(self):
+        return next(p for p in self.feed.iterdir() if "part_app" in p.name)
+
+
+@pytest.fixture
+def pc(tmp_path, monkeypatch):
+    made = PC(tmp_path, monkeypatch)
+    yield made
+    for svc in made.services:
+        made.end(svc)
+    assert h.until(lambda: not [t for t in threading.enumerate() if t.name.startswith("update-")], seconds=15)
+
+
+def _lock_free():
+    held = updater.take_update_lock()
+    updater.drop_update_lock(held) if held else None
+    return held is not None
+
+
+def test_a_new_preview_goes_in_at_the_start_and_surasura_opens_in_it(pc):
+    svc = pc.start()
+    assert pc.first(svc) == "installed" and pc.launched[0]["window"] is True
+    assert pc.start().preview_for_start() is None        # (armed: the new version's own start never begins another)
+    pc.end(svc)
+    ops = pc.swap()
+    assert ops.result["status"] == "success", ops.result["reason"]
+    assert (pc.root / "Surasura.exe").read_bytes() == kit.program(kit.NEW)["Surasura.exe"]
+    assert len(ops.started) == 1 and pc.start().preview_for_start() is None     # (its result is told first)
+    assert updater.consume_result()["status"] == "success"
+
+
+def test_a_copy_finished_in_an_earlier_session_goes_in_at_the_next_start_without_copying_again(pc):
+    pc.copied_in_session()
+    again = pc.start()
+    again.reconcile()                                    # (a start that only opens leaves it there too)
+    assert pc.first() == "installed" and pc.copied == [kit.NEW]
+
+
+def test_a_kept_copy_a_power_cut_emptied_is_never_put_in_and_is_made_again(pc):
+    pc.copied_in_session()
+    exe = os.path.join(updater.kept_marker()["staged"], "Surasura.exe")
+    size = os.path.getsize(exe)
+    with open(exe, "wb") as f:
+        f.write(b"\0" * size)
+    assert pc.first() == "gone" and not pc.launched and updater.kept_marker() == {}
+    assert pc.start().preview_for_start() is None and _lock_free()
+    svc = pc.start()
+    assert svc._stage_for_close(svc._feed_preview()) and pc.copied == [kit.NEW] * 2
+
+
+def test_another_build_of_the_same_version_in_the_feed_is_copied_again(pc):
+    pc.copied_in_session()
+    marker = updater.kept_marker()
+    marker["files"]["Surasura.exe"] = "0" * 64
+    updater.keep_stage(marker)
+    assert updater.kept_stage(pc.start()._feed_preview()) is None
+
+
+# --- never a loop ----------------------------------------------------------------------------------------------- #
+@pytest.mark.parametrize("kept", [False, True])
+def test_a_swap_that_fails_opens_the_old_version_and_no_start_tries_it_again(pc, kept):
+    if kept:
+        pc.copied_in_session()
+    svc = pc.start()
+    assert pc.first(svc) == "installed"
+    pc.end(svc)
+    ops = pc.swap(window=None)                           # the new version never shows its window
+    assert (pc.root / "Surasura.exe").read_bytes() == kit.old_program()["Surasura.exe"]
+    assert ops.started[-1][0].endswith("Surasura.exe") and len(ops.started) == 2      # the old one opened again
+    assert pc.first() is None
+    os.remove(updater.result_path())                     # even with its result lost, and never recorded as failed
+    assert pc.first() is None and len(pc.launched) == 1
+
+
+def test_a_copy_that_breaks_or_a_power_cut_in_it_is_tried_at_one_start_only_then_goes_in_once_copied(pc, monkeypatch):
+    real = updater.prepare_update
+
+    def cut(*_a, **_k):
+        raise SystemExit("the power went")
+    monkeypatch.setattr(updater, "prepare_update", cut)
+    with pytest.raises(SystemExit):
+        pc.first()
+    assert updater.start_tried() == (kit.NEW, updater.START_COPY)
+    monkeypatch.setattr(updater, "prepare_update", real)
+    assert pc.first() is None and not pc.copied          # this start opens at once; its session copies it
+    pc.copied_in_session()
+    assert pc.first() == "installed"
+
+
+def test_a_try_that_cant_be_written_down_is_not_made(pc, monkeypatch):
+    def full(**_k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(updater, "_write_state", full)
+    assert pc.first() == "no note" and not pc.launched and not pc.copied and _lock_free()
+
+
+def test_the_updater_that_wont_start_is_tried_at_one_start_only(pc, monkeypatch):
+    def refused(_marker):
+        raise OSError("blocked")
+    monkeypatch.setattr(updater, "_launch_swapper", refused)
+    assert pc.first() == "no updater" and _lock_free() and pc.first() is None
+
+
+# --- the learner's work --------------------------------------------------------------------------------------------- #
+def test_a_batch_of_cards_is_waited_for_never_stopped_and_the_next_start_doesnt_wait_again(pc):
+    pc.children = [CONNECT]
+    told = []
+    assert pc.first(waits=told.append) == "busy" and not pc.launched and _lock_free()
+    assert told and told[0] == [updater.CONNECT_ROW]
+    assert pc.first() is None                            # still running: this start opens at once
+    pc.children = []
+    assert pc.first() == "installed" and pc.copied == [kit.NEW]
+
+
+def test_the_batch_ends_while_the_start_waits_and_the_preview_goes_in(pc):
+    pc.children = [CONNECT]
+    assert pc.first(wait=30, waits=lambda _names: pc.children.clear()) == "installed"
+
+
+@pytest.mark.parametrize("when", ["copy", "wait"])
+def test_not_now_opens_this_version_and_the_next_start_puts_it_in(pc, when):
+    pc.children = [CONNECT] if when == "wait" else []
+    pressed = []
+    waits = (lambda _n: pressed.append(1)) if when == "wait" else None
+    progress = (lambda *_a: pressed.append(1)) if when == "copy" else None
+    assert pc.first(wait=30, waits=waits, progress=progress, stop=lambda: "not now" if pressed else "") == "stopped"
+    assert not pc.launched and _lock_free() and bool(updater.kept_marker()) == (when == "wait")
+    pc.children = []
+    assert pc.first() == "installed"
+
+
+def test_marks_kept_at_the_close_are_there_whole_after_the_swap(pc):
+    marks = os.path.join(path_utils.get_local_data_path(), "window_marks_ja.json")
+    said = json.dumps({"version": 1, "marks": [{"word": "一生懸命", "mark": "known", "was": ""}]}, ensure_ascii=False)
+    with open(marks, "w", encoding="utf-8") as f:
+        f.write(said)
+    svc = pc.start()
+    assert pc.first(svc) == "installed"
+    pc.end(svc)
+    pc.swap()
+    with open(marks, encoding="utf-8") as f:
+        assert f.read() == said
+
+
+def test_a_close_that_waits_on_a_batch_gives_way_to_a_new_start(pc, monkeypatch):
+    from app import instance_name
+    pc.copied_in_session()
+    svc = pc.start()
+    svc._stage_for_close(svc._feed_preview())
+    pc.children = [CONNECT]
+    opened = []
+    monkeypatch.setattr(instance_name, "window_open", lambda: bool(opened))
+    assert svc.install_on_close(wait=60, poll=0.01, sleep=lambda _s: opened.append(1)) == "stopped"
+    pc.children = []
+    assert _lock_free() and pc.first() == "installed"
+
+
+# --- seen, and said ------------------------------------------------------------------------------------------------- #
+def test_a_feed_that_becomes_whole_after_the_start_is_copied_in_that_session(pc, monkeypatch):
+    data = pc.part().read_bytes()
+    pc.part().write_bytes(data[:-1])
+    svc, seen, reads = pc.start(), [], []
+    svc.subscribe(lambda s: seen.append(s.quiet))
+    real = update_checker.preview_info
+    monkeypatch.setattr(update_checker, "preview_info", lambda *a: (reads.append(1), real(*a))[1])
+    assert svc.preview_for_start() is None and not svc.look_at_feed() and not svc.look_at_feed()
+    assert len(reads) == 2                               # (unchanged: its files' list only, nothing read)
+    pc.part().write_bytes(data)
+    assert svc.look_at_feed() and svc._ready is not None
+    assert seen == [("copying", kit.NEW), ("ready", kit.NEW)]
+
+
+def test_the_looks_go_on_until_the_window_closes(pc, monkeypatch):
+    looked = threading.Event()
+    monkeypatch.setattr(U, "FEED_EVERY", 0.01)
+    monkeypatch.delenv("SURASURA_NO_UI_TIMERS", raising=False)
+    svc = pc.start()
+    monkeypatch.setattr(svc, "look_at_feed", looked.set)
+    svc.begin()
+    assert looked.wait(15)                               # (the fixture's end: the thread ends with the window)
+
+
+@pytest.mark.parametrize("off", ["no feed", "test versions", "check", "skipped", "failed", "unread"])
+def test_nothing_goes_in_at_a_start_where_previews_dont_go_in_by_themselves(pc, monkeypatch, off):
+    settings = FakeSettings(dict(TICK_ON, **{"test versions": {"update_test_versions": False},
+                                             "check": {"update_check_enabled": False},
+                                             "skipped": {"skipped_version": kit.NEW}}.get(off, {})))
+    settings.unread = off == "unread"
+    if off == "no feed":
+        monkeypatch.delenv(update_checker.PREVIEW_FEED_ENV)
+    if off == "check":
+        monkeypatch.setenv("SURASURA_NO_UPDATE_CHECK", "1")
+    if off == "failed":
+        updater.record_failed_version(kit.NEW)
+    assert pc.start(settings).preview_for_start() is None

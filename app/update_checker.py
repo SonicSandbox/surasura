@@ -504,6 +504,19 @@ def _signature_ok(data, sig_url, local, timeout=10, keys=None):
     return any(ed25519.verify(key, data, signature) for key in trusted)
 
 
+def feed_mark():
+    """The preview feed as it lies now -> its files' names, sizes and times, or None (no switch, no folder): two marks
+    alike, nothing arrived between them. No file is read."""
+    folder = os.environ.get(PREVIEW_FEED_ENV)
+    if not folder:
+        return None
+    try:
+        with os.scandir(folder) as entries:
+            return tuple(sorted((e.name, e.stat().st_size, e.stat().st_mtime_ns) for e in entries if e.is_file()))
+    except OSError:
+        return None
+
+
 def preview_info(timeout=10):
     """🔥 The preview feed's release (PREVIEW_FEED_ENV's folder) -> an UpdateInfo, channel "preview", or None: no
     switch, no such folder, an unreadable one, or one not whole yet — a part its update.json names missing or of

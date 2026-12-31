@@ -54,6 +54,7 @@ BACKUP_DIRNAME = ".update_backup"
 MARKER_NAME = path_utils.UPDATE_MARKER      # pending_update.json (library_store's status look names it too)
 ADDED_NAME = "pending_update_added.json"    # what the swap creates: the helper deletes the marker, so it is kept here
 RESULT_NAME = "last_update_result.json"
+READY_NAME = "ready_update.json"           # PREVIEW-FIRST: a preview's finished copy (its marker), kept for the next start
 # consume_result's reason for an update cut off half-way (S3.1-5, S3.1-6): its recovery waits for the sign-in.
 CUT_OFF = "the update was cut off before it finished; Windows finishes it, or puts the old version back, at your next " \
           "sign-in"
@@ -70,6 +71,10 @@ WAIT_TIMEOUT = 60                           # what the swapper gives every proce
 
 class UpdateError(Exception):
     """Raised when staging an update fails. Nothing is armed when this is raised."""
+
+
+class Cancelled(UpdateError):
+    """Raised by a caller's `progress_cb` to stop a staging part way (*Not now* at a start): nothing stays staged."""
 
 
 # ---------------------------------------------------------------------------
@@ -152,6 +157,10 @@ def update_state_path():
     return os.path.join(path_utils.get_local_data_path(), "update_state.json")
 
 
+def ready_path():
+    return os.path.join(update_dir(), READY_NAME)
+
+
 def _read_state():
     try:
         with open(update_state_path(), "r", encoding="utf-8") as f:
@@ -161,17 +170,46 @@ def _read_state():
         return {}
 
 
+def _write_state(**changes):
+    path = update_state_path()
+    state = _read_state()
+    state.update(changes)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())                 # (a power cut right after: the note of a try is there, or the old state)
+    os.replace(tmp, path)
+
+
+START_COPY, START_PUT_IN, START_WAITED = "copy", "put-in", "waited"
+
+
+def start_tried():
+    """PREVIEW-FIRST: the last preview a start tried to put in first -> (its version, how far: `START_COPY` its copy
+    begun, `START_PUT_IN` a finished copy taken up, `START_WAITED` another program of Surasura's ran on), or ("", "")."""
+    tried = _read_state().get("start_tried")
+    if not isinstance(tried, dict):
+        return "", ""
+    return str(tried.get("version") or ""), str(tried.get("step") or "")
+
+
+def note_start_try(version, step):
+    """The try written down BEFORE it is made (the loop-breaker that needs no swapper's answer), and read back; no
+    version: forgotten. -> True once it is there; False: the caller doesn't try. Never raises."""
+    try:
+        _write_state(start_tried={"version": version, "step": step} if version else None)
+        return start_tried() == ((version, step) if version else ("", ""))
+    except Exception as e:
+        print(f"Update: the start's try could not be written down ({e})")
+        return False
+
+
 def record_failed_version(version):
     """A version whose in-app update failed: never tried in place again (the loop-breaker). Written atomically to
     update_state.json — nothing automatic writes settings.json. -> True when written; never raises."""
     try:
-        path = update_state_path()
-        state = _read_state()
-        state["failed_update_version"] = version
-        tmp = f"{path}.{os.getpid()}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(state, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, path)
+        _write_state(failed_update_version=version)
         return True
     except Exception as e:
         print(f"Update: could not record the failed version ({e})")
@@ -781,6 +819,8 @@ def download(url, dest, progress_cb=None, timeout=STALL_TIMEOUT, pauses=None):
                         if progress_cb:
                             try:
                                 progress_cb(done, total)
+                            except Cancelled:
+                                raise
                             except Exception:
                                 pass
             if total and done < total:
@@ -1082,6 +1122,8 @@ class _Progress:
         if self.cb:
             try:
                 self.cb(self.done, self.total)
+            except Cancelled:
+                raise
             except Exception:
                 pass
 
@@ -1570,36 +1612,92 @@ def _remove_added(path=None):
     _remove_dirs([d for d in record.get("dirs") or [] if isinstance(d, str) and _inside(d, install)])
 
 
-def discard_staged():
+def keep_stage(marker):
+    """PREVIEW-FIRST: a preview's finished copy kept for the next start: its marker written beside it, under a name no
+    swapper reads (nothing is armed). Never raises: not written, the next start copies it again."""
+    try:
+        path = ready_path()
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(marker, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except Exception as e:
+        print(f"Update: the finished copy could not be kept for the next start ({e})")
+
+
+def kept_marker():
+    """The marker of the finished copy kept for a next start, or {}: this version made it, for this install, and its
+    folder is there. A look: no file of it is read (`kept_stage` does, before it is used)."""
+    m = _read_marker(ready_path())
+    staged = m.get("staged")
+    if m.get("format") != FOLDER_FORMAT or m.get("from_version") != __version__ or not isinstance(staged, str) \
+            or not os.path.basename(staged).startswith(STAGE_PREFIX) or not os.path.isdir(staged):
+        return {}
+    same = [(os.path.dirname(staged), update_dir()), (str(m.get("install") or ""), _install_dir())]
+    return m if all(os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b)) for a, b in same) \
+        else {}
+
+
+def kept_stage(info, progress_cb=None):
+    """`info`'s finished copy, kept by an earlier session -> its marker once every file of it is read and is the one the
+    signed release names now (a power cut can leave a file whole in size and empty), else None and the copy goes: it is
+    made again. `Cancelled` from `progress_cb` passes; the copy stays."""
+    m = kept_marker()
+    if not m or m.get("target_version") != getattr(info, "version", ""):
+        return None
+    try:
+        files = package_files(info.package)
+        if not info.signed or m.get("files") != {f["path"]: f["sha256"] for f in files}:
+            raise UpdateError("the feed holds another build of that version")
+        _verify_stage(m["staged"], files, _Progress(progress_cb, sum(f["size"] for f in files)))
+        return m
+    except Cancelled:
+        raise
+    except Exception as e:
+        print(f"Update: the kept copy can't be used ({e})")
+        discard_staged()
+        return None
+
+
+def discard_staged(keep=None):
     """A cancelled update: its download goes — 2.x-shaped staging, a 3.x release's assembled program, its part
-    downloads, a downloaded installer. Never the previous version kept for Go back. Never raises."""
+    downloads, a downloaded installer. Never the previous version kept for Go back. `keep`: a folder's name that stays
+    (a preview's finished copy, `clean_leftovers`); without it the kept copy's note goes first. Never raises."""
+    if keep is None:
+        try:
+            os.remove(ready_path())
+        except (OSError, RuntimeError):
+            pass
     shutil.rmtree(staging_dir(), ignore_errors=True)
     try:
         names = os.listdir(update_dir())
     except OSError:
         return
     for name in names:
-        if name.startswith((STAGE_PREFIX, DOWNLOAD_PREFIX, INSTALLER_PREFIX)):
+        if name != keep and name.startswith((STAGE_PREFIX, DOWNLOAD_PREFIX, INSTALLER_PREFIX)):
             shutil.rmtree(os.path.join(update_dir(), name), ignore_errors=True)
 
 
-def clean_leftovers():
+def clean_leftovers(keep_ready=False):
     """At a start (on a worker): what earlier updates left — a stage a cancel couldn't remove while the program ran
     (`_fresh_stage`), a download — goes, as far as nothing holds it now. Never while an update is armed (a cut-off
     swap's stage is its recovery: `consume_result` leaves its marker) or under way (its lock held by another window
     or a command line). Never the previous version kept for Go back. -> True when it cleared. Never raises.
 
     The update lock is every process's "an update is staged" signal (the re-order, a library write look at it once):
-    it is taken only as a look — let go at once, never held while the folders go — and only with something to clear."""
+    it is taken only as a look — let go at once, never held while the folders go — and only with something to clear.
+    `keep_ready` (PREVIEW-FIRST: 🧪 on, a preview feed here): the finished copy an earlier session kept stays."""
     try:
+        keep = os.path.basename(kept_marker().get("staged") or "") if keep_ready else ""
         if os.path.exists(marker_path()) or not any(
-                name.startswith((STAGE_PREFIX, DOWNLOAD_PREFIX, INSTALLER_PREFIX)) for name in os.listdir(update_dir())):
+                name != keep and name.startswith((STAGE_PREFIX, DOWNLOAD_PREFIX, INSTALLER_PREFIX))
+                for name in os.listdir(update_dir())):
             return False
         held = take_update_lock(looks=1)
         if held is None:
             return False
         drop_update_lock(held)
-        discard_staged()
+        discard_staged(keep) if keep else discard_staged()
         return True
     except Exception as e:
         print(f"Update: the earlier update's files couldn't be cleared ({e})")

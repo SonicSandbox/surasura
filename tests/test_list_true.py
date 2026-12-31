@@ -157,3 +157,111 @@ def test_a_stale_list_signed_before_this_revision_is_drawn_once_more(language, m
     assert revision > 78 and analyzer.journey_is_current(_argv(language, NOTHING), language) is False
     _generate(language, NOTHING)
     assert _words() == [] and analyzer.journey_is_current(_argv(language, NOTHING), language) is True
+
+
+# --- a watched mark taken back leaves no sentence behind ------------------------------------------------------------------ #
+
+@pytest.fixture(params=LANGUAGES)
+def studied(request, tmp_path_factory, monkeypatch):
+    """RP-2's library Generated with *Spoilers: None* and nothing watched, *Keep studying watched episodes* on: a
+    watched mark moves no file out of the count, only which sentences may be shown. -> (language, root, store)"""
+    from app import library_store
+    from app.path_utils import get_data_path, get_user_files_path
+    language = request.param
+    settings = {"target_language": language, "logic": {"spoilers": "none"}}
+    root = cases.kept_library(tmp_path_factory, f"rp2-{language}", monkeypatch, settings,
+                              run_args.analyzer_args(settings, language, headless=True)[1:])
+    # (this process reads the run's own token store, not the one conftest sets a test apart with)
+    monkeypatch.setattr("app.token_index.store_path_for",
+                        lambda of: os.path.join(root, "index", f"token_store_{of}.db"))
+    store = library_store.open_store(language, get_data_path(language), get_user_files_path(language))
+    store.set_library_options(keep_watched=True)
+    yield language, root, store
+    store.close()
+
+
+def _settings():
+    from app import settings_manager
+    return settings_manager.load_settings()
+
+
+def _run(root, language, *flags):
+    return cases.generate(root, f"rp2-{language}",
+                          argv=run_args.analyzer_args(_settings(), language, headless=True)[1:] + list(flags))
+
+
+def _shown():
+    """How many of the list's words show a sentence."""
+    return sum(bool(row.get("Context 1")) for row in _list()[1])
+
+
+def _answers(language):
+    """(the window's answer, surasura-cli status's, what the journey's keeper would ask for)"""
+    from app.services import journey
+    argv = run_args.analyzer_args(_settings(), language, headless=True)
+    return (analyzer.journey_is_current(argv, language), analyzer.journey_check(argv, language),
+            journey.moved_state(_settings(), language))
+
+
+@pytest.mark.parametrize("moved", [False, True], ids=["the Generate's order", "an order redrawn since"])
+def test_a_watched_mark_taken_back_takes_its_sentences_off_the_list(studied, moved):
+    # Why: the run said "reusing existing results" and kept the sentences of an episode the learner had just said they
+    # hadn't seen; the window saw it was owed, so the keeper asked again at every look, for nothing. An order redrawn
+    # since the Generate has another signature than the run's stamp: the same answer there.
+    language, root, store = studied
+    if moved:
+        assert store.move([store.ids("now")[-1]], "now", before_id=store.ids("now")[0]) is not None
+        assert "Redrew the journey" in _run(root, language, "--from-plan")
+    settled = "drawn" if moved else None
+    assert _answers(language) == (True, True, settled) and _shown() == 0, "nothing watched: no sentence is safe"
+    seen = store.ids("now")[:3]
+    store.set_watched(seen)
+    assert _answers(language) == (False, False, "owed")
+    assert "Redrew the journey" in _run(root, language, "--from-plan")
+    assert _answers(language) == (True, True, settled) and _shown() > 0, "the watched episodes' sentences"
+    before = _words()
+    store.set_watched(seen, False)
+    assert _answers(language) == (False, False, "owed"), "one question, one answer"
+    out = _run(root, language, "--from-plan")
+    assert "Redrew the journey" in out and REUSED not in out
+    assert _shown() == 0 and _words() == before, "no sentence stays; the words and their order do"
+    assert _answers(language) == (True, True, settled), "drawn once: nothing is owed at the next look"
+    assert REUSED in _run(root, language, "--from-plan"), "nothing changed since: reused, as ever"
+
+
+def test_generate_pressed_after_a_mark_is_taken_back_redraws_too(studied):
+    # Why: the button's own run carries no `--from-plan`: it reused the old sentences as well.
+    language, root, store = studied
+    seen = store.ids("now")[:3]
+    store.set_watched(seen)
+    assert "Redrew the journey" in _run(root, language) and _shown() > 0
+    store.set_watched(seen, False)
+    out = _run(root, language)
+    assert "Redrew the journey" in out and REUSED not in out and _shown() == 0
+
+
+def test_the_command_lines_look_at_spoilers_opens_every_store_read_only(studied, monkeypatch):
+    # Why: `status` writes nothing, whatever it asks: the library store's own open may add an index or a column.
+    language, _root_, store = studied
+    store.set_watched(store.ids("now")[:3])
+    opened, connect = [], sqlite3.connect
+
+    def seen(database, *args, **kwargs):
+        opened.append(str(database))
+        return connect(database, *args, **kwargs)
+    argv = run_args.analyzer_args(_settings(), language, headless=True)
+    monkeypatch.setattr(sqlite3, "connect", seen)
+    assert analyzer.journey_check(argv, language) is False
+    libraries = [path for path in opened if "library" in os.path.basename(path)]
+    assert len(libraries) >= 2, opened
+    assert all("mode=ro" in path for path in opened if ".db" in path), opened
+
+
+def test_a_store_that_isnt_there_reads_as_no_file_let_in(monkeypatch):
+    # Why (missing dependency): with no library store nothing is known as watched, to the window and to `status` alike.
+    settings = {"logic": {"spoilers": "none"}}
+    drawn = {"spoil": analyzer.spoil_stamp(frozenset())}
+    for language in LANGUAGES:
+        for read_only in (False, True):
+            assert analyzer.spoil_drawn(language, drawn, settings, read_only) is True
+            assert analyzer.spoil_drawn(language, {}, settings, read_only) is False

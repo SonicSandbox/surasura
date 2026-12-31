@@ -7418,10 +7418,8 @@ def journey_is_current(args, language):
             store.close()
         stamp = read_run_stamp(results_dir)
         # (F7: outputs redrawn from the plan for this very order are current too — the stamp and the plan the Generate's)
-        current = (stored == stamp and drawn_for(results_dir) == sig and bool(stamp)
+        current = (stored == stamp and bool(stamp) and drawn_as_now(language, results_dir, sig)
                    and _plan_kept(language, stamp, results_dir))
-        if current and plan_rules.SENTENCE_TABLE >= 2 and not spoil_drawn(language, redrawn_for(results_dir)):
-            current = False                 # *Spoilers*: drawn with other files let in (a watched mark since)
         if current:
             record_analysed(language, library)
         return current
@@ -7470,7 +7468,8 @@ def journey_check(args, language):
             return False
         stamp = read_run_stamp(results_dir)
         return (bool(stamp) and _token_store_meta(language, "last_run_signature") == stamp
-                and drawn_for(results_dir) == sig and _plan_kept(language, stamp, results_dir))
+                and drawn_as_now(language, results_dir, sig, read_only=True)
+                and _plan_kept(language, stamp, results_dir))
     except Exception:
         return None
 
@@ -8026,6 +8025,16 @@ def drawn_for(results_dir):
     return marker.get("run") if stamp and marker.get("plan") == stamp else None
 
 
+def drawn_as_now(language, results_dir, run_signature, settings=None, read_only=False):
+    """Are the outputs in `results_dir` what `run_signature` would draw now — its own, or redrawn from the plan for its
+    order, today (`drawn_for`), and with the files *Spoilers* lets in now (`spoil_drawn`: a watched mark taken back moves
+    no signature)? The one question of the window (`journey_is_current`), surasura-cli's status (`journey_check`) and
+    the run's own reuse (`main`): they can't answer apart. `read_only`: as `spoil_drawn`'s. Never raises."""
+    if not run_signature or drawn_for(results_dir) != run_signature:
+        return False
+    return plan_rules.SENTENCE_TABLE < 2 or spoil_drawn(language, redrawn_for(results_dir), settings, read_only)
+
+
 def _drawn_another_day(results_dir, run_signature, language=None, settings=None):
     """Release 2: the outputs are this very run's (the stamp's, nothing moved) but drawn on an earlier day, or with no
     marker (ruling 4) — so a Generate with nothing changed redraws the journey from the plan (seconds) rather than
@@ -8080,15 +8089,24 @@ def spoil_stamp(allowed):
 _SPOIL_LAST = (None, None)          # (the set `spoil_stamp` stamped last, its stamp): every journey ask reads it
 
 
-def spoil_drawn(language, marker, settings=None):
+def spoil_drawn(language, marker, settings=None, read_only=False):
     """Was the journey (the redraw marker `marker`, or None) drawn with the files *Spoilers* lets in now? True at
-    Allowed with no stamp in the marker (as before the setting); a failure to tell: False (a redraw, never a spoiler)."""
+    Allowed with no stamp in the marker (as before the setting); a failure to tell: False (a redraw, never a spoiler).
+    `read_only`: the library store read `mode=ro` (`journey_check`: it opens none any other way)."""
     try:
         from app.connect import sentences as connect_sentences
         settings = settings_manager.loaded(settings)
         mode = connect_sentences.spoilers_of(settings)
-        want = None if mode == connect_sentences.ALLOWED else spoil_stamp(
-            connect_sentences.spoiler_files(language, connect_sentences.ai_voice(settings, language), mode))
+        if mode == connect_sentences.ALLOWED:
+            want = None
+        elif read_only:
+            from app import library_store
+            with library_store.read_only_store(language, get_data_path(language), get_user_files_path(language)) as store:
+                want = spoil_stamp(frozenset() if store is None else connect_sentences.spoiler_files(
+                    language, connect_sentences.ai_voice(settings, language), mode, store))
+        else:
+            want = spoil_stamp(connect_sentences.spoiler_files(
+                language, connect_sentences.ai_voice(settings, language), mode))
         return (marker or {}).get("spoil") == want
     except Exception:
         return False
@@ -8776,7 +8794,7 @@ def main():
                                  and os.path.exists(os.path.join(RESULTS_DIR, "word_stats.json")))
     if (_store is not None and _run_sig and _analysis_outputs_present
             and not os.environ.get("SURASURA_FORCE_RUN")         # surasura-cli generate --force
-            and drawn_for(RESULTS_DIR) == _run_sig          # ...and results/ is THIS run's (above; F7: or redrawn for it)
+            and drawn_as_now(language, RESULTS_DIR, _run_sig, _settings)    # ...and results/ is THIS run's (above)
             and _store.get_meta("last_run_signature") == read_run_stamp(RESULTS_DIR)
             and (not _plan_on or _plan_is_this_runs(read_run_stamp(RESULTS_DIR)))    # its plan too (E1.2-1)
             and (plan_rules.SENTENCE_TABLE < 1 or _table_is_this_runs(RESULTS_DIR, language, read_run_stamp(RESULTS_DIR)))):

@@ -97,6 +97,37 @@ def test_a_start_on_stats_waits_for_the_counts_then_follows_each_change_once(qap
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
+def test_a_section_first_opened_before_the_counts_come_draws_them_once(qapp, held, monkeypatch, language):
+    # Why: a section is made at its first opening, here with nothing to draw yet: it must not stay empty, nor keep
+    # stand-ins, once the counts are in; and one made after them has the same figures from its first moment
+    monkeypatch.setattr(run_args, "analyzer_args", lambda settings, language=None, **k: _argv(language))
+    _made(language)
+    _generate(os.environ["SURASURA_TEST_ROOT"], language)
+    services, win, page = _start(qapp)
+    try:
+        assert not page.sections, "(none is made by the start)"
+        page.open_section("media")
+        media = page.sections["media"]
+        assert not wait_until(lambda: page.figures is not None, 1.0) and media.isVisible() and media.rows == []
+        assert page.waits and page.reads == 0 and "media" not in page.drawn
+        held.set()
+        assert wait_until(lambda: _whole(page), 20)
+        live = _live(services)
+        right = sorted(v[2] for v in live.values())
+        assert right and sorted(n for r in media.rows for n in r["eps"]) == right
+        assert all(r["lines"] is not None for r in media.rows) and media.table.topLevelItemCount() == len(media.rows)
+        page.open_section("words")
+        words = page.sections["words"]
+        assert words.isVisible() and not media.isVisible() and words.figures == page.figures
+        assert not wait_until(lambda: page.reads > 1, 1.6) and page.drawn["media"] == 1, "one read, drawn once"
+        assert words.figures == page.figures and page.sections["media"] is media
+    finally:
+        held.set()
+        win.close()
+        services.shutdown(2.0)
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
 @pytest.mark.parametrize("none", ["never generated", "the read breaks"])
 def test_with_no_counts_to_come_the_page_says_what_it_can(qapp, monkeypatch, language, none):
     _made(language)

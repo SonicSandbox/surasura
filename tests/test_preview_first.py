@@ -6,6 +6,7 @@ and the real swapper (`updater_helper.run_folder`, Windows' part played by `Fake
   * a learner's ✓ or a running batch of cards lost through the swap;
   * the preview missed again and again: a late feed, a copy thrown away, a close that met a batch of cards.
 """
+import dataclasses
 import json
 import os
 import threading
@@ -195,6 +196,28 @@ def test_the_updater_that_wont_start_is_tried_at_one_start_only(pc, monkeypatch)
     assert pc.first() == "no updater" and _lock_free() and pc.first() is None
 
 
+@pytest.mark.parametrize("left", ["marker", "result"])
+def test_another_updates_swap_or_untold_result_comes_first_whatever_the_note_says(pc, left):
+    """*Update now*'s, or one a power cut left: no try of a start is written down, still nothing begins beside it."""
+    path = updater.marker_path() if left == "marker" else updater.result_path()
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"format": updater.FOLDER_FORMAT, "target_version": "3.9.9", "from_version": kit.OLD, "to": "3.9.9",
+                   "status": "failed", "reason": "the new version did not open its window"}, f)
+    assert updater.start_tried() == ("", "") and pc.first() is None and not pc.copied
+
+
+def test_a_put_in_that_cant_be_written_down_is_not_made(pc, monkeypatch):
+    real = updater.note_start_try
+    monkeypatch.setattr(updater, "note_start_try",
+                        lambda version, step: step != updater.START_PUT_IN and real(version, step))
+    assert pc.first() == "no note" and not pc.launched and _lock_free()
+
+
+def test_an_unsigned_release_never_takes_the_kept_copy(pc):
+    pc.copied_in_session()
+    assert updater.kept_stage(dataclasses.replace(pc.start()._feed_preview(), signed=False)) is None
+
+
 # --- the learner's work --------------------------------------------------------------------------------------------- #
 def test_a_batch_of_cards_is_waited_for_never_stopped_and_the_next_start_doesnt_wait_again(pc):
     pc.children = [CONNECT]
@@ -209,6 +232,23 @@ def test_a_batch_of_cards_is_waited_for_never_stopped_and_the_next_start_doesnt_
 def test_the_batch_ends_while_the_start_waits_and_the_preview_goes_in(pc):
     pc.children = [CONNECT]
     assert pc.first(wait=30, waits=lambda _names: pc.children.clear()) == "installed"
+
+
+def test_a_batch_that_begins_after_the_second_starts_look_isnt_waited_for_again(pc):
+    pc.children = [CONNECT]
+    assert pc.first() == "busy"
+    pc.children = []
+    svc = pc.start()
+    info, told = svc.preview_for_start(), []
+    pc.children = [CONNECT]
+    waits = lambda names: (told.append(names), pc.children.clear() if len(told) > 3 else None)      # noqa: E731
+    assert svc.install_at_start(info, poll=0.01, wait=30, waits=waits)[0] == "busy" and len(told) == 1
+
+
+def test_not_now_while_the_library_is_copied_opens_this_version(pc, monkeypatch):
+    pressed, real = [], U.update_snapshot.keep
+    monkeypatch.setattr(U.update_snapshot, "keep", lambda *a: (pressed.append(1), real(*a))[1])
+    assert pc.first(stop=lambda: "not now" if pressed else "") == "stopped" and not pc.launched and _lock_free()
 
 
 @pytest.mark.parametrize("when", ["copy", "wait"])
@@ -351,6 +391,45 @@ def test_a_swap_that_really_failed_is_still_a_failure(pc, monkeypatch):
     pc.swap(version="3.0.0")
     svc = pc.start()
     assert svc.reconcile() == "failed" and updater.failed_version() == kit.NEW
+
+
+@pytest.mark.parametrize("to, reason, touched, before_us, goes", [
+    (kit.NEW, updater.STILL_RUNNING + ", so nothing was changed", False, True, True),
+    (kit.NEW, updater.NOT_MOVED + " (PermissionError)", True, False, True),          # this process held its files
+    (kit.NEW, updater.NOT_MOVED + " (PermissionError)", True, True, False),          # nobody here did: a real failure
+    (kit.NEW, updater.NOT_MOVED + " (PermissionError) -- and 1 item(s) could not be put back", True, False, False),
+    ("3.9.9", updater.STILL_RUNNING + ", so nothing was changed", False, True, False),   # *Update now*'s: told as ever
+    (kit.NEW, "the new version did not open its window", True, False, False),
+])
+def test_only_a_swap_an_open_surasura_kept_from_happening_is_no_failure(pc, to, reason, touched, before_us, goes):
+    updater._write_state(quiet_swap=kit.NEW)
+    with open(updater.result_path(), "w", encoding="utf-8") as f:
+        json.dump({"status": "failed", "from": kit.OLD, "to": to, "reason": reason, "touched": touched}, f)
+    if before_us:
+        os.utime(updater.result_path(), (updater._BEGAN - 60,) * 2)
+    assert updater.forget_blocked() is goes and os.path.exists(updater.result_path()) is not goes
+
+
+def test_the_words_a_blocked_swap_is_known_by_are_the_swappers_own():
+    with open(updater_helper.__file__, encoding="utf-8") as f:
+        text = f.read()
+    assert f'"{updater.STILL_RUNNING}' in text and f'"{updater.NOT_MOVED}' in text
+
+
+def test_a_closes_swap_that_really_failed_is_told_and_not_tried_over(pc, monkeypatch):
+    _closed_with_a_swap(pc)
+    swapper = Waiting(pc, monkeypatch)
+
+    def sleep(_s):
+        pc.swap(version="3.0.0")
+        swapper.alive = False
+    assert pc.first(sleep=sleep) == "told" and len(pc.launched) == 1 and _lock_free()
+    assert pc.start().reconcile() == "failed"
+
+
+def test_a_previews_swap_gives_up_soon_when_surasura_is_open_again(pc):
+    assert pc.first() == "installed"
+    assert pc.launched[0]["quiet"] is True and pc.launched[0]["wait_timeout"] == updater.QUIET_WAIT <= 15
 
 
 def test_not_now_while_the_closes_swap_still_waits_opens_this_version(pc, monkeypatch):

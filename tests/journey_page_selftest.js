@@ -347,7 +347,7 @@
       ok("the picker's key is not set (bindable)", !q.picker);
       await goWord(E, 0);
       J.openKeys(); await settle();
-      ok("the keys sheet lists R pre-studied and every action with its key", /Pre-studied on \/ off/.test($("#keys-sheet").textContent) && $$("#keys-sheet [data-bind]").length >= 10);
+      ok("the keys sheet lists R pre-studied (never a way off: that is ⋯'s) and every action with its key", /Pre-studied · again: ⛏ its new words/.test($("#keys-sheet").textContent) && !/on \/ off/.test($("#keys-sheet").textContent) && $$("#keys-sheet [data-bind]").length >= 10);
       $('#keys-sheet [data-bind="known"]').click(); await settle();
       key("w"); await settle();
       ok("a moved key trades places: Known on W, Ignore on Q", J.KEYS().known === "w" && J.KEYS().ignore === "q");

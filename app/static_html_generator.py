@@ -101,10 +101,8 @@ def renew_page(path):
             return
         from app import journey_render, locks
         with locks.take(PAGE_LOCK, "the journey's page", wait=RENEW_WAIT_S):
-            if _wrapped_in(path, before, after):
-                return                                  # the Generate drew it meanwhile
             with open(path, "rb") as f:
-                page = f.read()
+                page = f.read()                         # (read under the lock: the Generate's, if it drew it meanwhile)
             start = page.find(_HEAD_OPEN.encode("ascii"))
             stones = page.find(_STONES_OPEN.encode("ascii"), start)
             end = page.find(b"</script>\n", stones) + len(b"</script>\n")

@@ -27,12 +27,14 @@ from tests.test_library_store_support import LANGUAGES
 HEAD = re.compile(r'(<script type="application/json" id="j-head">)(.*?)(</script>)', re.S)
 
 
-def _old_template():
-    """The page of the version before: another head, and a script that never sends what waits."""
-    now = gen.journey_template()
-    old = now.replace("<head>", "<head>\n<!-- the version before -->", 1).replace(
-        "async function flushQueue() {", "async function flushQueue() { return;", 1)
-    assert old.count("the version before") == 1 and "flushQueue() { return;" in old
+def _old_template(changed=("head", "script")):
+    """The page of the version before: another head, and a script that never sends what waits (`changed`: only that)."""
+    old = gen.journey_template()
+    for part, was, now in (("head", "<head>", "<head>\n<!-- the version before -->"),
+                           ("script", "async function flushQueue() {", "async function flushQueue() { return;")):
+        assert was in old
+        if part in changed:
+            old = old.replace(was, now, 1)
     return old
 
 
@@ -65,10 +67,11 @@ def test_the_datas_place_has_one_name():
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
-def test_the_version_befores_page_opens_as_this_versions_with_the_same_data(language, report):
+@pytest.mark.parametrize("changed", ["head", "script"])
+def test_the_version_befores_page_opens_as_this_versions_with_the_same_data(changed, language, report):
     page, opened = report
     out = _data(language)
-    jr.write_page(out, _old_template(), str(page))
+    jr.write_page(out, _old_template((changed,)), str(page))
     assert WORDS[language] and gen.open_report() is True
     assert opened == [_whole(out, gen.journey_template())], "this version's page, every byte of the data as it was"
     assert _left_nothing(page)

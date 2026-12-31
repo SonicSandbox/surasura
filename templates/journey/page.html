@@ -751,9 +751,10 @@ const DOOR = (function () {
   }
   return door && door.port && door.token ? door : null;
 })();
-const D = { state: DOOR ? "unknown" : "unopened", routes: null, library: null, sending: false, carrying: false, heard: 0, notyet: new Set() };   // heard: hellos answered
+const D = { state: DOOR ? "unknown" : "unopened", routes: null, library: null, other: false, sending: false, carrying: false, heard: 0, notyet: new Set() };   // heard: hellos answered
+const BY_WORD = ["hello", "state", "words/mark", "words/undo", "settings/set", "find/words"];   // the learner's own words and settings: right whichever library the page was made for (a backup put back, a library sorted again)
 async function doorCall(route, body, ms) {
-  if (D.state === "other" && route !== "hello") return { ok: false, offline: true, why: "other" };   // another library's Surasura: nothing is sent to it (D31)
+  if (D.other && !BY_WORD.includes(route)) return { ok: false, offline: true, why: "other" };   // the page was made for another library than Surasura has now: nothing that names an item or a line is sent (D31)
   if (window.__J_FAKE_DOOR) return window.__J_FAKE_DOOR(route, body || {});
   if (!DOOR) return { ok: false, offline: true, why: "unopened" };
   const ctl = new AbortController();
@@ -850,7 +851,7 @@ function settleWaits() {                               // ⧗ goes only where no
   for (const [k, x] of ASKS) if (x.queued && !tags.has("a:" + x.word)) ASKS.delete(k);
 }
 function readBack() { readState().then((c) => { if (c) { drawWord(); rail.update("all"); } }); }
-function waitWord() { return D.state === "unopened" ? "⧗ this page only until you open it from Surasura" : D.state === "other" ? "⧗ this page only: Surasura has another library open" : "⧗ waiting for Surasura"; }
+function waitWord() { return D.state === "unopened" ? "⧗ this page only until you open it from Surasura" : D.other ? "⧗ this page only: your library changed since it was made. Generate makes a new one" : "⧗ waiting for Surasura"; }
 /* the late asks and settings, let go: the page shows what Surasura has, and says how many -> whether there were any */
 function dropLate() {
   const old = new Set(QUEUE.filter((q) => LATE_GO.includes(q.route) && !q.sent && isLate(q)));
@@ -883,7 +884,7 @@ async function write(route, body, tag, done, slow) {
     fin({ answer: a }); return;
   }
   if (a && (a.offline || a.kind === "closed" || a.kind === "busy" || a.kind === "not_yet")) {
-    if (a.offline) setDoor(a.why === "unopened" ? "unopened" : "off");
+    if (a.offline && a.why !== "other") setDoor(a.why === "unopened" ? "unopened" : "off");
     if (LAST.get(tag) === q.id) enqueue(q);           // a newer press (taken, or waiting) replaces it: never queued behind
     if (a.kind === "busy") retryBusy();
     fin({ queued: true, kind: a.kind }); return;
@@ -908,7 +909,7 @@ function undoPress(r, route, put) {
 }
 
 async function flushQueue() {
-  if (!live() || D.sending) return;
+  if (!live() || D.other || D.sending) return;
   if (dropLate()) { drawWord(); rail.update("all"); readSwaps(); }
   if (!QUEUE.length) return;
   D.sending = true;
@@ -950,11 +951,11 @@ function setDoor(state) {
   D.state = state;
   const c = $("door");
   c.classList.toggle("on", state === "on");
-  c.classList.toggle("off", state === "off" || state === "unopened" || state === "other");
-  const tip = state === "on" ? "Surasura is open: every press goes straight to it."
+  c.classList.toggle("off", state === "off" || state === "unopened");
+  const tip = state === "on" && D.other ? "Your library changed since this page was made: ✓, ⊘ and settings go to Surasura, the rest stays on this page (⧗). Generate makes a new one."
+    : state === "on" ? "Surasura is open: every press goes straight to it."
     : state === "off" ? "Surasura is closed: your marks wait here (⧗) and go to it the next time you open the journey from Surasura."
     : state === "unopened" ? "This page wasn't opened from Surasura: your marks stay on this page (⧗) until you open it from Surasura's Journey ↗."
-    : state === "other" ? "Surasura has another library open: your marks stay on this page (⧗)."
     : "Waiting to hear from Surasura";
   if (c.dataset.tip !== tip) c.dataset.tip = tip;
 }
@@ -970,7 +971,7 @@ async function sayHello() {
       routes = Array.isArray(a.routes) ? a.routes : null; had = JSON.stringify(D.routes);
       D.routes = routes;
       D.library = a.library || null;
-      if (D.library && HEAD.store && D.library !== HEAD.store) { setDoor("other"); redrawMarks(); return; }   // D31
+      D.other = !!(D.library && HEAD.store && D.library !== HEAD.store);   // D31
       D.notyet.clear();
       setDoor("on");
       changed = await readState();
@@ -2579,7 +2580,7 @@ async function search(text, ask) {                     // resolves with the page
 const NEED_OPEN = "✓ Words you know and the rest of your library: with Surasura open.";
 async function askFound(f) {                           // Surasura's half; `f` no longer the search shown: dropped
   if (!built("find/words") || f.raw.length > 64) return;
-  if (D.state === "off" || D.state === "unopened" || D.state === "other") { f.off = NEED_OPEN; drawFound(); return; }   // (a hello at each focus asks again)
+  if (D.state === "off" || D.state === "unopened") { f.off = NEED_OPEN; drawFound(); return; }   // (a hello at each focus asks again)
   const slow = setTimeout(() => { if (F === f) { f.wait = true; drawFound(); } }, SLOW_MS);
   const a = await doorCall("find/words", { q: f.raw });
   clearTimeout(slow);
@@ -2964,7 +2965,7 @@ function keepAsk(word, key, mine, q, choose) {
   if (!enqueue(q)) return;
   mine.queued = true; drawAsk(word);
   if (choose) return;
-  toast(`⇄ ${word}: ` + (live() ? "Surasura's library is busy, it is sent again by itself." : D.state === "unopened" ? "kept on this page until you open it from Surasura." : D.state === "other" ? "kept on this page: Surasura has another library open." : "kept, its card is asked when you next open the journey from Surasura."), () => {
+  toast(`⇄ ${word}: ` + (D.other ? "kept on this page: your library changed since it was made." : live() ? "Surasura's library is busy, it is sent again by itself." : D.state === "unopened" ? "kept on this page until you open it from Surasura." : "kept, its card is asked when you next open the journey from Surasura."), () => {
     const cur = QUEUE.find((x) => x.tag === q.tag);      // (this press, or the sentence clicked since: the word's one entry)
     if (!cur || cur.sent) { toast("Already sent to Surasura: press another sentence to change it."); return; }
     dequeue(cur);
@@ -2978,7 +2979,7 @@ async function sendAsk(route, id, word, key, mine, body, again, choose) {
   const q = { id: ++QN, route, body, tag: "a:" + word, sent: false };
   const a = live() ? await doorCall(route, body) : { ok: false, offline: true };
   if (a && (a.offline || a.kind === "busy" || a.kind === "closed")) {   // (a reply lost on the way too: sent again, the door says it has it)
-    if (a.why) setDoor(a.why === "unopened" ? "unopened" : "off");
+    if (a.why && a.why !== "other") setDoor(a.why === "unopened" ? "unopened" : "off");
     mine.send = false;
     if (ASKS.get(key) === mine) keepAsk(word, key, mine, q, choose); else mine.refused = true;   // (a newer press waits for this one: it goes, or is kept)
     if (a.kind === "busy") retryBusy();

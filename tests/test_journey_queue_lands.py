@@ -257,11 +257,14 @@ def test_the_pages_queue_keeps_every_press_and_a_page_of_another_library_sends_n
         conn.execute("UPDATE meta SET value = 'another' WHERE key = 'store_id'"), conn.commit()
         j.surasura(on=True)
         j.open()
-        assert j.js("window.__J.D.state") == "other" and "another library" in j.js("document.getElementById('door').dataset.tip")
-        fourth = j.press(4, "known")
-        assert _until(lambda: j.js(f"window.__J.MWAIT.get({json.dumps(fourth)})") == "queued")
+        assert "library changed" in j.js("document.getElementById('door').dataset.tip")
+        fourth = j.press(4, "known")                                         # their own words: right in any library
+        assert _until(lambda: word_marks.marks(language).get(fourth) == "known")
+        j.js("window.__J.flagLine(window.__J.curWordId(), 0, ['other'], '', true), true")
+        assert _until(lambda: "line/flag" in j.queue())
         time.sleep(0.3)
-        assert j.calls == [], "not the queue, and not a press made now"
+        assert [name for name, _body in j.calls] == ["words/mark"], "not the queue, nor a press that names a line"
+        assert j.js("window.__J.D.state") == "on"
         assert "waiting for Surasura" not in j.js("document.getElementById('stage').innerHTML")
         conn.execute("UPDATE meta SET value = ? WHERE key = 'store_id'", (was,)), conn.commit(), conn.close()
         j.open()
@@ -269,6 +272,36 @@ def test_the_pages_queue_keeps_every_press_and_a_page_of_another_library_sends_n
         marks = word_marks.marks(language)
         assert (marks[word], marks[other], marks[third], marks[fourth]) == ("ignore", "known", "known", "known")
         assert e.errors() == []
+
+
+@needs_edge
+@pytest.mark.parametrize("way", ["a started-over backup", "a sorted-again backup"])
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_library_put_back_takes_presses_on_the_page_made_before_any_generate(language, way, monkeypatch):
+    # both ways give the library a new name while the page on disk still has the old one
+    from app import analyzer
+    _drawn(language, monkeypatch)
+    args = ["analyzer.py", f"--language={language}", "--static", "--no-open", "--min-freq", "1"]
+    data, user_files = roots(language)
+    before = ls.library_name(language, data)
+    if way == "a started-over backup":
+        assert ls.renew_after_put_back(language, data, user_files)
+    else:
+        with ls.open_store(language, data, user_files) as store:
+            made = ls.start_fresh(store)
+        with ls.open_store(language, data, user_files) as store:
+            ls.put_back_library(store, made["backup"])
+    assert ls.library_name(language, data) not in (None, before)
+    print("STATE", language, way, "| list current", analyzer.journey_is_current(args, language), "| page current",
+          analyzer.report_is_current(args, language))
+    assert analyzer.report_is_current(args, language) is False, "the page is drawn again at the next look"
+    with Edge(learners=True) as e:
+        j = Journey(e, language)
+        j.surasura(on=True)
+        j.open()
+        known, ignored = j.press(0, "known"), j.press(1, "ignore")
+        assert _until(lambda: {known, ignored} <= set(word_marks.marks(language))), j.queue()
+        assert j.js("window.__J.MWAIT.size") == 0 and e.errors() == []
 
 
 # --- the door's own rules for a press that waited ---------------------------------------------------------------------- #

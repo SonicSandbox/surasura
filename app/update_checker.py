@@ -504,22 +504,38 @@ def _signature_ok(data, sig_url, local, timeout=10, keys=None):
     return any(ed25519.verify(key, data, signature) for key in trusted)
 
 
-def preview_info(timeout=10):
+def feed_mark():
+    """The preview feed as it lies now -> its files' names, sizes and times, or None (no switch, no folder): two marks
+    alike, nothing arrived between them. No file is read."""
+    folder = os.environ.get(PREVIEW_FEED_ENV)
+    if not folder:
+        return None
+    try:
+        with os.scandir(folder) as entries:
+            return tuple(sorted((e.name, e.stat().st_size, e.stat().st_mtime_ns) for e in entries if e.is_file()))
+    except OSError:
+        return None
+
+
+def preview_info(timeout=10, newer_than=""):
     """🔥 The preview feed's release (PREVIEW_FEED_ENV's folder) -> an UpdateInfo, channel "preview", or None: no
     switch, no such folder, an unreadable one, or one not whole yet — a part its update.json names missing or of
     another size (both PCs sync the feed: its update.json can come before its parts). Trusted only when signed by one
     of PREVIEW_KEYS (`_resolve`'s `keys`); unsigned or signed by another key it is told only, never installed — so
-    never offered at all. Never raises."""
+    never offered at all. Never raises. `newer_than` (PREVIEW-FIRST): only one newer than that version — any other is
+    None before its signature is checked (100 ms and more, at every start)."""
     folder = os.environ.get(PREVIEW_FEED_ENV)
     if not folder or not os.path.isdir(folder):
         if folder:
             _app_log(f"the preview feed {folder} is not a folder here: no preview")
         return None
     try:
-        data = _local_release(folder)
         with open(os.path.join(folder, "update.json"), "r", encoding="utf-8") as f:
             raw = f.read()
         manifest = json.loads(raw)
+        if newer_than and parse_version(str(manifest["version"])) <= parse_version(newer_than):
+            return None
+        data = _local_release(folder)
         parts = ((manifest.get("package") or {}).get("parts") or []) if isinstance(manifest, dict) else []
         for part in parts:
             path = os.path.join(folder, os.path.basename(str(part.get("asset") or "")))

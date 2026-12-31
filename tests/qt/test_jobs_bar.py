@@ -1859,6 +1859,16 @@ def test_main_hands_its_claim_to_the_quit_before_the_stores_close_trigger(qapp, 
     assert installs == [not restart]                    # BETA-AUTO: a close may put a 🔥 preview in, a restart never
 
 
+def test_a_preview_on_its_way_is_one_line_in_the_bar_once_each(world, monkeypatch):
+    """PREVIEW-FIRST: getting it, then ready: each said once, never repeated by a state that didn't change it."""
+    said = []
+    monkeypatch.setattr(world.win, "say", lambda text, hold=None: said.append(text))
+    for quiet in (("copying", "3.0.29.27"), ("copying", "3.0.29.27"), ("ready", "3.0.29.27"), ("ready", "3.0.29.27")):
+        world.updates.push(quiet=quiet)
+    assert wait_until(lambda: len(said) == 2)
+    assert said == ["Getting Preview .27…", "Preview .27 is ready: it goes in when you close Surasura"]
+
+
 def test_junbans_line_and_the_update_that_landed_are_said_once(world, monkeypatch):
     """IK-23 (the Tk `_on_junban_auto`: never the same line twice running; `reconcile_update_result`: *Updated to
     v… ✓*): one toast each, never repeated by a state that didn't change them."""

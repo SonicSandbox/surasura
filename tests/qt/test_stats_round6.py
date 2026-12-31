@@ -106,9 +106,9 @@ def test_the_shells_rebank_reads_the_newest_language_asked_while_it_ran(monkeypa
             gate.wait(5)
 
     monkeypatch.setattr(stats, "rebank", rebank)
-    monkeypatch.setattr(stats, "live_numbers", lambda *_a: None)
+    monkeypatch.setattr(stats, "live_numbers", lambda *_a: {1: (3, 9, 2, None)})
     fake = SimpleNamespace(closing=threading.Event(), settings=SimpleNamespace(get=dict), _bank_lock=threading.Lock(),
-                           _bank_running=False, _bank_again=False, _bank_language=None, writer=None)
+                           _bank_running=False, _bank_again=False, _bank_language=None, writer=SimpleNamespace())
     shell.Services._rebank_stats(fake, "ja")
     for _ in range(100):
         if seen:

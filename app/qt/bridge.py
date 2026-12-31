@@ -87,7 +87,8 @@ class Bridge(QObject):
     indexed = pyqtSignal(object)                 # the indexer ran (its language)
     repaired = pyqtSignal(object)                # REPAIR-3: (language, what a Repair did), told at the next open
     words_marked = pyqtSignal(object)            # a word list's write landed (its language: `Services.words_heard`)
-    stats_banked = pyqtSignal(object)            # a Generate's or a sync's Stats figures are banked: (language, when read)
+    stats_banked = pyqtSignal(object)            # a Generate's or a sync's Stats figures are banked (`tell_stats`)
+    numbers_moved = pyqtSignal(object)           # the window's counts landed or changed (`Services.numbers_heard`)
     list_landed = pyqtSignal(object)             # a list the window didn't make is followed (`Services.lists_heard`)
     quit_asked = pyqtSignal(object)              # the update hands over: the window closes
     ukai_asked = pyqtSignal(object)              # 鵜 Ukai asks to pair (`ukai_pairing.Request`): the Allow card
@@ -130,10 +131,14 @@ class Bridge(QObject):
         """(Any thread.) `Services.words_heard`'s: a Known, Ignore or Still learning write landed (BRIDGE-2)."""
         self._emit("words_marked", language)
 
-    def tell_stats(self, language, began):
+    def tell_stats(self, language, began, counts=None):
         """(Any thread.) `Services.stats_heard`'s: the Stats figures read after a Generate or a sync are banked; that
-        read `began` then (`time.monotonic`)."""
-        self._emit("stats_banked", (language, began))
+        read `began` then (`time.monotonic`), with the counts of that version."""
+        self._emit("stats_banked", (language, began, counts))
+
+    def tell_numbers(self, language):
+        """(Any thread.) `Services.numbers_heard`'s: the window's counts for `language` landed or changed."""
+        self._emit("numbers_moved", language)
 
     def tell_list(self):
         """(Any thread.) `Services.lists_heard`'s: a list another program made is in, its numbers asked."""

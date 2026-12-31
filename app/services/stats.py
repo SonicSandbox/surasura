@@ -998,7 +998,8 @@ def _hours_reader(language, data_dir, items, settings, open_tokens):
 
 
 # --- the bank (round 3, Sonic 12-17: "stats banked / stored … so it feels instant and then updates") ------------- #
-BANK_SCHEMA = 2                 # 2: `reach` rows carry the key and the cover (round 4)
+BANK_SCHEMA = 3                 # 2: `reach` rows carry the key and the cover (round 4); 3: never one of 2, which may
+#                                 have been read without the window's numbers (STATS-WAITS)
 
 
 def bank_path(language, data_dir=None):
@@ -1069,6 +1070,31 @@ def live_numbers(writer, language):
         return dict(numbers()[1] or {})
     except Exception:
         return None
+
+
+def numbers_in(writer, language):
+    """STATS-WAITS: whether `live_numbers` has its answer for `language` — the figures, or that there are none (no list
+    yet, one that can't be read) —, never while they are on their way (`moves.Numbers.awaited`), another language's, or
+    with no writer (a language switch under way). A read made before it takes another figure for *N new*."""
+    if writer is None:
+        return False
+    numbers = getattr(writer, "numbers", None)
+    if getattr(numbers, "language", language) != language:
+        return False
+    awaited = getattr(numbers, "awaited", None)
+    return awaited is None or not awaited()
+
+
+def counted(numbers):
+    """Whether the live numbers hold an *N new* at all: without one (no list, another language's, one out of date with
+    none kept) the titles' new words are another figure — shown, never banked (STATS-WAITS)."""
+    return any(v[2] is not None for v in (numbers or {}).values())
+
+
+def numbers_version(writer):
+    """The version of the window's live numbers (`moves.Numbers.version`: another one, other figures; read without
+    their lock), None without them."""
+    return getattr(getattr(writer, "numbers", None), "version", None)
 
 
 def rebank(language, settings=None, numbers=None):

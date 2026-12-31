@@ -86,11 +86,22 @@ class Journey:
     def queue(self):
         return json.loads(self.js("JSON.stringify(window.__J.QUEUE().map((q) => q.route))"))
 
-    def press(self, k, act):
-        """`act` pressed on the first episode's word `k`, by its own button -> the word."""
-        word = self.js(f"window.__J.go(window.__J.S.ep, {k}), window.__J.wordNow(window.__J.curWordId())[0]")
-        self.js(f"document.querySelector('#stage [data-act=\"{act}\"]').click(), true")
+    def kept(self):
+        """What the browser holds of this language's queue, each press under its own name -> [press], the oldest first."""
+        return sorted((json.loads(v) for v in json.loads(self.js(
+            "JSON.stringify(Object.keys(localStorage).filter((k) => /^surasura_door_queue_\\w+_%s /.test(k)).map((k) => localStorage.getItem(k)))"
+            % self.language))), key=lambda q: q["body"].get("at") or 0)
+
+    def press(self, k, act, tab=None):
+        """`act` pressed on the first episode's word `k`, by its own button (in `tab`, another one) -> the word."""
+        js = (tab or self.edge).evaluate
+        word = js(f"window.__J.go(window.__J.S.ep, {k}), window.__J.wordNow(window.__J.curWordId())[0]")
+        js(f"document.querySelector('#stage [data-act=\"{act}\"]').click(), true")
         return word
+
+    def by_hand(self):
+        """The page's address with no door: opened by hand, not from Surasura."""
+        return "file:///" + os.path.join(self.results, "reading_list_static.html").replace("\\", "/")
 
 
 def _drawn(language, monkeypatch):
@@ -149,7 +160,7 @@ def test_what_was_pressed_with_surasura_closed_is_in_surasura_after_the_next_ope
         with ls.open_store(language, *roots(language)) as store:
             assert episode in store.prestudied_marks()
             assert store.conn.execute("SELECT COUNT(*) FROM prestudied_words WHERE item_id = ?", (episode,)).fetchone()[0]
-        assert not j.js("localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith('surasura_door_queue')))")
+        assert not j.js("Object.keys(localStorage).some((k) => k.startsWith('surasura_door_queue'))")
         # the page before v3 kept its ignored words in the browser alone: they come over at the same opening
         assert _until(lambda: word_marks.marks(language).get(OLD[language]) == "ignore")
         # Surasura busy with the known words (a sync): the press waits, and goes by itself once it is free
@@ -186,6 +197,7 @@ def test_a_queue_left_by_the_page_before_goes_and_a_weeks_old_press_undoes_nothi
             {"route": "settings/set", "tag": "s:journey_word_size", "body": {"key": "journey_word_size", "value": "l", "at": weeks}},
             {"route": "card/make", "tag": "a:" + asked, "body": line},
             {"route": "words/mark", "lib": "another library", "tag": "m:他", "body": {"marks": [{"word": "他", "mark": "known", "was": ""}], "at": weeks}},
+            {"route": "episode/prestudied", "lib": "another library", "tag": f"p:{ids['A3']}", "body": {"id": ids["A3"], "on": True, "why": "press", "at": weeks}},
         ])
         # done in Surasura since: a word ignored, one learned in Anki, one turned Still learning, an episode un-marked
         path = os.path.join(path_utils.get_user_files_path(language), "KnownWord.json")
@@ -203,6 +215,7 @@ def test_a_queue_left_by_the_page_before_goes_and_a_weeks_old_press_undoes_nothi
         assert _until(lambda: not j.queue()), j.queue()
         marks = word_marks.marks(language)
         assert marks.get(kept) == "known", "weeks in the browser, and not lost"
+        assert marks.get("他") == "known", "their own word: right whichever library's page it was pressed on"
         assert marks.get(ignored_since) == "ignore" and known_since not in marks
         assert learning_since in word_marks.learning(language)
         with ls.open_store(language, *roots(language)) as store:
@@ -211,8 +224,7 @@ def test_a_queue_left_by_the_page_before_goes_and_a_weeks_old_press_undoes_nothi
         assert not j.sent("card/make") and not j.sent("settings/set"), "asked for long ago: never all of a sudden"
         assert "⇄ 1 · ⚙ 1" in j.js("document.getElementById('toast').textContent")
         assert j.js("window.__J.SET.word_size") == "m" and not j.js("window.__J.ASKS.size"), "the page shows what is so"
-        left = json.loads(j.js(f"localStorage.getItem('surasura_door_queue_1_{language}')"))
-        assert [q["lib"] for q in left] == ["another library"], "another library's: neither sent nor thrown away"
+        assert [(q["lib"], q["route"]) for q in j.kept()] == [("another library", "episode/prestudied")], "names another library's episode: neither sent nor thrown away"
         assert e.errors() == []
 
 
@@ -220,7 +232,6 @@ def test_a_queue_left_by_the_page_before_goes_and_a_weeks_old_press_undoes_nothi
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_the_pages_queue_keeps_every_press_and_a_page_of_another_library_sends_none(language, monkeypatch):
     _drawn(language, monkeypatch)
-    key = f"surasura_door_queue_1_{language}"
     with Edge(learners=True) as e:
         j = Journey(e, language)
         j.surasura(on=True)
@@ -231,29 +242,30 @@ def test_the_pages_queue_keeps_every_press_and_a_page_of_another_library_sends_n
         assert _until(lambda: j.queue() == ["words/mark"])
         assert j.press(0, "ignore") == word
         assert _until(lambda: j.js("window.__J.MARK.get(window.__J.wordNow(window.__J.seq(window.__J.S.ep)[0])[0])") == "ignore")
-        assert json.loads(j.js(f"localStorage.getItem('{key}')"))[0]["body"]["marks"] == [{"word": word, "mark": "ignore", "was": ""}]
+        assert [q["body"]["marks"] for q in j.kept()] == [[{"word": word, "mark": "ignore", "was": ""}]]
         time.sleep(0.05)
         assert word_marks.apply(language, [("無関係", "known"), ("无关", "ignore")]).error is None
         # another tab, opened from Surasura, sent it: this one never keeps it again
-        sent = j.js(f"localStorage.getItem('{key}')")
-        j.js(f"localStorage.removeItem('{key}'), true")
-        other = j.press(2, "known")
-        assert _until(lambda: j.js(f"localStorage.getItem('{key}')"))
-        assert [q["tag"] for q in json.loads(j.js(f"localStorage.getItem('{key}')"))] == ["m:" + other]
+        sent = j.js("JSON.stringify(Object.entries(localStorage).filter(([k]) => k.startsWith('surasura_door_queue')))")
+        take = "Object.keys(localStorage).filter((k) => k.startsWith('surasura_door_queue')).forEach((k) => localStorage.removeItem(k))"
+        second = e.tab(j.by_hand(), until="document.readyState === 'complete'")
+        second.evaluate(take + ", true")
+        assert _until(lambda: not j.queue()), "the browser said so"
         assert j.js(f"window.__J.MWAIT.has({json.dumps(word)})") is False
+        other = j.press(2, "known")
+        assert _until(lambda: [q["tag"] for q in j.kept()] == ["m:" + other])
+        # everything the browser kept cleared: what waits here is written again
+        second.evaluate("localStorage.clear(), true")
+        assert _until(lambda: [q["tag"] for q in j.kept()] == ["m:" + other])
+        second.leave()
         # the browser's room full: the words gone through give way, never a mark
-        j.js("window.__set = Storage.prototype.setItem, Storage.prototype.setItem = function (k, v) {"
-             " if (k.startsWith('surasura_door_queue') && v.includes('episode/seen')) throw new DOMException('full', 'QuotaExceededError');"
-             " return window.__set.call(this, k, v); }, true")
         j.js("window.__J.prestudied(window.__J.S.ep, 'press'), true")
-        assert _until(lambda: "episode/seen" in j.queue())
+        assert _until(lambda: "episode/seen" in [q["route"] for q in j.kept()])
+        j.js("(() => { let n = 1 << 22; localStorage.room = ''; while (n) { try { localStorage.room += 'x'.repeat(n); } catch (e) { n >>= 1; } } return true; })()")
         third = j.press(3, "known")
-        assert _until(lambda: [q["tag"] for q in json.loads(j.js(f"localStorage.getItem('{key}')")) if q["route"] == "words/mark"]
-                      == ["m:" + other, "m:" + third])
-        assert "episode/seen" in j.queue(), "still here, to be sent"
-        j.js("Storage.prototype.setItem = window.__set, true")
-        both = json.loads(sent) + json.loads(j.js(f"localStorage.getItem('{key}')"))
-        j.js(f"localStorage.setItem('{key}', {json.dumps(json.dumps(both, ensure_ascii=False))}), true")
+        assert _until(lambda: [q["tag"] for q in j.kept() if q["route"] == "words/mark"] == ["m:" + other, "m:" + third])
+        assert "episode/seen" not in [q["route"] for q in j.kept()] and "episode/seen" in j.queue(), "still here, to be sent"
+        j.js(f"(localStorage.removeItem('room'), JSON.parse({json.dumps(sent)}).forEach(([k, v]) => localStorage.setItem(k, v))), true")
 
         # Surasura opened on another library (*Start over*), this page still the one before's
         db = ls.library_db_path(language, roots(language)[0])
@@ -268,7 +280,8 @@ def test_the_pages_queue_keeps_every_press_and_a_page_of_another_library_sends_n
         j.js("window.__J.flagLine(window.__J.curWordId(), 0, ['other'], '', true), true")
         assert _until(lambda: "line/flag" in j.queue())
         time.sleep(0.3)
-        assert [name for name, _body in j.calls] == ["words/mark"], "not the queue, nor a press that names a line"
+        assert {name for name, _body in j.calls} == {"words/mark"}, "nothing that names an item or a line, pressed now or waiting"
+        assert _until(lambda: {"line/flag", "episode/prestudied"} <= set(j.queue()) and "words/mark" not in j.queue())
         assert j.js("window.__J.D.state") == "on"
         assert "waiting for Surasura" not in j.js("document.getElementById('stage').innerHTML")
         conn.execute("UPDATE meta SET value = ? WHERE key = 'store_id'", (was,)), conn.commit(), conn.close()
@@ -307,6 +320,149 @@ def test_a_library_put_back_takes_presses_on_the_page_made_before_any_generate(l
         known, ignored = j.press(0, "known"), j.press(1, "ignore")
         assert _until(lambda: {known, ignored} <= set(word_marks.marks(language))), j.queue()
         assert j.js("window.__J.MWAIT.size") == 0 and e.errors() == []
+        # Surasura busy: the same rule for a press that waits. A word goes by itself; what names a line stays, and says so
+        held, _refused = word_marks.anki_sync.hold_known_words(language, "a sync")
+        try:
+            busy = j.press(2, "known")
+            assert _until(lambda: j.queue() == ["words/mark"], 30)
+            j.js("window.__J.go(window.__J.S.ep, 2), true")
+            assert "waiting for Surasura" in j.js("document.querySelector('#stage [data-act=\"known\"]').dataset.tip")
+            j.js("window.__J.flagLine(window.__J.curWordId(), 0, ['other'], '', true), true")
+            assert _until(lambda: "line/flag" in j.queue())
+        finally:
+            held.release()
+        assert _until(lambda: word_marks.marks(language).get(busy) == "known" and j.queue() == ["line/flag"], 30), j.queue()
+        assert flags.read(language) == []
+        # still waiting when the page is made anew: the new page shows it, and it goes
+        held, _refused = word_marks.anki_sync.hold_known_words(language, "a sync")
+        try:
+            late = j.press(3, "known")
+            e.call("Page.navigate", url="about:blank")                       # (closed at once, before Surasura answered)
+        finally:
+            held.release()
+        j.open()
+        assert _until(lambda: word_marks.marks(language).get(late) == "known", 30)
+        j.surasura(on=False)
+        j.js("window.__J.hello().then(() => true)")
+        last = j.press(4, "known")
+        assert _until(lambda: "m:" + last in [q["tag"] for q in j.kept()])
+        _generate(os.environ["SURASURA_TEST_ROOT"], language)
+        j.open()                                                             # by hand, the library's own page now
+        assert j.js("window.__J.page.head.store") == ls.library_name(language, data)
+        assert j.js(f"window.__J.MARK.get({json.dumps(last)})") == "known" and j.queue() == ["words/mark"]
+        j.surasura(on=True)
+        j.open()
+        assert _until(lambda: word_marks.marks(language).get(last) == "known" and not j.queue())
+        assert [q["route"] for q in j.kept()] == ["line/flag"] and e.errors() == []
+
+
+def _reading(ids, entries, keys):
+    """Days of words gone through, waiting: `entries` pieces of `keys` words, as the page before left them."""
+    every = list(ids.values())
+    return [{"route": "episode/seen", "tag": f"N:{every[n % len(every)]}:{n}:0",
+             "body": {"id": every[n % len(every)], "keys": [[f"語{n}x{k}", ""] for k in range(keys)]}} for n in range(entries)]
+
+
+@needs_edge
+@pytest.mark.parametrize("entries, keys", [(130, 700), (30, 60)])
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_press_in_a_second_tab_is_never_lost_while_the_first_sends_a_long_queue(language, entries, keys, monkeypatch):
+    # Why: the journey opened again from Surasura sends for seconds; a ✓ in the tab still open from before, which has no
+    # Surasura, was written into the one list the first kept rewriting, and was gone from the browser and from that tab
+    ids = _drawn(language, monkeypatch)
+    with Edge(learners=True) as e:
+        j = Journey(e, language)
+        j.open()
+        _left_by_the_page_before(j, _reading(ids, entries, keys) + [_mark(f"語彙{n}", "known", int(time.time() * 1000) - 3600_000) for n in range(20)])
+        e.call("Page.navigate", url="about:blank")
+        b = e.tab(j.by_hand())
+        assert b.evaluate("window.__J.D.state") == "unopened"
+        pressed = [j.press(0, "known", b), j.press(1, "ignore", b)]           # before
+        j.surasura(on=True)
+        url = j.by_hand() + f"#door={j.door.port}.{j.door.token}"
+        e.call("Page.navigate", url=url)
+        e.call("Page.bringToFront")                                          # (a page out of sight waits with its hello)
+        for k in range(2, 8):                                                # during
+            pressed.append(j.press(k, "known", b))
+            time.sleep(0.05)
+        assert e.open_wait("window.__J && window.__J.D.heard")
+        assert _until(lambda: not j.queue(), 60), len(j.queue())
+        pressed.append(j.press(8, "known", b))                               # after, and the tab shut at once
+        b.leave()
+        marks = word_marks.marks(language)
+        assert all(f"語彙{n}" in marks for n in range(20)), "nor did the second tab take one from the first"
+        assert len({(q["id"], *k) for q in j.sent("episode/seen") for k in q["keys"]}) >= entries * keys
+        waiting = {q["tag"][2:] for q in j.kept()}
+        assert [w for w in pressed if w not in marks and w not in waiting] == [], "in Surasura, or still in the browser"
+        j.open()
+        assert _until(lambda: not j.queue())
+        marks = word_marks.marks(language)
+        assert [marks.get(w) for w in pressed] == ["known", "ignore"] + ["known"] * 7 and not j.kept()
+        assert e.errors() == []
+
+
+@needs_edge
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_tab_takes_from_the_browser_only_the_presses_it_sent_and_one_shut_before_the_answer_keeps_its_own(language, monkeypatch):
+    # Why this is the whole of the race: a tab can only lose another's press by writing over it or taking it away. It
+    # writes under a press's own name alone, and takes away only names it holds: whatever the timing, theirs isn't touched
+    ids = _drawn(language, monkeypatch)
+    with Edge(learners=True) as e:
+        j = Journey(e, language)
+        j.open()
+        mine = _reading(ids, 6, 5) + [_mark("語彙", "known", int(time.time() * 1000) - 3600_000)]
+        _left_by_the_page_before(j, mine)
+        j.open()                                                             # (read, and each given its own name)
+        names = set(json.loads(j.js("JSON.stringify(Object.keys(localStorage).filter((k) => k.startsWith('surasura_door_queue')))")))
+        assert len(names) == len(mine) and f"surasura_door_queue_1_{language}" not in names
+        e.call("Page.addScriptToEvaluateOnNewDocument", source="window.__did = []; for (const f of ['setItem', 'removeItem', 'clear']) {"
+               " const was = Storage.prototype[f]; Storage.prototype[f] = function (k, ...v) { if (this === localStorage &&"
+               " (f === 'clear' || k.startsWith('surasura_door_queue'))) window.__did.push([f, k]); return was.call(this, k, ...v); }; }")
+        j.surasura(on=True)
+        j.open()
+        assert _until(lambda: not j.queue())
+        did = [tuple(d) for d in json.loads(j.js("JSON.stringify(window.__did)"))]
+        assert sorted(did) == sorted(("removeItem", k) for k in names)
+        # a press while Surasura is busy, and the tab shut before it answers: kept, and there at the next opening
+        held, _refused = word_marks.anki_sync.hold_known_words(language, "a sync")
+        try:
+            word = j.press(0, "known")
+            assert [q["tag"] for q in j.kept()] == ["m:" + word]
+            e.call("Page.navigate", url="about:blank")
+            j.surasura(on=False)
+        finally:
+            held.release()
+        time.sleep(0.3)
+        j.surasura(on=True)
+        j.open()
+        assert _until(lambda: word_marks.marks(language).get(word) == "known" and not j.kept())
+        quick = j.press(1, "ignore")                                         # answered: nothing of it stays behind
+        assert _until(lambda: word_marks.marks(language).get(quick) == "ignore" and not j.kept())
+        assert e.errors() == []
+
+
+@needs_edge
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_an_old_ignore_never_covers_a_word_the_learner_has_chosen_for_since(language, monkeypatch):
+    _drawn(language, monkeypatch)
+    with Edge(learners=True) as e:
+        j = Journey(e, language)
+        j.open()
+        still, here, plain = json.loads(j.js("JSON.stringify([0, 1, 2].map((k) => window.__J.wordNow(window.__J.seq(window.__J.S.ep)[k])[0]))"))
+        path = os.path.join(path_utils.get_user_files_path(language), "KnownWord.json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:                         # learned in Anki, then turned Still learning
+            json.dump({"words": [dict(word_marks.anki_sync._entry(still, 8, language, "2026-01-01T10:00:00"))]}, f, ensure_ascii=False)
+        assert word_marks.apply(language, [(still, "learning")]).error is None
+        j.js(f"localStorage.setItem('surasura_ignored_words_{language}', {json.dumps(json.dumps([still, here, plain], ensure_ascii=False))}), true")
+        j.surasura(on=True)
+        assert word_marks.apply(language, [(here, "ignore")]).error is None and word_marks.apply(language, [(here, None)]).error is None
+        j.open()                                                             # (`here`: its ⊘ taken back in this Surasura)
+        assert _until(lambda: word_marks.marks(language).get(plain) == "ignore")
+        assert still in word_marks.learning(language)
+        assert not {still, here} & set(word_marks.marks(language)) and j.js(f"window.__J.MARK.has({json.dumps(still)})") is False
+        assert j.js("document.getElementById('toast').textContent").startswith("⊘ 1 word ")
+        assert e.errors() == []
 
 
 @needs_edge
@@ -440,6 +596,42 @@ def _call(route, body, language="ja"):
     services = FakeServices()
     app = journey_door.App(services=services, language=lambda: language)
     return journey_door.routes(app)[route](dict(body, lang=language))
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_press_sent_twice_leaves_what_it_left_once(language, monkeypatch):
+    # a tab shut before the answer keeps its press, and two tabs opened together both hold it: it may come twice
+    from app import settings_manager
+    ids = _library(language)[1]
+    at, word = int(time.time() * 1000) - 60_000, OLD[language]
+    line = {"line_id": f"{ids['A1']}:1000", "word": word, "line": word, "show": "s", "episode": "e", "time": "0:01", "reasons": ["other"], "note": "", "on": True, "at": at}
+    presses = [("words/mark", {"marks": [{"word": word, "mark": "known", "was": "", "at": at}]}),
+               ("words/mark", {"marks": [{"word": word + "二", "mark": "ignore", "was": "", "at": at}]}),
+               ("line/flag", line), ("episode/prestudied", {"id": ids["A1"], "on": True, "why": "press", "at": at}),
+               ("episode/seen", {"id": ids["A1"], "keys": [[word, ""]]}),
+               ("settings/set", {"key": "journey_word_size", "value": "l", "was": "m", "at": at})]
+
+    def now():
+        with open(os.path.join(path_utils.get_user_files_path(language), "KnownWord.json"), encoding="utf-8") as f:
+            known = [w["dictForm"] for w in json.load(f)["words"]]
+        with open(word_lists.list_path("ignore", language), encoding="utf-8") as f:
+            ignored = [x.strip() for x in f if x.strip() and not x.startswith("#")]
+        with ls.open_store(language, *roots(language)) as store:
+            seen = store.conn.execute("SELECT item_id, word FROM prestudied_words ORDER BY 1, 2").fetchall()
+            return known, ignored, len(flags.read(language)), store.prestudied_marks(), list(map(tuple, seen)), settings_manager.load_settings()["journey_word_size"]
+    for route, body in presses:
+        _call(route, body, language)
+    once = now()
+    assert once[0] == [word] and once[1] == [word + "二"] and once[2] == 1 and set(once[3]) == {ids["A1"]} and once[5] == "l"
+    for start in ("the same Surasura", "opened again"):
+        if start == "opened again":
+            word_marks._CHANGED.clear()
+        for route, body in presses:
+            try:
+                _call(route, body, language)
+            except door.RouteError as said:
+                assert said.kind == journey_door.STALE, (route, said)
+        assert now() == once, start
 
 
 def test_a_setting_pressed_before_it_was_changed_in_surasura_stays_as_changed():

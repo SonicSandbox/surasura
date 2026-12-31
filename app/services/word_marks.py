@@ -474,7 +474,8 @@ def door_route(body, app):
     `unless_known: true` (the page's carry-over of the old page's ignores, J-FIX 2; off by default, so a press is as
     before): a mark whose word is known by any source now (this module's Known, or an Anki card's entry the page's
     `state` never sees) is skipped and listed in `skipped` (as sent), never written: an old ignore never undoes what
-    the learner knows; `done` counts only the words written."""
+    the learner knows. So is one with a dated choice since: turned Still learning, or changed by this Surasura (an old
+    ignore is older than either). `done` counts only the words written."""
     from app import door
     from app.services import journey_door
     language, sent, unless_known = body.get("lang"), body.get("marks"), body.get("unless_known")
@@ -488,11 +489,13 @@ def door_route(body, app):
                 or m.get("was") not in ("known", "ignore", "", None)):
             raise door.RouteError(DOOR_UNREAD, "refused")
     pairs, stale, skipped, now = [], [], [], None
-    known = _known_now(language) if unless_known else ()
-    if known is None:                               # fails closed: an unchecked carry could Ignore a known word
+    kept = _known_now(language, turned=True) if unless_known else ()
+    if kept is None:                                # fails closed: an unchecked carry could Ignore a known word
         raise door.RouteError("Surasura couldn't read your known words just now: nothing was changed.", "failed")
+    if unless_known:
+        kept |= changed_here(language)
     for m in sent:
-        if _norm(m["word"]) in known:
+        if _norm(m["word"]) in kept:
             skipped.append(m["word"])
             continue
         if m.get("at") is not None:
@@ -514,14 +517,15 @@ def door_route(body, app):
     return {"done": len(result.done), "undo_id": undo_id, "stale": stale, **more}
 
 
-def _known_now(language):
-    """Every word known now, by any source (KnownWord.json's known entries, as `apply` keys them); None for a file that
-    can't be read (none at all: an empty set)."""
+def _known_now(language, turned=False):
+    """Every word known now, by any source (KnownWord.json's known entries, as `apply` keys them), with `turned` those
+    turned Still learning too; None for a file that can't be read (none at all: an empty set)."""
     try:
         _data, words = anki_sync._read_known_file(language)
     except anki_sync._KnownFileError:
         return None
-    return anki_sync._known_keys([e for e in words or () if isinstance(e, dict)])
+    words = [e for e in words or () if isinstance(e, dict)]
+    return anki_sync._known_keys(words) | ({_norm(e.get("dictForm")) for e in words if _turned(e)} if turned else set())
 
 
 def door_undo(body, app):

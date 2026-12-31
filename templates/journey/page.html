@@ -771,8 +771,15 @@ async function doorCall(route, body, ms) {
 const built = (route) => !D.notyet.has(route) && (D.routes == null || D.routes.includes(route));   // unknown until hello: shown, and queued
 const live = () => D.state === "on";
 
-/* the one waiting queue (§3.2): every record write in press order, kept for this library + language */
+/* the one waiting queue (§3.2): every record write in press order, kept for this library + language. In the browser each
+   press lies under a name of its own (`slot`), written at the press and taken away only once Surasura answered it, it was
+   undone, or a newer press on the same thing replaced it. Two tabs never write one thing: neither can take from the
+   browser a press it doesn't know (one list for both lost those pressed here while another tab was sending). A word's or
+   a setting's is right in any library (BY_WORD): under the language alone, so a library put back still finds it */
 const QKEY = `surasura_door_queue_${LIB}`;
+const WKEY = `surasura_door_queue_words_${LANG}`;
+const thing = (q) => `${BY_WORD.includes(q.route) ? WKEY : QKEY} ${q.tag} `;
+const slot = (q) => thing(q) + (q.body.at || "");
 /* Every entry is its own (`id`, given at the press), found by that identity from the press to its answer, never by its
    place or its tag after a wait: a press made while another is on its way is never taken for it. */
 const ASK_ROUTES = ["line/choose", "swap/queue", "card/make"];   // a word's sentence: chosen, or asked for (ASK-MOVE-2)
@@ -790,46 +797,61 @@ function okEntry(q) {                                  // a stored press is repl
    it would act all of a sudden. Every other late press goes, and Surasura leaves out one older than what it has. */
 const LATE_MS = 24 * 60 * 60 * 1000, LATE_GO = ["swap/queue", "card/make", "settings/set"];
 const isLate = (q) => !(Date.now() - q.body.at < LATE_MS);
-const foreign = (q) => !!(q && q.lib && HEAD.store && q.lib !== HEAD.store);   // kept by another library's page under the same name: left as it is
+const foreign = (q) => !!(q.lib && HEAD.store && q.lib !== HEAD.store) && !BY_WORD.includes(q.route);   // names an item or a line of another library (its page kept it under the same name): left as it is
 const BUSY_RETRY_MS = 5000, BUSY_RETRY_MAX = 60000;
 let BUSY_T = 0, BUSY_WAIT = BUSY_RETRY_MS;
 let QUEUE = [], QN = 0;
-try { QUEUE = JSON.parse(localStorage.getItem(QKEY) || "[]"); } catch (e) { QUEUE = []; }
-QUEUE = (Array.isArray(QUEUE) ? QUEUE : []).filter((q) => okEntry(q) && !foreign(q)).map((q) => Object.assign(q, { id: ++QN, sent: false }));
-const TAKEN = new Map();                                // tag -> the time of its newest press Surasura took from here at once
-const HELD = new Set(), pressId = (q) => `${q.tag} ${q.body.at}`;   // every press this tab has held: any other stored one is another tab's
-const KEPT = new WeakSet(QUEUE);                        // the presses here that the browser holds too
-QUEUE.forEach((q) => HELD.add(pressId(q)));
-function saveQueue() {                                // (an empty queue: the busy wait starts short again, however it emptied)
-  if (!QUEUE.length) BUSY_WAIT = BUSY_RETRY_MS;
-  for (const q of QUEUE) HELD.add(pressId(q));
-  let got = null;
-  try { got = JSON.parse(localStorage.getItem(QKEY) || "[]"); } catch (e) {}
-  got = Array.isArray(got) ? got.filter(okEntry) : null;
-  if (got) {                                           // one gone from the browser: another tab sent it, or took it back; never kept again from here
-    const there = new Set(got.map(pressId)), n = QUEUE.length;
-    QUEUE = QUEUE.filter((q) => !KEPT.has(q) || there.has(pressId(q)));
-    if (QUEUE.length !== n) settleWaits();
+function put(q) { try { localStorage.setItem(slot(q), JSON.stringify(q)); return true; } catch (e) { return false; } }
+function lift(q) { try { localStorage.removeItem(slot(q)); } catch (e) {} }
+function keep(q) {                                     // into the browser; its room full: words gone through give way to a press
+  if (HEAD.store) q.lib = HEAD.store;
+  if (put(q) || q.route === "episode/seen") return;
+  for (const x of QUEUE) if (x.route === "episode/seen") { lift(x); if (put(q)) return; }
+}
+const carryWas = (q, cur) => { if (q.route === "words/mark") q.body.marks[0].was = cur.body.marks[0].was; };   // `cur` never sent: Surasura still has the mark from before both
+function keptNames(head) {                             // the browser's names that begin so
+  const out = [];
+  try { for (let n = 0; n < localStorage.length; n++) { const k = localStorage.key(n); if (k.startsWith(head)) out.push(k); } } catch (e) {}
+  return out;
+}
+(function () {                                         // what waits from before, this library's: the newest press on each thing
+  const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
+  const all = [...keptNames(QKEY + " "), ...keptNames(WKEY + " ")].map(read).filter(okEntry), one = read(QKEY), seen = (q) => (q.route === "episode/seen" ? 1 : 0);
+  if (one) {                                           // the one list of the page before: each entry its own name, the presses first
+    const list = (Array.isArray(one) ? one : []).filter(okEntry).sort((a, b) => seen(a) - seen(b)), left = list.filter((q) => !put(q));
+    localStorage.removeItem(QKEY);
+    left.forEach(put); all.push(...list);              // (no room for both: now there is)
   }
-  const mine = new Map([...TAKEN, ...QUEUE.map((q) => [q.tag, q.body.at])]);
-  const all = (got || []).filter((q) => foreign(q) || !HELD.has(pressId(q)) && !(mine.get(q.tag) >= q.body.at)).concat(QUEUE);   // kept, but for one this tab pressed since
-  if (!keepAll(all)) keepAll(all.filter((q) => q.route !== "episode/seen"));   // the browser's room is full: the presses before the words gone through
+  const by = new Map();
+  for (const q of all.sort((a, b) => (a.body.at || 0) - (b.body.at || 0))) {
+    if (foreign(q)) continue;
+    const cur = by.get(q.tag);
+    if (cur && slot(cur) !== slot(q)) { carryWas(q, cur); put(q); lift(cur); }
+    by.delete(q.tag); by.set(q.tag, q);
+  }
+  QUEUE = [...by.values()].map((q) => Object.assign(q, { id: ++QN, sent: false }));
+})();
+function drop(gone) {                                  // these wait no more (an empty queue: the busy wait starts short again)
+  QUEUE = QUEUE.filter((q) => !gone.has(q));
+  for (const q of gone) lift(q);
+  if (!QUEUE.length) BUSY_WAIT = BUSY_RETRY_MS;
 }
-function keepAll(list) {
-  try { list.length ? localStorage.setItem(QKEY, JSON.stringify(list)) : localStorage.removeItem(QKEY); } catch (e) { return false; }
-  const on = new Set(list);
-  for (const q of QUEUE) on.has(q) ? KEPT.add(q) : KEPT.delete(q);
-  return true;
-}
+let SETTLE_T = 0;
+window.addEventListener("storage", (e) => {            // another tab's doing, said by the browser
+  if (e.key === null) { for (const q of QUEUE) put(q); return; }   // everything here cleared: what waits is written again
+  const gone = e.newValue === null && QUEUE.find((q) => slot(q) === e.key);   // it sent this press, or replaced it with a newer one: never sent again from here
+  if (!gone) return;
+  gone.sent = true; QUEUE = QUEUE.filter((q) => q !== gone);
+  if (!SETTLE_T) SETTLE_T = setTimeout(() => { SETTLE_T = 0; settleWaits(); }, 0);
+});
 function enqueue(q) {                                  // a newer press on the same thing replaces the waiting one, never an older
   const cur = QUEUE.find((x) => x.tag === q.tag);
   if (cur && cur.id > q.id) return false;
-  if (cur && !cur.sent && q.route === "words/mark" && cur.id !== q.id) q.body.marks[0].was = cur.body.marks[0].was;   // never sent: Surasura still has the mark from before both
-  if (HEAD.store) q.lib = HEAD.store;
-  KEPT.delete(q);
+  if (cur && !cur.sent) carryWas(q, cur);
   QUEUE = QUEUE.filter((x) => x !== cur);
   QUEUE.push(q);
-  saveQueue();
+  keep(q);
+  if (cur && slot(cur) !== slot(q)) lift(cur);         // (after the new one is in: never neither)
   return true;
 }
 /* a busy library (RR-5ZAX2G): the waiting queue is sent again by itself, on a timer that slows while it stays busy (as
@@ -840,7 +862,7 @@ function retryBusy() {
   BUSY_T = setTimeout(() => { BUSY_T = 0; flushQueue(); }, BUSY_WAIT);
   BUSY_WAIT = Math.min(BUSY_RETRY_MAX, BUSY_WAIT * 2);
 }
-function dequeue(q) { const n = QUEUE.length; QUEUE = QUEUE.filter((x) => x !== q); if (QUEUE.length !== n) saveQueue(); return QUEUE.length !== n; }
+function dequeue(q) { const had = QUEUE.includes(q); if (had) drop(new Set([q])); return had; }
 const queuedTag = (tag) => QUEUE.some((q) => q.tag === tag);
 function settleWaits() {                               // ⧗ goes only where nothing for it waits any more
   const tags = new Set(QUEUE.map((q) => q.tag));
@@ -851,13 +873,12 @@ function settleWaits() {                               // ⧗ goes only where no
   for (const [k, x] of ASKS) if (x.queued && !tags.has("a:" + x.word)) ASKS.delete(k);
 }
 function readBack() { readState().then((c) => { if (c) { drawWord(); rail.update("all"); } }); }
-function waitWord() { return D.state === "unopened" ? "⧗ this page only until you open it from Surasura" : D.other ? "⧗ this page only: your library changed since it was made. Generate makes a new one" : "⧗ waiting for Surasura"; }
+function waitWord(byWord) { return D.state === "unopened" ? "⧗ this page only until you open it from Surasura" : D.other && !byWord ? "⧗ this page only: your library changed since it was made. Generate makes a new one" : "⧗ waiting for Surasura"; }
 /* the late asks and settings, let go: the page shows what Surasura has, and says how many -> whether there were any */
 function dropLate() {
   const old = new Set(QUEUE.filter((q) => LATE_GO.includes(q.route) && !q.sent && isLate(q)));
   if (!old.size) return false;
-  QUEUE = QUEUE.filter((q) => !old.has(q));
-  saveQueue(); settleWaits();
+  drop(old); settleWaits();
   const sets = [...old].filter((q) => q.route === "settings/set").length, asks = old.size - sets;
   toast(`More than a day old, not sent: ${[asks ? `⇄ ${asks}` : "", sets ? `⚙ ${sets}` : ""].filter(Boolean).join(" · ")}. Press again if you still want ${old.size === 1 ? "it" : "them"}.`);   // PROVISIONAL
   return true;
@@ -869,26 +890,29 @@ function dropLate() {
 const SLOW_MS = 150;
 const shownWait = (w) => (w === "send" ? "" : w || "");
 const LAST = new Map();                                 // tag -> its latest press's id: an older answer settles nothing
+let WRITE_AT = 0;
 async function write(route, body, tag, done, slow) {
-  body.at = Date.now();
+  body.at = WRITE_AT = Math.max(Date.now(), WRITE_AT + 1);   // its own time: no two presses under one name
   const q = { id: ++QN, route, body, tag, sent: false }, prior = QUEUE.find((x) => x.tag === tag) || null;   // the waiting press it replaces
   LAST.set(tag, q.id);
   const fin = (r) => done(Object.assign(r, { q, prior, latest: LAST.get(tag) === q.id }));
   if (!live()) { enqueue(q); fin({ queued: true }); return; }
+  keep(q);                                             // until Surasura answers: a page closed before that loses nothing
   const timer = slow ? setTimeout(slow, SLOW_MS) : 0;
   const a = await doorCall(route, body);
   clearTimeout(timer);
   if (a && a.ok) {
-    TAKEN.set(tag, body.at);
-    QUEUE = QUEUE.filter((x) => x.tag !== tag || x.id >= q.id); saveQueue();   // the older ones waiting, another tab's too
+    drop(new Set([q, ...QUEUE.filter((x) => x.tag === tag && x.id < q.id)]));
+    for (const k of keptNames(thing(q))) if (Number(k.slice(thing(q).length)) <= body.at) localStorage.removeItem(k);   // the older ones another tab left waiting too
     fin({ answer: a }); return;
   }
   if (a && (a.offline || a.kind === "closed" || a.kind === "busy" || a.kind === "not_yet")) {
     if (a.offline && a.why !== "other") setDoor(a.why === "unopened" ? "unopened" : "off");
-    if (LAST.get(tag) === q.id) enqueue(q);           // a newer press (taken, or waiting) replaces it: never queued behind
+    if (LAST.get(tag) !== q.id || !enqueue(q)) lift(q);   // a newer press (taken, or waiting) replaces it: never queued behind
     if (a.kind === "busy") retryBusy();
     fin({ queued: true, kind: a.kind }); return;
   }
+  lift(q);
   try { fin({ refused: a ? (a.error || "Surasura couldn't take that.") : "No answer.", kind: a && a.kind }); }   // one waiting before still waits
   finally { readBack(); }                              // refused (stale above all): the page shows what the app has
 }
@@ -909,39 +933,37 @@ function undoPress(r, route, put) {
 }
 
 async function flushQueue() {
-  if (!live() || D.other || D.sending) return;
+  if (!live() || D.sending) return;
   if (dropLate()) { drawWord(); rail.update("all"); readSwaps(); }
   if (!QUEUE.length) return;
   D.sending = true;
   let sent = false, refused = false, busy = false, asked = false;
   try {
     while (QUEUE.length && live()) {
-      const go = QUEUE.filter((q) => built(q.route)), first = go.find((q) => q.route !== "episode/seen") || go[0];   // in press order, the words gone through last: weeks of them may wait, and a mark never behind them
+      const go = QUEUE.filter((q) => built(q.route) && (!D.other || BY_WORD.includes(q.route))), first = go.find((q) => q.route !== "episode/seen") || go[0];   // in press order, the words gone through last: weeks of them may wait, and a mark never behind them
       if (!first) break;
       const seen = first.route === "episode/seen";
       const batch = first.route === "words/mark" ? QUEUE.filter((q) => q.route === "words/mark").slice(0, 150) : seen ? seenBatch(first) : [first];
       for (const q of batch) q.sent = true;          // on its way: an Undo can't take it back from here
       const a = await doorCall(first.route, first.route === "words/mark" ? { marks: batch.map((q) => Object.assign({ at: q.body.at }, q.body.marks[0])) }   // each with its own press's time: the stale rule reads it there
         : seen ? { id: first.body.id, keys: batch.flatMap((q) => q.body.keys) } : first.body);
-      const keep = () => { for (const q of batch) q.sent = false; };
-      if (a && a.offline) { keep(); setDoor("off"); break; }
-      if (a && !a.ok && (a.kind === "busy" || a.kind === "closed")) { keep(); busy = a.kind === "busy"; break; }
-      if (a && !a.ok && a.kind === "not_yet") { keep(); D.notyet.add(first.route); continue; }   // kept: it goes once the route is built
-      const out = new Set(batch);                     // by identity: a press made during the wait stays
-      QUEUE = QUEUE.filter((q) => !out.has(q));
+      const stay = () => { for (const q of batch) q.sent = false; };
+      if (a && a.offline) { stay(); setDoor("off"); break; }
+      if (a && !a.ok && (a.kind === "busy" || a.kind === "closed")) { stay(); busy = a.kind === "busy"; break; }
+      if (a && !a.ok && a.kind === "not_yet") { stay(); D.notyet.add(first.route); continue; }   // kept: it goes once the route is built
+      drop(new Set(batch));                           // by identity: a press made during the wait stays
       if (!seen) sent = true;                         // words gone through change nothing drawn: no redraw for them
       if (a && a.ok) { answered(first.route, first.body, a); if (a.stale && a.stale.length) refused = true; } else refused = true;
       if (ASK_ROUTES.includes(first.route)) {          // a sentence's press kept while Surasura was closed: what came of it   // vet: ok — three routes
         asked = true; ASK_SEQ++;
         if (a && !a.ok && a.kind !== "stale" && !isLate(first)) toast(`${first.body.word}: ${a.error || "Surasura couldn't take that."}`);
       } else if (first.route === "settings/set" && a && !a.ok) toast(a.error || "Surasura couldn't take that.");   // (it goes back: said, as at the press)
-      saveQueue();
     }
     settleWaits();
     if (refused) await readState();                   // refused or stale: what the app has, drawn
     else if (asked) await readSwaps();
   } finally {
-    D.sending = false; settleWaits(); saveQueue();
+    D.sending = false; settleWaits();
     if (busy) retryBusy();
     if (sent) { drawWord(); rail.update("all"); } else redrawMarks();
   }
@@ -993,7 +1015,8 @@ async function sayHello() {
    runs again. The old key is never written or removed. Surasura closed, busy or failing: nothing marked done, it is
    tried at a later hello (the words already carried are Ignored by then, so they are never sent twice). The route is
    asked `unless_known`: a word known by any source (an Anki card's too, which `state` never shows) is skipped, never
-   Ignored (J-FIX 2: an old ignore never undoes what the learner knows); the toast counts the words it added. Undo takes
+   Ignored (J-FIX 2: an old ignore never undoes what the learner knows), and so is one turned Still learning or changed
+   in this Surasura (chosen since); the toast counts the words it added. Undo takes
    back every call's own write; OLD_DONE stays (PROVISIONAL: the learner said no to those words). */
 const OLD_IGNORES = `surasura_ignored_words_${LANG}`;
 const OLD_DONE = `surasura_journey_old_ignores_${LANG}`;
@@ -1680,7 +1703,7 @@ function heldOff(id, w, k = lineK(id)) {
 }
 function actsPart(id, w) {
   const m = MARK.get(w[0]) || "", mw = shownWait(MWAIT.get(w[0]));
-  const b = (a, label, tipOn, tipOff) => `<button class="btn ${m === a ? "lit " + a + " " + mw : ""}" data-act="${a}" data-tip="${m === a ? tipOn : tipOff}${kt(a)}${m === a && mw === "queued" ? "\n" + waitWord() : ""}">${label} <span class="kc">${esc(keyOf(a))}</span></button>`;
+  const b = (a, label, tipOn, tipOff) => `<button class="btn ${m === a ? "lit " + a + " " + mw : ""}" data-act="${a}" data-tip="${m === a ? tipOn : tipOff}${kt(a)}${m === a && mw === "queued" ? "\n" + waitWord(true) : ""}">${label} <span class="kc">${esc(keyOf(a))}</span></button>`;
   const route = hasCard(w) ? "swap/queue" : "card/make";
   const off = pickOff(id, w) || heldOff(id, w);
   const pick = SWAP_SHOWN && built(route) ? `<button class="btn${off ? " dim" : ""}" data-act="pick" data-tip="${off ? "⇄ " + off : hasCard(w) ? "⇄ Make its card from the highlighted sentence instead" : "Add now: make its card from the highlighted sentence"}${kt("pick")}">⇄ <span class="kc">${esc(keyOf("pick"))}</span></button>` : "";
@@ -2962,7 +2985,7 @@ function putBack(word, key, mine) {                      // the mark back where 
 /* Surasura closed (or its library busy): the press waits in the queue, the word's one entry, sent at the next open */
 function keepAsk(word, key, mine, q, choose) {
   const prior = QUEUE.find((x) => x.tag === q.tag) || null;
-  if (!enqueue(q)) return;
+  if (!enqueue(q)) { lift(q); return; }
   mine.queued = true; drawAsk(word);
   if (choose) return;
   toast(`⇄ ${word}: ` + (D.other ? "kept on this page: your library changed since it was made." : live() ? "Surasura's library is busy, it is sent again by itself." : D.state === "unopened" ? "kept on this page until you open it from Surasura." : "kept, its card is asked when you next open the journey from Surasura."), () => {
@@ -2977,14 +3000,16 @@ function keepAsk(word, key, mine, q, choose) {
 }
 async function sendAsk(route, id, word, key, mine, body, again, choose) {
   const q = { id: ++QN, route, body, tag: "a:" + word, sent: false };
+  if (live()) keep(q);                                 // (until it is answered, as `write` does)
   const a = live() ? await doorCall(route, body) : { ok: false, offline: true };
   if (a && (a.offline || a.kind === "busy" || a.kind === "closed")) {   // (a reply lost on the way too: sent again, the door says it has it)
     if (a.why && a.why !== "other") setDoor(a.why === "unopened" ? "unopened" : "off");
     mine.send = false;
-    if (ASKS.get(key) === mine) keepAsk(word, key, mine, q, choose); else mine.refused = true;   // (a newer press waits for this one: it goes, or is kept)
+    if (ASKS.get(key) === mine) keepAsk(word, key, mine, q, choose); else { lift(q); mine.refused = true; }   // (a newer press waits for this one: it goes, or is kept)
     if (a.kind === "busy") retryBusy();
     return;
   }
+  lift(q);
   const far = a && a.video === false ? " Its video isn't on this computer: Needs you will ask where it is." : "";   // PROVISIONAL
   if (a && a.ok) { ASK_SEQ++; for (const x of QUEUE.filter((x) => x.tag === q.tag && x.id < q.id)) dequeue(x); }   // every read sent before this answer is older than it
   mine.send = false;

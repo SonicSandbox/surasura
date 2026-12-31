@@ -217,33 +217,42 @@ def test_a_broken_kept_look_opens_the_page_as_made(opened, kept):
 
 
 # --- two tabs, Surasura closed ------------------------------------------------------------------------------------------------ #
+KEPT = ("const KEPT = () => Object.keys(localStorage).filter((k) => k.startsWith('surasura_door_queue_')).sort().map((k) => [k, localStorage.getItem(k)]); "
+        "const BODY = () => KEPT().map(([, q]) => JSON.parse(q).body); ")
+
+
+def _put(e, kept):
+    for key, value in kept:
+        e.evaluate(f"localStorage.setItem({key!r}, {value!r})")
+
+
 def test_a_press_kept_in_another_tab_is_still_there_after_this_tabs_own(opened):
     e, write = opened
     url = write("ja")
-    find = "const KEY = Object.keys(localStorage).find((k) => k.startsWith('surasura_door_queue_')); "
     _open(e, url, door=False)
-    other = _js(e, "J.setSetting('theme', 'light'); J.setSetting('word_size', 's'); " + find + "return [KEY, localStorage.getItem(KEY)];")
+    other = _js(e, KEPT + "J.setSetting('theme', 'light'); J.setSetting('word_size', 's'); return KEPT();")
     e.evaluate("localStorage.clear()")
     _open(e, url, door=False)                               # this tab: open before the other's presses
-    e.evaluate(f"localStorage.setItem({other[0]!r}, {other[1]!r})")
-    got = _js(e, "J.setSetting('pitch', 'hidden'); J.setSetting('word_size', 'l'); " + find + "return JSON.parse(localStorage.getItem(KEY)).map((q) => [q.body.key, q.body.value]);")
-    want = [["theme", "light"], ["journey_pitch", "hidden"], ["journey_word_size", "l"]]
-    assert sorted(got) == sorted(want), "the other tab's press kept, the newer of two on one setting alone"
+    _put(e, other)
+    _js(e, "J.setSetting('pitch', 'hidden'); J.setSetting('word_size', 'l');")
+    assert all(pair in _js(e, KEPT + "return KEPT();") for pair in other), "the other tab's presses, untouched"
     _open(e, url, door=False)
     assert _js(e, "return [J.SET.theme, J.SET.pitch, J.SET.word_size]") == ["light", "hidden", "l"]
+    got = _js(e, KEPT + "return BODY().map((b) => [b.key, b.value]);")
+    want = [["theme", "light"], ["journey_pitch", "hidden"], ["journey_word_size", "l"]]
+    assert sorted(got) == sorted(want), "the newer of two on one setting alone"
     # sent: this tab's own go, and nothing of theirs comes back
     e.evaluate(DOOR % SAVED)
-    assert _js(e, "await J.hello(); " + find + "return [A.sets.length, KEY || null];") == [3, None]
+    assert _js(e, KEPT + "await J.hello(); return [A.sets.length, KEPT().length];") == [3, 0]
 
 
 def test_a_press_taken_now_ends_an_older_one_another_tab_left_waiting(opened):
     e, write = opened
     url = write("ja")
-    find = "const KEY = Object.keys(localStorage).find((k) => k.startsWith('surasura_door_queue_')); "
     _open(e, url, door=False)
-    other = _js(e, "J.setSetting('theme', 'light'); J.setSetting('pitch', 'hidden'); " + find + "return [KEY, localStorage.getItem(KEY)];")
+    other = _js(e, KEPT + "J.setSetting('theme', 'light'); J.setSetting('pitch', 'hidden'); return KEPT();")
     e.evaluate("localStorage.clear()")
     _open(e, url)
-    e.evaluate(f"localStorage.setItem({other[0]!r}, {other[1]!r})")
-    got = _js(e, "J.setSetting('theme', 'night'); await __settled(); " + find + "return JSON.parse(localStorage.getItem(KEY)).map((q) => q.body.key);")
+    _put(e, other)
+    got = _js(e, KEPT + "J.setSetting('theme', 'night'); await __settled(); return BODY().map((b) => b.key);")
     assert got == ["journey_pitch"], "never sent later over the newer choice; the other press still waits"

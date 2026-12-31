@@ -5200,6 +5200,13 @@ class ShellWindow(QMainWindow):
                 self.toasts.show(strings.PREVIEW_UPDATED.format(n=number), long=True, buttons=buttons)
             else:
                 self.toasts.show(strings.UPDATED.format(version=state.updated))
+        quiet = getattr(state, "quiet", None)
+        if quiet != getattr(d, "preview_said", None):      # PREVIEW-FIRST: one line, once each: getting it, ready
+            d.preview_said = quiet
+            if quiet is not None:
+                from app.qt import preview_start
+                self.say((strings.PREVIEW_READY if quiet[0] == "ready" else strings.PREVIEW_COPYING).format(
+                    n=preview_start.number(quiet[1])))
         unseen = tuple(f.text for f in state.needs_you if not f.seen)
         if unseen != d.update_unseen:
             d.update_unseen = unseen
@@ -6221,6 +6228,13 @@ def main(argv=None, after_gate=None):
         #                                           refusals, the merge — before the store
         instance.release()
         return 0
+    preview_line = ""
+    if not (moving or restarted or argv[1:]):         # PREVIEW-FIRST: a new preview first, before the library opens (a
+        from app.qt import preview_start              # start with words of its own, or a restart's, opens as it is)
+        went, preview_line = preview_start.goes_in(app, asked=lambda: any(getattr(instance, "pending", ())))
+        if went:                                      # the swapper waits for this process, then opens the new version
+            instance.release()
+            return 0
     if after_gate is not None:
         after_gate()
     # W3.2 P0: the library and its writer (nothing read yet). A4 P-gil: the reader freezes Python's collector after each
@@ -6237,8 +6251,8 @@ def main(argv=None, after_gate=None):
         failed = services.library_failed = strings.LIBRARY_NOT_OPENED
     hud.mark("services")
     window = open_window(app, services)
-    if failed:
-        window.say(failed)
+    if failed or preview_line:
+        window.say(failed or preview_line)
     connect_instance(window, instance)
     probe_file = os.environ.get("SURASURA_SHELL_PROBE")
     # (measuring, the HUD keeps its overlay off: the overlay's own first show would be timed as the window's)

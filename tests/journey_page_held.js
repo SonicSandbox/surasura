@@ -59,6 +59,9 @@ window.__held = async function () {
   ok("…its icon still says whose it is, no ☆ promises it", mark(0) === "held" && tip(0).includes(other) && mark(1) === "-", [marks(), tip(0)]);
   n = CALLS.length; $('#stage [data-act="pick"]').click(); await wait();
   ok("…and Add now sends that very sentence, never another in silence", JSON.stringify(sent(n)) === JSON.stringify([["card/make", lid(id, 0)]]), sent(n));
+  const said = () => ($("#toast span") || {}).textContent || "";
+  ok("…says at once whose card has it, never that its card is made from it", said().includes("this sentence is on another card") && said().includes(other) && !/makes its card/.test(said()), said());
+  ok("…and so does its mark: the !, before Connect has looked", mark(0) === "!" && tip(0).includes(other) && J.S.line === 0, [mark(0), tip(0)]);
   rec = [Object.assign({}, rec[0], { state: "waits", why: "No card yet: another card already has the sentence you picked." })]; await J.readSwaps(); await wait();
   ok("…asked and refused: the !, and whose card has it", mark(0) === "!" && tip(0).startsWith("No card yet") && tip(0).includes(other), tip(0));
 
@@ -67,6 +70,8 @@ window.__held = async function () {
   ok("every sentence taken: no ☆ at all, each says whose", marks() === "held held held" && [0, 1, 2].every((p) => tip(p).includes(other)), out.notes.all);
   ok("…said on the icon before a card is asked", tip(0) !== out.notes.one[1] && tip(0).includes("Every sentence here"), tip(0));
   ok("…and Add now is dim, its hover says why", $('#stage [data-act="pick"]').classList.contains("dim") && out.notes.all[2].includes("Every sentence here"), out.notes.all[2]);
+  $('#stage [data-act="pick"]').click(); await wait();
+  ok("…and a press says it too", said().includes("every sentence here"), said());
 
   await open(f, [[norm(line(id, 0)[0]), w[0]]]);
   ok("the word's own card is no other's", marks() === "☆ - -", marks());
@@ -75,6 +80,10 @@ window.__held = async function () {
 
   await open(c, [[norm(line(c.id, 1)[0]), other]]);
   ok("a word with its card: ★ on its own, the one another card has marked, no ☆", marks() === "★ held -" && J.S.line === 0, marks());
+  { const el = $('#stage .ln[data-li="1"] .tx'); el.click(); n = CALLS.length; $('#stage [data-act="pick"]').click(); await wait(); }
+  ok("…⇄ on that one: sent as pressed, and says whose it is", JSON.stringify(sent(n)) === JSON.stringify([["swap/queue", lid(c.id, 1)]]) && said().includes(other) && mark(1) === "!", [sent(n), said(), mark(1)]);
+  await open(c, []); $('#stage .ln[data-li="1"] .tx').click(); $('#stage [data-act="pick"]').click(); await wait();
+  ok("…⇄ on a free one says what it did before", /queued, Swap makes its new card/.test(said()) && mark(1) === "lit", [said(), mark(1)]);
 
   // a card asked on this page for another word, from the very same sentence: this word's pick leaves it alone at once
   await open(f, []);

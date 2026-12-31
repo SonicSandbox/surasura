@@ -18,6 +18,7 @@ import gzip
 import json
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 import pytest
@@ -206,13 +207,15 @@ def check_replay(plan, order, run):
 
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory):
-    out = {}
+    """Two Generates at a time, each a child process in a root of its own: one after another they took 27 s, half a
+    minute of --guards. One that fails fails every test here, as before."""
+    roots = {}
     for case in cases.ALL_CASES:
-        root = str(tmp_path_factory.mktemp(case))
-        cases.build(root, case)
-        cases.generate(root, case)
-        out[case] = (root, read_run(root))
-    return out
+        roots[case] = str(tmp_path_factory.mktemp(case))
+        cases.build(roots[case], case)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda case: cases.generate(roots[case], case), roots))
+    return {case: (root, read_run(root)) for case, root in roots.items()}
 
 
 def _base():

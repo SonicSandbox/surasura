@@ -177,8 +177,9 @@ class Services:
         self._list_owed = False                 # ... one came while a run of the window's was on its way: its end's
         self._list_over = None                  # ... the state of a run whose end was told: nothing waits for it
         self._list_lock = threading.Lock()      # ... the three together (the reader's thread, a run's)
-        self.stats_heard = []                   # told (language, when their read began) once a Generate's or a sync's
-        #                                         Stats figures are banked
+        self.stats_heard = []                   # told (language, when their read began, its counts' version) once a
+        #                                         Generate's or a sync's Stats figures are banked
+        self.numbers_heard = []                 # STATS-WAITS: told (language) as the window's counts land or change
         self.words_heard = []                   # BRIDGE-2: told (language) each time a word list's write lands (any
         #                                         thread: `_words_marked`) — Settings' level numbers read again
         self.language = self.settings.get().get("target_language") or "ja"
@@ -257,10 +258,17 @@ class Services:
                 try:
                     if not self.closing.is_set():
                         began = time.monotonic()
-                        if stats.rebank(language, self.settings.get(), stats.live_numbers(writer, language)
-                                        or stats.live_numbers(getattr(self, "writer", None), language)):
+                        # STATS-WAITS: never banked without its counts: the page is told (None) and reads for itself
+                        source = next((w for w in (writer, getattr(self, "writer", None))
+                                       if stats.numbers_in(w, language)), None)
+                        counts = stats.numbers_version(source)       # (before them: a change meanwhile is seen)
+                        numbers = stats.live_numbers(source, language)
+                        had = stats.counted(numbers)
+                        if not had:
+                            counts = None
+                        if not had or stats.rebank(language, self.settings.get(), numbers):
                             for heard in list(getattr(self, "stats_heard", ())):
-                                heard(language, began)
+                                heard(language, began, counts)
                 except Exception as e:
                     applog.log("shell", f"the Stats bank after a Generate or a sync: {e!r}")
                 with self._bank_lock:
@@ -501,6 +509,27 @@ class Services:
         if writer is not None:
             writer.on_counted = self._counted
             writer.on_stone = lambda: self._stone_marked(writer.language)
+            numbers = getattr(writer, "numbers", None)
+            if numbers is not None:
+                language = getattr(numbers, "language", None)
+                numbers.on_figures = lambda: self._numbers_moved(language)
+
+    def _numbers_moved(self, language):
+        """(The numbers' worker, the writer's thread, the window's at a drop.) STATS-WAITS: `language`'s counts landed
+        or changed, or there are none to come (None: whichever language waits): Stats, opened before them or open under
+        them, reads now."""
+        if self.closing.is_set():
+            return
+        for heard in list(self.numbers_heard):
+            heard(language)
+
+    def switching(self):
+        """STATS-WAITS: a language switch is under way: its writer, and its counts, are to come."""
+        return self._library_lock.locked()
+
+    def banking(self):
+        """Stats' figures are being read again for the bank (`_rebank_stats`): the page hears of them."""
+        return self._bank_running
 
     def _counted(self):
         """(The writer's thread.) The indexer asked, forced (`Chores.index`: one check and one indexer at a time, so a
@@ -892,7 +921,10 @@ class Services:
                 step()
             except Exception as e:
                 applog.log("shell", f"{name} at the language switch: {e!r}")
-        return self._switch_library(self.language)        # W3.2 P0: the window's library follows (the replan first)
+        switched = self._switch_library(self.language)    # W3.2 P0: the window's library follows (the replan first)
+        if switched == (None, None):
+            self._numbers_moved(None)                     # STATS-WAITS: no counts to come: Stats waits no more
+        return switched
 
     def _forget_failure(self):
         forget = getattr(self.controller, "forget_failure", None)
@@ -2062,6 +2094,9 @@ class ShellWindow(QMainWindow):
         self.bridge.jobs_changed.connect(self._jobs_changed)
         self.bridge.jobs_changed.connect(self.phase.set_jobs)
         self.bridge.jobs_changed.connect(self.hints.jobs)    # HC-3: the first card wait, the first background Generate
+        numbers_heard = getattr(services, "numbers_heard", None)          # STATS-WAITS
+        if numbers_heard is not None:
+            numbers_heard.append(self.bridge.tell_numbers)
         lists_heard = getattr(services, "lists_heard", None)
         if lists_heard is not None:
             lists_heard.append(self.bridge.tell_list)

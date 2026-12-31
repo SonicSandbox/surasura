@@ -10,6 +10,10 @@ only draws them.
 (`stats.banked`, one small file) at once, reads again on a worker, then W4 (the words you needed, the slow part) on its
 own, and redraws only the sections whose figures changed (`KEYS`): an equal read draws nothing. Each read is banked.
 
+**Never without the window's counts** (STATS-WAITS): *New / episode* and *Lines you follow* are the window's live
+numbers, asked for after the first frame. Until they are in nothing is read or banked — the last good figures stand, or
+*Reading…* —, and the page reads as they come (`_heard_numbers`), and once more when they change.
+
 Built the first time its tab shows (`shell.mount_stats`), never on the first frame's path. It reads when shown (again
 once REREAD_S has passed) and when the window's language changes (`set_language`): never another language's figures,
 nor an older read's that answered late.
@@ -340,6 +344,9 @@ class StatsPage(QWidget):
         self.reads = 0                                    # reads asked: only the newest answer is drawn
         self.read_at = 0.0
         self.marked = float("-inf")                       # when a word was last marked, or its mark taken back
+        self.counts = None                                # the version of the window's counts in the last read
+        self.waits = False                                # a read was asked before they were in: made as they come
+        self.keeps = True                                 # the last read had them: banked (none to be had: shown only)
         self.draws = 0                                    # figures drawn (a read that changed nothing draws nothing)
         self.drawn = {}                                   # section -> times it was drawn (a read redraws the changed)
         self.painted_at = None                            # seconds from the page's making to its first figures
@@ -420,6 +427,7 @@ class StatsPage(QWidget):
         if heard is not None and hasattr(heard, "stats_banked"):       # (a test's stand-in window may have none)
             heard.words_marked.connect(self._heard_marked)
             heard.stats_banked.connect(self._banked)
+            heard.numbers_moved.connect(self._heard_numbers)
         self._row()
         self._apply_sizes()
         self._blank()
@@ -575,15 +583,45 @@ class StatsPage(QWidget):
     def follow(self):
         """A word was marked, or its mark taken back (here, on a word card, in the journey): one read once the burst is
         over — out of sight, at the next open."""
-        self.read_at, self.marked = float("-inf"), time.monotonic()
+        self.marked = time.monotonic()
+        self._owe()
+
+    def _heard_numbers(self, told):
+        """The window's counts landed or changed: the read that waited for them, now; else one once they rest, unless
+        the last read had them — out of sight, at the next open. `told`: their language (None: whichever waits, there
+        are none to come)."""
+        if told not in (None, self.language):
+            return
+        if self.waits:
+            if self.isVisible():
+                self.read()
+        elif self._counts_version() != self.counts:
+            self._owe()
+
+    def _owe(self):
+        self.read_at = float("-inf")
         self._follow.start()
+
+    def _counts_version(self):
+        from app.services import stats
+        return stats.numbers_version(getattr(getattr(self.shell, "services", None), "writer", None))
+
+    def _counts_to_come(self, services):
+        """Whether the window's counts for this language are still on their way (never where there is no library)."""
+        from app.services import stats
+        writer = getattr(services, "writer", None)
+        if writer is None:
+            switching = getattr(services, "switching", None)
+            return switching is not None and switching()
+        return not stats.numbers_in(writer, self.language)
 
     def _follow_now(self):
         if not self.isVisible():
             return
-        if self.landed < self.reads:                      # one under way can't know this ✓: one more once it is in,
-            self._follow.start()                          # never a second beside it (at 20,000 files a read is long)
-        else:
+        banking = getattr(getattr(self.shell, "services", None), "banking", None)
+        if self.landed < self.reads or (banking is not None and banking()):
+            self._follow.start()                          # one under way can't know this ✓: one more once it is in,
+        else:                                             # never a second beside it (at 20,000 files a read is long)
             self.read()
 
     def levels_marked(self, levels):
@@ -599,8 +637,9 @@ class StatsPage(QWidget):
         """A Generate or a known-words sync landed and its figures are banked (`Services._rebank_stats`): drawn while
         the page is in sight — the read is done, none is made here — and the JLPT section's own lists read again. Out
         of sight: read at the next open. Figures read before the last ✓ never stand over what the page knows of it: one
-        read has both. `told`: (the language, when their read began)."""
-        language, began = told
+        read has both. `told`: (the language, when their read began, the version of the counts it had — None: there
+        were none, nothing is banked and the page reads for itself)."""
+        language, began, *counts = told
         if language != self.language:
             return
         if not self.isVisible():
@@ -608,6 +647,9 @@ class StatsPage(QWidget):
             return
         if began <= self.marked:
             self.follow()
+            return
+        if counts and counts[0] != self._counts_version():
+            self._owe()
             return
         from app.services import stats
         figures = stats.banked(language)
@@ -618,19 +660,30 @@ class StatsPage(QWidget):
         self.reads += 1                                   # (an older read still under way draws nothing)
         self._show(language, self.reads, figures)
         self.landed, self.banked_figures = self.reads, self.figures
+        self.counts, self.waits, self.keeps = self._counts_version(), False, True
+        self._follow.stop()                               # (the counts' change that began it is in it)
         jlpt = self.sections.get("jlpt")
         if jlpt is not None and jlpt.isVisible():
             jlpt.load()
 
     def read(self):
-        """Everything but W4 on a worker, drawn where it changed and banked; then W4 alone (`_read_needed`)."""
+        """Everything but W4 on a worker, drawn where it changed and banked; then W4 alone (`_read_needed`). Not before
+        the window's counts are in (`_heard_numbers`)."""
         from app.services import stats
         language = self.language
+        self.waits = self._counts_to_come(getattr(self.shell, "services", None))
+        if self.waits:
+            self.read_at = float("-inf")
+            return
+        self._follow.stop()                               # (what it was owed for is in this one)
+        self.counts = self._counts_version()              # (before the counts: a change meanwhile is one more read)
         self.reads += 1
         asked = self.reads
         self.read_at = time.monotonic()
         settings = _settings(self.shell)
-        numbers = stats.live_numbers(getattr(getattr(self.shell, "services", None), "writer", None), language)
+        writer = getattr(getattr(self.shell, "services", None), "writer", None)
+        numbers = stats.live_numbers(writer, language)
+        self.keeps = stats.counted(numbers) or getattr(writer, "numbers", None) is None
         kept = {}                                         # KnownWord.json's entries, for W4's read: parsed once a read
 
         def work():
@@ -684,8 +737,8 @@ class StatsPage(QWidget):
             return
         self.landed = asked                               # this read has landed in full (its W4 step done or failed)
         figures = self.figures
-        if figures == self.banked_figures:
-            return                                        # the figures the bank already holds: nothing to write (S19)
+        if not self.keeps or figures == self.banked_figures:
+            return                                        # made without counts, or in the bank already (S19)
         self.banked_figures = figures
         bridge.run_in_worker(lambda: stats.bank(language, figures))
 
@@ -706,6 +759,8 @@ class StatsPage(QWidget):
             return
         self.language = language
         self.figures = self.banked_figures = None
+        self.reads += 1                                   # (one under way draws nothing, and nothing waits for it)
+        self.landed = self.reads
         self._follow.stop()
         self._row()
         self._blank()

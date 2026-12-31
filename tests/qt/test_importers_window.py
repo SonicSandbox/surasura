@@ -25,6 +25,7 @@ from app import anki_db_import, extract, settings_manager
 from app.path_utils import get_data_path, get_settings_path, get_user_files_path, read_text
 from app.qt import confirm, importers, shell, strings, windows
 from app.services import tools
+from tests import services_helpers as h
 from tests.qt.conftest import wait_until
 from tests.qt.test_wiring import problems
 
@@ -128,14 +129,21 @@ def test_a_deck_that_isnt_there_is_said_by_the_read_on_a_worker(main, runs, tmp_
     from PyQt6.QtCore import QThreadPool
     from app.qt import bridge
     w = importers.open_deck(main)
-    w.choose(str(tmp_path / "無い.apkg"))
-    # FLAKES (open: once on GitHub, its neighbours ~50 ms each; never here — 150 runs beside 8 busy processes, the pool
-    # at 1, 2 and 4 threads: the answer in 28 ms at most). A red says what the next look needs: the pool's state, the
-    # read still owed or not, the window's line
+    before = set(bridge._pending)
+    # FLAKES (open: twice on GitHub, its neighbours fast; never here). A red says what the next look needs: whether this
+    # read's own answer is owed (the other relays are earlier tests' too: a closed window's answers are dropped and
+    # never leave `_pending`), where each worker stands, and the longest the process stood still
     pool = QThreadPool.globalInstance()
-    assert wait_until(lambda: w.status.text().startswith(strings.IMPORTERS_READ_FAILED.split("{")[0])), (
-        w.status.text(), w._reading, f"pool {pool.activeThreadCount()}/{pool.maxThreadCount()}",
-        f"answers owed {len(bridge._pending)}")
+    with h.Turns() as turns:
+        w.choose(str(tmp_path / "無い.apkg"))
+        mine = bridge._pending - before
+        assert wait_until(lambda: w.status.text().startswith(strings.IMPORTERS_READ_FAILED.split("{")[0])), (
+            f"{w.status.text()!r}, reading {w._reading!r}, "        # (one text: pytest cuts a tuple's short)
+            f"pool {pool.activeThreadCount()}/{pool.maxThreadCount()}, "
+            f"this read's answer owed: {bool(mine & bridge._pending)}, "
+            f"others owed {len([r for r in bridge._pending - mine if not r.dropped])}, "
+            f"dropped {len([r for r in bridge._pending if r.dropped])}, "
+            f"the ticker's longest stop {turns.longest:.2f} s. The threads:\n{h.where_threads_stand()}")
     assert w.deck is None and not w.go.isEnabled()
 
 

@@ -176,7 +176,7 @@ def test_a_line_the_library_counts_is_line_words_count(lang):
     b.codes, b.totals = np.zeros(len(b.ids), np.uint16), np.zeros(len(lines), np.int64)
     b.kept = np.zeros(len(lines), bool)
     reader = walk_native.Reader(walk_native.library(), np, _Store(lang), walk.intern)
-    asked = np.arange(0, len(lines), 1 if lang == "ja" else 2)
+    asked = np.arange(0, len(lines), 1 if lang == "ja" else 2, dtype=np.int64)
     reader.recount(b, asked, lang, _RUN)
     assert not b.kept[1::2].any() or lang == "ja"
     assert b.kept[asked].mean() > .3

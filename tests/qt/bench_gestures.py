@@ -297,8 +297,9 @@ def wire_counts(app, meter):
     from app.qt import bridge
     ask = getattr(bridge, "run_in_worker", None)
 
-    def asked(fn, *args, **kw):                          # a read asked of a worker, by its function's name
-        meter.count("worker:" + getattr(fn, "__name__", "?"))
+    def asked(fn, *args, **kw):                          # a read asked of a worker, by its function's module and name
+        module = (getattr(fn, "__module__", None) or "?").rsplit(".", 1)[-1]      # (two modules may both have a `look`)
+        meter.count(f"worker:{module}.{getattr(fn, '__name__', '?')}")
         return ask(fn, *args, **kw)
     if ask is not None:                                  # (an older build's window may have none)
         bridge.run_in_worker = asked

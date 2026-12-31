@@ -95,8 +95,8 @@ def test_a_level_press_is_measured_with_the_pointer_off_the_words(library, tmp_p
     assert not got.get("error") and not got.get("timed_out"), got.get("error")
     assert {"jlpt-level", "jlpt-rest"} <= set(got["gestures"]), (list(got["gestures"]), got["skipped"])
     counts = {name: got["gestures"][name]["counts"] for name in ("jlpt-level", "jlpt-rest")}
-    assert counts["jlpt-rest"].get("worker:look", 0) > 0, "the count sees a word read"
-    assert counts["jlpt-level"].get("worker:look", 0) == 0
+    assert counts["jlpt-rest"].get("worker:jlpt_words.look", 0) > 0, "the count sees a word read"
+    assert counts["jlpt-level"].get("worker:jlpt_words.look", 0) == 0
 
 
 class _Clock:

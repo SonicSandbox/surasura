@@ -319,7 +319,7 @@ def test_a_library_put_back_takes_presses_on_the_page_made_before_any_generate(l
         j.open()
         known, ignored = j.press(0, "known"), j.press(1, "ignore")
         assert _until(lambda: {known, ignored} <= set(word_marks.marks(language))), j.queue()
-        assert j.js("window.__J.MWAIT.size") == 0 and e.errors() == []
+        assert _until(lambda: j.js("window.__J.MWAIT.size") == 0) and e.errors() == []
         # Surasura busy: the same rule for a press that waits. A word goes by itself; what names a line stays, and says so
         held, _refused = word_marks.anki_sync.hold_known_words(language, "a sync")
         try:
@@ -385,7 +385,7 @@ def test_a_press_in_a_second_tab_is_never_lost_while_the_first_sends_a_long_queu
         for k in range(2, 8):                                                # during
             pressed.append(j.press(k, "known", b))
             time.sleep(0.05)
-        assert e.open_wait("window.__J && window.__J.D.heard")
+        assert e.open_wait("window.__J && window.__J.D.state === 'on'", 60)    # (`heard` comes once all of it is sent)
         assert _until(lambda: not j.queue(), 60), len(j.queue())
         pressed.append(j.press(8, "known", b))                               # after, and the tab shut at once
         b.leave()

@@ -1,3 +1,4 @@
+import contextlib
 import os
 import pathlib
 import re
@@ -82,6 +83,58 @@ def _journey_head(text):
     return head if isinstance(head, dict) else None
 
 
+_STONES_OPEN = '<script type="application/json" id="j-stones">'   # the data's last element (`journey_render.elements`)
+PAGE_LOCK = "journey-page"      # held while the page is put in place: `renew_page` never lays older data over a new page
+
+
+def renew_page(path):
+    """OLD-PAGE-ONCE: a journey another version drew is given this version's page around the data it holds, before it
+    opens. After an update the lists are drawn anew in the background (minutes on a big library); until then the file is
+    the old version's page, which can't send what waited in the browser. Its data is read as it is (its shape only ever
+    grows, `journey_render.SHAPE`), and stays due: the Generate under way draws it anew as before. This version's own
+    page is told by its first and last bytes, and nothing is written. Never raises: a page that can't be renewed (another
+    shape, the page before v3, a file held) opens as it was."""
+    tmp = path[:-len(".html")] + ".renew.html"          # (an .html: Send report leaves it out)
+    try:
+        before, after = (part.encode("utf-8") for part in journey_template().split(DATA_MARK))
+        if _wrapped_in(path, before, after):
+            return
+        from app import journey_render, locks
+        with locks.take(PAGE_LOCK, "the journey's page", wait=RENEW_WAIT_S):
+            if _wrapped_in(path, before, after):
+                return                                  # the Generate drew it meanwhile
+            with open(path, "rb") as f:
+                page = f.read()
+            start = page.find(_HEAD_OPEN.encode("ascii"))
+            stones = page.find(_STONES_OPEN.encode("ascii"), start)
+            end = page.find(b"</script>\n", stones) + len(b"</script>\n")
+            if start < 0 or stones < 0 or end <= stones:
+                return                                  # no v3 page, or one cut short
+            head = json.loads(page[start + len(_HEAD_OPEN):page.index(b"</script>", start)])
+            if head.get("v") != journey_render.SHAPE:
+                return
+            with open(tmp, "wb") as f:
+                f.write(before)
+                f.write(memoryview(page)[start:end])
+                f.write(after)
+            os.replace(tmp, path)
+    except Exception as e:
+        print(f"Warning: the journey opens as another version drew it ({e!r})")
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+def _wrapped_in(path, before, after):
+    """Whether the page on disk begins and ends with these bytes (this version's page around its data)."""
+    with open(path, "rb") as f:
+        if f.read(len(before)) != before or f.seek(0, os.SEEK_END) < len(before) + len(after):
+            return False
+        f.seek(-len(after), os.SEEK_END)
+        return f.read() == after
+
+
 def open_report(app_mode=False, file=None, item=None):
     """Open the ALREADY-generated report without re-rendering it — the fast path when neither the
     analysis nor what the page draws (the render signature) changed. Returns False if there is
@@ -98,10 +151,13 @@ def open_report(app_mode=False, file=None, item=None):
     written (results read-only, a lock) opens the report itself.
 
     With the journey's door open in this process (the window's, `app/door.py`), it opens through the door's one-time
-    page instead, which hands the report the door's address and token (and `file=` after them)."""
+    page instead, which hands the report the door's address and token (and `file=` after them).
+
+    A page another version drew (the first moments after an update) opens as this version's: `renew_page`."""
     path = os.path.join(get_user_file("results"), REPORT_NAME)
     if not os.path.exists(path):
         return False
+    renew_page(path)
     from urllib.parse import quote
     fragment = f"file={quote(file, safe='')}" + (f"&id={int(item)}" if item is not None else "") if file else ""
     door = sys.modules.get("app.door")      # (not imported: no door is open here, and none is imported to find that)
@@ -1125,7 +1181,9 @@ def _confirmed_keys(backlog, answers, listed=None, names=None, by_word=None):
 # the template with the helpers only it used in 3.0.29 (WEBAPP-RETIRE): `templates/journey/` is the one page.
 JOURNEY_DIR = os.path.join("templates", "journey")
 JOURNEY_RAIL = "stepper"                       # SPEC §1.1b; D13: Stepper only at first launch, the rail stays swappable
-RAIL_MARK = "<!--JOURNEY-RAIL-->"              # where the page takes its rail, once (its data: `journey_render.MARKER`)
+RAIL_MARK = "<!--JOURNEY-RAIL-->"              # where the page takes its rail, once
+DATA_MARK = "<!--JOURNEY-DATA-->"              # ... and its data: `journey_render.MARKER` (not imported at an open)
+RENEW_WAIT_S = 2.0                             # an open waits this long at most for a page being put in place
 JOURNEY_FILES = ("page.html", f"rail-{JOURNEY_RAIL}.css", f"rail-{JOURNEY_RAIL}.js")   # what the page is made of
 
 
@@ -1140,6 +1198,17 @@ def journey_template():
     if page.count(RAIL_MARK) != 1:
         raise ValueError("the journey's template must hold its rail marker once")
     return page.replace(RAIL_MARK, f"<style>\n{css}\n</style>\n<script>\n{js}\n</script>")
+
+
+def _page_held():
+    """PAGE_LOCK for the Generate's own page (an open renewing the old one holds it for milliseconds); without it when
+    it can't be had: the page is written whatever happens."""
+    from app import locks
+    try:
+        return locks.take(PAGE_LOCK, "Generate", wait=5.0)
+    except Exception as e:
+        print(f"Warning: the journey is written without its lock ({e})")
+        return contextlib.nullcontext()
 
 
 def _write_journey(language, app_mode=False, open_browser=True, tagger=None, plan=None, rows=None, priority=None,
@@ -1172,7 +1241,8 @@ def _write_journey(language, app_mode=False, open_browser=True, tagger=None, pla
                                     tagger=tagger if language == "ja" else None, plan=plan, known=known,
                                     settings=settings, store=store, library=handed)
         path = OUTPUT_FILE                      # the old page's file and name (as `open_report` and the window find it)
-        journey_render.write_page(out, journey_template(), path)
+        with _page_held():
+            journey_render.write_page(out, journey_template(), path)
         if library is not None and out.prestudy is not None:     # PRESTUDY-NEW: after the page (fail-open: a write
             try:                                                 # that fails holds nothing; the next draw writes it)
                 library.record_prestudy(out.prestudy.seed, out.prestudy.add, out.prestudy.drop)

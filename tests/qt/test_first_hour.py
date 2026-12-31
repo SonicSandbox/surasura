@@ -286,3 +286,13 @@ def test_once_the_list_is_asked_for_the_hint_no_longer_promises_a_return(make, l
     wiz._finish()
     wiz.paint_footer()
     assert wiz.btn_later.toolTip() == S.CLOSE_SETUP_TIP and saved.get()["onboarding_completed"] is True
+
+
+# --- 5: the covers switch names every picture server --------------------------------------------------------------- #
+def test_the_covers_switch_names_each_server_a_picture_comes_from():
+    """*Nothing else* is only true with every one named: AniList, YouTube, and Bilibili's picture server."""
+    from app.qt import settings_strings
+    from app.services import covers_online
+    assert covers_online.BILIBILI_IMAGES, "a bilibili.com video's picture is asked from there"
+    for line in (S.COVERS_LINE, settings_strings.ROWS["covers_download"][1]):
+        assert all(name in line for name in ("AniList", "YouTube", "bilibili.com", "Bilibili")) and "Nothing else." in line

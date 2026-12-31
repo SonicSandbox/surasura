@@ -119,8 +119,9 @@ ROW_LINE = "{count} · {folder}"
 ROW_LINE_OURS = "{count} · copied into Surasura"          # a copy in its own data folder: never HighPriority (Hon-SM)
 ROWS_MORE = "and {n:,} more"
 COVERS = "Show covers"
-COVERS_LINE = ("Sends each show's AniList id or name to AniList, and a video's id to YouTube. Near a show's last "
-               "episode, also asks AniList whether it is still airing, so it isn't finished early. Nothing else.")
+COVERS_LINE = ("Sends each show's AniList id or name to AniList, and a video's id to YouTube; gets a bilibili.com "
+               "video's picture from Bilibili's picture server. Near a show's last episode, also asks AniList whether "
+               "it is still airing, so it isn't finished early. Nothing else.")
 COVERS_TIP = "Covers found by show name; checks if it still airs.\n• Turn it off any time: Settings"
 COVERS_PICTURE_NAME = "A plain tile becomes the show's cover"
 UPGRADE_SHOWS_LINE = ("Your known words and settings came over from Surasura 2. "

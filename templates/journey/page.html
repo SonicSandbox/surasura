@@ -2783,7 +2783,8 @@ try {
 
 /* ---- the presses, by click and by key ---- */
 let DOWN = null;                                       // where the mouse went down: a click ending elsewhere selected text (a key's click has no `detail`)
-document.addEventListener("mousedown", (e) => { DOWN = [e.clientX, e.clientY]; }, true);
+let MOUSED = false;                                    // the focus is where the mouse left it (Tab takes it back): a clicked button keeps the focus, and :focus-visible says so of it too once a key goes down
+document.addEventListener("mousedown", (e) => { DOWN = [e.clientX, e.clientY]; MOUSED = true; }, true);
 document.addEventListener("click", (e) => {
   const t = e.target;
   const c = (sel) => t.closest && t.closest(sel);
@@ -2854,6 +2855,7 @@ document.addEventListener("keydown", (e) => {
   if (e.isComposing || e.keyCode === 229) return;     // the IME's own Enter / Esc: never the page's (J-FIX 2)
   if (e.ctrlKey && !e.metaKey && !e.altKey && e.key in MSZ_KEYS && onMeaningCard()) { e.preventDefault(); meaningSize(MSZ_KEYS[e.key]); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === "Tab") MOUSED = false;
   const inField = e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA");
   if (ARM) { e.preventDefault(); if (e.key !== "Escape" && e.key.length === 1 && !e.shiftKey) { const a = ARM; ARM = null; bindKey(a, e.key.toLowerCase()); openKeys(); } else { ARM = null; openKeys(); } return; }
   if (inField) {
@@ -2876,7 +2878,9 @@ document.addEventListener("keydown", (e) => {
     case "ArrowDown": case " ": e.preventDefault(); if (S.list) listMove(1); else step(1, null, e.repeat); break;
     case "ArrowUp": e.preventDefault(); if (S.list) listMove(-1); else step(-1); break;
     case "ArrowLeft": case "ArrowRight": selLine(S.line + (e.key === "ArrowRight" ? 1 : -1)); e.preventDefault(); break;
-    case "Enter": pickLine(lineK()); break;
+    case "Enter":                                       // a button or link reached with Tab is pressed by it, and nothing else; after a click it is the page's
+      if (!MOUSED && e.target.closest && e.target.closest("button, a")) break;
+      e.preventDefault(); pickLine(lineK()); break;
     case "PageDown": e.preventDefault(); epStep(1); break;
     case "PageUp": e.preventDefault(); epStep(-1); break;
     case "/": e.preventDefault(); $("q").focus(); break;

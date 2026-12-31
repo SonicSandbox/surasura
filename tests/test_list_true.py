@@ -292,3 +292,46 @@ def test_with_the_token_store_out_of_reach_no_file_is_split_for_a_count_nothing_
     _generate(language)
     assert sorted(split) == sorted(["0.txt", "1.txt"] * reads)
     assert {kind: _list(kind) for kind in whole} == whole, "the same words, scores, order and sentences"
+
+
+# --- a marked word: the Generate's list, never one worked out from the plan ------------------------------------------- #
+
+def _pass_rows(result):
+    return [(row["Word"], row["Baseline %"]) for row in result.progressive]
+
+
+@pytest.mark.parametrize("mark", ["known", "ignore"])
+@pytest.mark.parametrize("language, term", [("ja", "利用"), ("zh", "商店")])
+def test_a_marked_words_list_is_the_generates_and_the_plan_alone_gives_another(language, term, mark, monkeypatch):
+    # Why: the plan has every word's uses, so taking the marked word out of it looks like the next list in no time. It
+    # isn't: 利用者's uses were priced against 利用 not known (it would stand first; it is sixth), and each file's
+    # starting share still counts 商店 as unknown (0 %, where it is 16.67 %).
+    _books(language)
+    _generate(language)
+    plan = str(_root() / "results" / analyzer.PLAN_FILE)
+    engine = plan_engine.Engine(plan_engine.load(plan, trusted=True))
+    assert term in _words()
+    word_marks.apply(language, [(term, mark)])
+    assert word_marks.marks(language) == {term: mark}
+    engine.leave_out({term})
+    whole = plan_rules.progressive_pass
+    with monkeypatch.context() as m:        # the marked word learned before the first file
+        m.setattr(plan_rules, "progressive_pass",
+                  lambda files, known, lemmas, *rest: whole(files, known, lemmas | {term}, *rest))
+        quick = engine.result()
+    _generate(language, "--min-freq=1", "--from-plan")              # what the journey's keeper asks for
+    header, rows = _list()
+    truth = plan_engine.Engine(plan_engine.load(plan, trusted=True)).result()
+    assert [(r["Word"], int(r["Score"])) for r in rows] == [(r["Word"], r["Score"]) for r in truth.priority]
+    assert [(r["Word"], float(r["Baseline %"])) for r in _list("progressive")[1]] == _pass_rows(truth), \
+        "a word marked since the plan is a Generate: the lists are its own plan's"
+    assert term not in _words() and {r["Word"] for r in quick.priority} == set(_words()), "both leave the word out"
+    place = lambda result, word: [r["Word"] for r in result.priority].index(word) + 1       # noqa: E731
+    score = lambda result, word: next(r["Score"] for r in result.priority if r["Word"] == word)     # noqa: E731
+    if language == "ja":
+        assert (place(truth, "利用者"), score(truth, "利用者")) == (6, 15)
+        assert (place(quick, "利用者"), score(quick, "利用者")) == (1, 30)
+        assert (truth.progressive[0]["Baseline %"], quick.progressive[0]["Baseline %"]) == (40.0, 35.0)
+    else:
+        assert [(r["Word"], r["Score"]) for r in truth.priority] == [(r["Word"], r["Score"]) for r in quick.priority]
+        assert (truth.progressive[0]["Baseline %"], quick.progressive[0]["Baseline %"]) == (16.67, 0.0)

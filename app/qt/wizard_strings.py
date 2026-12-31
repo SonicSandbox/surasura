@@ -190,6 +190,12 @@ READING = "Found {episodes} in {shows}…"
 # a7 (DIAGNOSIS 2), Mado-O: the first read lands in New arrivals for the sort screen: said where it happens
 READ_DONE = "Found {episodes} in {shows}: any not sorted wait in New arrivals."
 READ_STOPPED = "Stopped: {episodes} in {shows} came in, kept for you to sort."
+# FIRST-HOUR (PROVISIONAL): a read that took nothing in, with the reason where the look knows it (`wizard.read_line`;
+# a short text's is the window's own tail, `strings.sources_short`)
+NOTHING_CAME = "Nothing came in"
+NOTHING_NEW = "Nothing new: everything there is in your library already."
+NOTHING_THERE = "Nothing came in: there is nothing Surasura reads there."
+NOTHING_YET = "Nothing came in yet: the files there are still being saved, or in use."
 READ_UNREACHABLE = "{folder} isn't reachable: nothing was read from it."
 READ_FAILED = "{folder} couldn't be read: {why}"
 READ_BUSY = "Surasura is already reading your folders: try again in a moment."

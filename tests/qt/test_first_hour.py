@@ -17,14 +17,17 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 
 from app import library_store as ls
-from app import path_utils
+from app import path_utils, sources
+from app.qt import strings
 from app.qt import wizard_strings as S
 from app.services import setup_wizard
 from tests.qt.conftest import wait_until
 from tests.qt.test_wizard import go_to, make  # noqa: F401
 from tests.qt.test_wizard_sources import SourcesApi, _fresh_look_state  # noqa: F401
 from tests.test_library_store_support import library, write_manifest
+from tests.test_audiobook_items import _epub as epub
 from tests.test_sources_scan import _drive, _text, _write
+from tests.test_sources_skip import _resource
 
 SHOW = {"ja": "月影の旅人", "zh": "月影旅人"}
 OTHER = {"ja": "予備", "zh": "备份"}                           # the folder inside it the learner never wants read
@@ -173,3 +176,84 @@ def test_a_check_that_lands_after_the_language_changed_leaves_no_wait_said(make,
     held.pick.set()
     assert wait_until(page.refused_line.isHidden)
     assert page.folders == []
+
+
+# --- 2: the finished read says what came in ------------------------------------------------------------------------ #
+def _read(make, language, root, api=None, **data):
+    """Setup's read of `root`, pressed and ended -> (the wizard, page 3)."""
+    wiz, *_ = make(api=api or HeldApi(), data=dict({"target_language": language}, **data))
+    go_to(wiz, "shows")
+    page = wiz.page
+    _press(wiz, page.btn_pick, root)
+    assert wait_until(lambda: page.folders == [os.path.normpath(root)])
+    wiz.next()
+    assert wait_until(lambda: wiz.reading is None, 30)
+    return wiz, page
+
+
+def test_a_folder_that_brought_nothing_says_so_and_why_never_an_episode_found(make, language):
+    """One short text: page 3 said *Found 1 episode in 1 show* and sent him to New arrivals, where nothing was."""
+    root = _drive("notes")
+    _write(os.path.join(root, "夜.txt"), _resource(language, "context_test.txt"))
+    wiz, page = _read(make, language, root)
+    said = page.reading_line.text()
+    assert said == S.NOTHING_CAME + strings.sources_short(1, language)
+    assert {"ja": "Japanese", "zh": "Chinese"}[language] in said
+    assert "shows" in wiz.steps.warned, "the step's amber dot: Back says why"
+    assert wiz.page.id == "order" and wiz.say_line.accessibleName() == said      # … and it is said where he is now
+    wiz.next()
+    assert not wiz.say_line.text(), "said once: gone with the page"
+
+
+def test_a_mixed_folder_counts_only_what_came_in(make, language):
+    root = _drive("mixed")
+    show = SHOW[language]
+    for n in (1, 2):
+        _write(os.path.join(root, show, f"{show} - {n:02d}.{language}.srt"), _text(language, n))
+    _write(os.path.join(root, "メモ", "memo.txt"), _resource(language, "context_test.txt"))
+    wiz, page = _read(make, language, root)
+    assert page.reading_line.text() == S.READ_DONE.format(episodes="2 episodes", shows="1 show").rstrip(".") + \
+        strings.sources_short(1, language)
+    assert "shows" not in wiz.steps.warned
+    assert len(_library(language)[0]) == 2
+
+
+def test_a_folder_of_what_is_in_already_says_that_and_nothing_is_amber(make, language):
+    """Exact copies, and setup's second read of the same folder: nothing is wrong, and nothing new came."""
+    root, _other = _shows(language)
+    wiz, page = _read(make, language, root)
+    assert page.reading_line.text().startswith("Found 2 episodes in ")
+    copies = _drive("copies")
+    show = SHOW[language]
+    _write(os.path.join(copies, show, f"{show} - 01.{language}.srt"), _text(language, 1))
+    for again in (copies, root):
+        wiz, page = _read(make, language, again)
+        assert page.reading_line.text() == S.NOTHING_NEW and "shows" not in wiz.steps.warned
+
+
+def test_an_empty_folder_and_one_that_cant_be_reached_are_told_apart(make, language, monkeypatch):
+    wiz, page = _read(make, language, _drive("nothing-yet"))
+    assert page.reading_line.text() == S.NOTHING_THERE and page.refused_line.isHidden()
+    away = _drive("away")
+    real = sources.scan
+    monkeypatch.setattr(sources, "scan", lambda *a, **kw: dict(real(*a, **kw), reachable=False))
+    wiz, page = _read(make, language, away)
+    assert page.reading_line.text() == S.NOTHING_CAME + "."                # the line under it says which folder, why
+    assert page.refused_line.text() == S.READ_UNREACHABLE.format(folder=os.path.normpath(away))
+
+
+def test_a_file_saved_a_moment_ago_is_said_to_be_still_on_its_way(make, language):
+    root = _drive("just-now")
+    show = SHOW[language]
+    _write(os.path.join(root, show, f"{show} - 01.{language}.srt"), _text(language, 1), age=0)
+    wiz, page = _read(make, language, root)
+    assert page.reading_line.text() == S.NOTHING_YET and _library(language)[0] == []
+
+
+def test_a_book_is_counted_once_however_many_parts_it_has(language):
+    """`came`: files, as *Found…* counts them — a book's parts are its one file."""
+    root = _drive("books")
+    _write(os.path.join(root, SHOW[language], f"{SHOW[language]} - 01.{language}.srt"), _text(language, 1))
+    epub(os.path.join(root, "本", "本.epub"), "本", language)
+    got = setup_wizard.read_folders(language, [root])
+    assert got["added"] > 2 and got["came"] == (2, 2)

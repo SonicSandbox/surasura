@@ -576,7 +576,9 @@ def read_folders(language, paths, progress=None, stop=None, skips=(), waiting=No
     look (`sources.scan(first=library_store.SORT)`: SRC-1 as Mado-O changed it — New arrivals, by show, quietly,
     waiting for setup's sort screen: no card is made for them by itself, S1; a 2.x NOW / Soon folder still Current) ->
     {"ready", "found", "shows", "added", "stopped", "busy", "read" [path], "refused" [(path, why)], "unreachable"
-    [path], "failed" [(path, why)], "offered", "ids" [the items it took in]}. `read`: the folders this call dealt with
+    [path], "failed" [(path, why)], "offered", "ids" [the items it took in], "came" (files, titles) those are
+    (`_came_in`), "skipped" / "short" / "waiting" (why a file found didn't come in, where the look says)}. `read`: the
+    folders this call dealt with
     (taken in, refused, unreachable, failed); the others — after a Stop, or a look already running — weren't looked at, to read later.
     `progress(found, shows)`: every folder's so far; `stop()` is asked between files — a stopped look keeps what it
     took in. `skips` (K6, *Skip a folder…*): folders inside them never read — each skipped (`Store.skip_folder`) as soon
@@ -591,7 +593,7 @@ def read_folders(language, paths, progress=None, stop=None, skips=(), waiting=No
     from app import library_store, sources
     language = _language(language)
     out = {"ready": True, "found": 0, "shows": 0, "added": 0, "stopped": False, "busy": False, "read": [],
-           "refused": [], "unreachable": [], "failed": [], "offered": False}
+           "refused": [], "unreachable": [], "failed": [], "offered": False, "skipped": 0, "short": 0, "waiting": 0}
     store = _window_store(language)
     if store is None:
         return dict(out, ready=False)
@@ -653,7 +655,7 @@ def read_folders(language, paths, progress=None, stop=None, skips=(), waiting=No
             if not got.get("reachable", True):
                 out["unreachable"].append(path)
                 continue
-            for key in ("found", "shows", "added"):
+            for key in ("found", "shows", "added", "skipped", "short", "waiting"):
                 out[key] += int(got.get(key) or 0)
             taken += list(got.get("ids") or ())
             if got.get("stopped"):
@@ -662,10 +664,27 @@ def read_folders(language, paths, progress=None, stop=None, skips=(), waiting=No
         if not (out["stopped"] or out["busy"]):
             out["refused"] += [(s, store.skip_refused(s) or library_store.SKIP_OUTSIDE) for s in pending]
         out["ids"] = taken
+        out["came"] = _came_in(store, taken)
         in_line = _in_line(store, taken)
     if in_line:
         out["offered"] = _offer_cards(language)
     return out
+
+
+def _came_in(store, ids):
+    """(files, titles) the items `ids` are, counted as a look counts what it finds: a book's parts are its one file."""
+    from app import library_store
+    from app.path_utils import BOOK_EXTENSIONS
+    files, titles = set(), set()
+    for part in library_store._chunks(list(ids), 500):
+        for item_id, work_id, key in store.conn.execute(
+                "SELECT i.id, i.work_id, MIN(p.content_key) FROM items i LEFT JOIN pairings p ON p.item_id = i.id "
+                "AND p.content_key >= 'src:' AND p.content_key < 'src;' "
+                f"WHERE i.id IN ({','.join('?' * len(part))}) GROUP BY i.id", part):
+            book, _, n = (key or "").rpartition("#")
+            files.add(book if n.isdigit() and book.lower().endswith(BOOK_EXTENSIONS) else item_id)
+            titles.add(("item", item_id) if work_id is None else work_id)
+    return len(files), len(titles)
 
 
 def _in_line(store, ids):

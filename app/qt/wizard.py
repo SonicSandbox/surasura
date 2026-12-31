@@ -1808,9 +1808,7 @@ class ShowsPage(_Page):
         elif result.get("busy"):
             text = S.READ_BUSY
         else:
-            counts = dict(episodes=_count(S.EPISODES, result.get("found", 0)),
-                          shows=_count(S.SHOWS_N, result.get("shows", 0)))
-            text = (S.READ_STOPPED if result.get("stopped") else S.READ_DONE).format(**counts)
+            text = read_line(result, self.wiz.language)
         _set_text(self.reading_line, text)
         _show(self.reading_line, True)
         problems = [S.FOLDER_REFUSED.format(folder=p, why=why) for p, why in result.get("refused") or ()]
@@ -1863,6 +1861,37 @@ class ShowsPage(_Page):
         sub.setFont(f)
         line.addWidget(sub, 1)
         return w
+
+
+def came_in(result):
+    """(files, titles) a read took in (`read_folders`' `came`; without one, what it found)."""
+    return (result or {}).get("came") or ((result or {}).get("found", 0), (result or {}).get("shows", 0))
+
+
+def in_already(result):
+    """Nothing came because every file found is in the library already (none passed over, none waiting)."""
+    r = result or {}
+    return bool(r.get("found")) and not (came_in(r)[0] or r.get("skipped") or r.get("waiting"))
+
+
+def read_line(result, language):
+    """What a finished read says: what came in (never what it only looked at), else that nothing did — and why, only
+    where the look knows it (a folder refused or away is said by the line under this one)."""
+    files, titles = came_in(result)
+    short = strings.sources_short(result.get("short"), language)
+    if files:
+        line = (S.READ_STOPPED if result.get("stopped") else S.READ_DONE).format(
+            episodes=_count(S.EPISODES, files), shows=_count(S.SHOWS_N, titles))
+        return line.rstrip(".") + short if short else line
+    if short:
+        return S.NOTHING_CAME + short
+    if result.get("stopped") or any(result.get(k) for k in ("refused", "unreachable", "failed")):
+        return S.NOTHING_CAME + "."
+    if in_already(result):
+        return S.NOTHING_NEW
+    if result.get("waiting"):
+        return S.NOTHING_YET
+    return S.NOTHING_CAME + "." if result.get("found") or result.get("skipped") else S.NOTHING_THERE
 
 
 def _is_video(path):
@@ -4331,10 +4360,14 @@ class SetupWizard(QWidget):
                                                    if any(os.path.normcase(s).startswith(r) for r in read)])
             page.show_read(result)
             said = result or {}                       # ONB-2: a folder refused, or kept to try again: amber, Back says why
-            self._warn("shows", bool(said.get("failed") or said.get("busy") or not said.get("ready", True)))
+            nothing = said.get("ready", True) and not (came_in(said)[0] or said.get("stopped") or in_already(said))
+            self._warn("shows", bool(nothing or said.get("failed") or said.get("busy") or not said.get("ready", True)))
             self.paint_footer()
             self.read_rows()
             self._load_scanned(result)
+            if nothing and self.page.id != "shows":           # said where he is now too, until he leaves that page
+                self._read_said = page.reading_line.text()
+                self.say(self._read_said)
         shell = self.shell
 
         def needs_look():

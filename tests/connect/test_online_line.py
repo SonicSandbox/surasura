@@ -553,7 +553,9 @@ def test_two_lines_of_one_second_are_two_lines(ledger):     # noqa: F811
     assert not swap.move_ask(ledger, "ja", "はい", "5:3000", "はい、どうぞ", "p1", None, swap.BY_ADD_NOW)["moved"]
     swap._set(ledger, first["id"], state=swap.QUEUED)       # its job made, then Undo on the page, then pressed again
     assert swap.take_back(ledger, "ja", "はい", "p1")
-    assert swap.move_ask(ledger, "ja", "はい", "5:3000", "はい、どうぞ", "p1", None, swap.BY_ADD_NOW)["id"] == first["id"]
+    assert swap.move_ask(ledger, "ja", "はい", "5:3000", "はい、どうぞ", "p1", None, swap.BY_ADD_NOW) is None    # (over: UNDO-ASK)
+    again = ask("はい、どうぞ")
+    assert again["new"] and swap._rows(ledger, "id = ?", (again["id"],))[0]["line"] == "はい、どうぞ"
 
 
 def test_one_fetch_serves_the_titles_own_job_and_the_press_beside_it(steps, fake_miner, ledger):      # noqa: F811

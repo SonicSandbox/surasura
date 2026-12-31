@@ -16,8 +16,9 @@ import time
 import pytest
 
 from app import cues, door
-from app.connect import door_routes, ledger as ledger_mod, runner, swap
+from app.connect import door_routes, fit_check, ledger as ledger_mod, runner, swap
 from app.services import journey_door
+from tests.connect.fake_steps import FakeSteps
 from tests.connect.test_j_swap_door import (JourneyAnki, _asks, _connects_card, _library, _line, _press)
 from tests.connect.test_kantan_sl_swap import CASES, JA, ZH, Anki, Steps, _make_the_job, _row, ledger  # noqa: F401
 
@@ -491,9 +492,10 @@ def test_a_line_pressed_after_an_undo_connect_has_not_read_yet_is_asked(ledger, 
     a = _press("card/make", lang, word, first)
     _look(ledger, lang)
     _undo(lang, word, first)
-    _press("card/make", lang, word, second)
+    b = _press("card/make", lang, word, second)
     _look(ledger, lang)
-    assert (_row(ledger, a["id"])["state"], _row(ledger, a["id"])["line"]) == (swap.QUEUED, text)
+    assert _row(ledger, a["id"])["state"] == swap.DROPPED
+    assert (_row(ledger, b["id"])["state"], _row(ledger, b["id"])["line"]) == (swap.QUEUED, text)
 
 
 def test_undo_is_refused_once_its_card_is_being_made_after_a_move_or_for_a_review_flags_ask(ledger, monkeypatch):
@@ -543,3 +545,79 @@ def test_a_press_moved_or_taken_back_leaves_the_episodes_own_waiting_job_and_its
     assert ledger.job_by_id(row["job_id"])["state"] == "dropped"
     assert [j["id"] for j in ledger.open_jobs(lang)] == [own]
     assert [n["say"] for n in ledger.needs(lang, listed=False)] == ["not timed"]
+
+
+@LANGS
+@pytest.mark.parametrize("chosen", ["another line", "the line asked"])
+def test_an_ask_taken_back_stays_so_when_the_sentence_chosen_before_is_chosen_again(ledger, lang, chosen):
+    # why: Connect had a job for it, so the Undo was only a note on the ask; the page then chooses the sentence lit before,
+    # which was written over that note: "no card asked", and the card came anyway
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    asked, another = _line(lang, item, other)[0], _third(lang, item)[0]
+    lit = another if chosen == "another line" else asked
+    a = _press("card/make", lang, word, asked)
+    _look(ledger, lang)
+    job = _row(ledger, a["id"])["job_id"]
+    assert _undo(lang, word, asked)["undone"]
+    assert _press("line/choose", lang, word, lit) == {"chosen": True, "moved": False, "after": False}
+    assert swap.chosen(lang) == [{"word": word, "line": lit}] and _marks(lang) == []   # lit again, and asks nothing
+    _look(ledger, lang)
+    assert (_row(ledger, a["id"])["state"], _row(ledger, a["id"])["why"]) == (swap.DROPPED, swap.TAKEN_BACK)
+    assert ledger.job_by_id(job)["state"] == "dropped" and ledger.open_jobs(lang) == [] and len(_asks(ledger)) == 1
+    assert swap.chosen(lang) == [{"word": word, "line": lit}] and not swap.due(ledger, lang)
+
+
+@LANGS
+@pytest.mark.parametrize("line", ["the same", "another"])
+def test_a_new_press_after_an_undo_is_a_new_ask_and_its_own_undo_holds(ledger, lang, line):
+    # why: an ask brought back to life said "moved", and Undo of a moved ask is a press on the line before: a card again.
+    # The sentence chosen in between is the press's now: left beside it, the card would be swapped to it once made
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    first, second = _line(lang, item, other)[0], _third(lang, item)[0]
+    pressed = first if line == "the same" else second
+    _press("card/make", lang, word, first)
+    _look(ledger, lang)
+    _undo(lang, word, first)
+    _press("line/choose", lang, word, second)
+    b = _press("card/make", lang, word, pressed)
+    assert (b["already"], b["moved"], b["after"]) == (False, False, False)
+    assert swap.chosen(lang) == [] and [m[0] for m in _marks(lang)] == [pressed]
+    _look(ledger, lang)
+    assert (_row(ledger, b["id"])["state"], _row(ledger, b["id"])["line_id"]) == (swap.QUEUED, pressed)
+    assert len(ledger.open_jobs(lang)) == 1                         # the job taken back is let go, this one's stands
+    assert _undo(lang, word, pressed)["undone"]
+    _press("line/choose", lang, word, second)
+    _look(ledger, lang)
+    assert {r["state"] for r in _asks(ledger)} == {swap.DROPPED} and ledger.open_jobs(lang) == []
+
+
+@LANGS
+def test_an_undo_in_connects_last_moment_before_anki_miner_still_holds(ledger, lang, tmp_path, monkeypatch):
+    # why: Connect asks Anki a few things between its last look at the ask and the batch: an Undo then was answered "no
+    # card asked" and the card was made. Once the batch is begun the Undo is refused, as before
+    word, _old, other = CASES[lang]
+    line = _line(lang, _library(lang), other)[0]
+    a = _press("card/make", lang, word, line)
+    _look(ledger, lang)
+    job = ledger.job_by_id(_row(ledger, a["id"])["job_id"])
+    steps = FakeSteps(str(tmp_path))
+    ledger.set_state(job["id"], "mining", picked={
+        "video": "ep.mkv", "subtitle": "ep.ass", "profile": "p1",
+        "words": [{"word": word, "reading": "", "line_start": 1.0, "line_end": 2.0, "line_text": word}],
+        "pairing": fit_check.version(steps.pairing(lang, job))})
+    start = ledger.start_batch
+
+    def undo_then_start(*args):
+        assert _undo(lang, word, line)["undone"]
+        start(*args)
+        with pytest.raises(door.RouteError):
+            _undo(lang, word, line)
+    monkeypatch.setattr(ledger, "start_batch", undo_then_start)
+    out = {"dropped": [], "done": [], "skipped": [], "failed": []}
+    runner._job(steps, ledger, lang, ledger.job_by_id(job["id"]), None, {job["item_id"]}, out)
+    assert out == {"dropped": [job["item_id"]], "done": [], "skipped": [], "failed": []}
+    assert not [s for s in steps.log if s[0] == "mine"]
+    assert ledger.job_by_id(job["id"])["state"] == "dropped"
+    assert (_row(ledger, a["id"])["state"], _row(ledger, a["id"])["why"]) == (swap.DROPPED, swap.TAKEN_BACK)

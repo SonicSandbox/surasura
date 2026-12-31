@@ -683,7 +683,7 @@ class StatsPage(QWidget):
         settings = _settings(self.shell)
         writer = getattr(getattr(self.shell, "services", None), "writer", None)
         numbers = stats.live_numbers(writer, language)
-        self.keeps = bool(numbers) or getattr(writer, "numbers", None) is None
+        self.keeps = stats.counted(numbers) or getattr(writer, "numbers", None) is None
         kept = {}                                         # KnownWord.json's entries, for W4's read: parsed once a read
 
         def work():

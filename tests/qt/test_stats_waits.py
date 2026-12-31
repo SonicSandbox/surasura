@@ -234,16 +234,17 @@ def test_nothing_is_banked_while_the_counts_are_to_come(main, asked):  # noqa: F
         assert len(asked) == 1 and stats.banked(language) == was
 
 
-def test_a_sync_with_no_counts_to_be_had_still_reaches_the_open_page_and_leaves_the_bank(main, asked):  # noqa: F811
+@pytest.mark.parametrize("table", [{}, {1: (9, 10, None, (4, 3, 1))}])      # (no list · one out of date)
+def test_a_sync_with_no_counts_to_be_had_still_reaches_the_open_page_and_leaves_the_bank(main, asked, table):  # noqa: F811
     # Why: after a language switch the list on disk is the other language's: no counts until its own Generate, and the
     # read made meanwhile took the good figures' place in the bank
     counts = Counts(main.services, main.language, to_come=False)
     page = _open(main, counts)
     assert wait_until(lambda: _whole(page) and stats.banked(main.language), 10)
-    counts.table, counts.version = {}, 1
+    counts.table, counts.version = table, 1
     main.services._rebank_stats(main.language)
-    assert wait_until(lambda: len(asked) == 2 and _whole(page), 10) and asked[-1][1] == {}
-    assert page.figures["passed"] == -1
+    assert wait_until(lambda: len(asked) == 2 and _whole(page), 10) and asked[-1][1] == table
+    assert page.figures["passed"] != 8
     assert not wait_until(lambda: len(asked) > 2 or stats.banked(main.language)["passed"] != 8, 1.6)
 
 

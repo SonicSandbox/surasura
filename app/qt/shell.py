@@ -259,13 +259,14 @@ class Services:
                     if not self.closing.is_set():
                         began = time.monotonic()
                         # STATS-WAITS: never banked without its counts: the page is told (None) and reads for itself
-                        counted = next((w for w in (writer, getattr(self, "writer", None))
-                                        if stats.numbers_in(w, language)), None)
-                        counts = stats.numbers_version(counted)      # (before them: a change meanwhile is seen)
-                        numbers = stats.live_numbers(counted, language)
-                        if not numbers:
+                        source = next((w for w in (writer, getattr(self, "writer", None))
+                                       if stats.numbers_in(w, language)), None)
+                        counts = stats.numbers_version(source)       # (before them: a change meanwhile is seen)
+                        numbers = stats.live_numbers(source, language)
+                        had = stats.counted(numbers)
+                        if not had:
                             counts = None
-                        if not numbers or stats.rebank(language, self.settings.get(), numbers):
+                        if not had or stats.rebank(language, self.settings.get(), numbers):
                             for heard in list(getattr(self, "stats_heard", ())):
                                 heard(language, began, counts)
                 except Exception as e:

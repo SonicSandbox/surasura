@@ -1085,6 +1085,12 @@ def numbers_in(writer, language):
     return awaited is None or not awaited()
 
 
+def counted(numbers):
+    """Whether the live numbers hold an *N new* at all: without one (no list, another language's, one out of date with
+    none kept) the titles' new words are another figure — shown, never banked (STATS-WAITS)."""
+    return any(v[2] is not None for v in (numbers or {}).values())
+
+
 def numbers_version(writer):
     """The version of the window's live numbers (`moves.Numbers.version`: another one, other figures; read without
     their lock), None without them."""

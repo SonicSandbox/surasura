@@ -55,7 +55,8 @@ WORD_MAX = 64                   # a word longer than this isn't one the page sen
 LINE_MAX = 40                   # `<item>:<ms>` is far shorter: a longer id is no line (and never a 4300-digit int())
 TEXT_MAX = 2000                 # a line's text the page sends with its own key: a longer one is no line it shows
 
-OFF = "Cards made for you is off: turn it on in Connect, then press again."
+OFF = "Cards made for you is off. In Surasura, open Settings › Ahead, then press again."        # FIRST-HOUR: PROVISIONAL
+PAUSED = "Everything is paused in Surasura: resume it in the bar at its bottom, then press again."     # … its own words
 NO_LINE = "Surasura can't make a card from that line (it has no time in its file)."
 GONE = "Surasura can't find that line in its file now: the journey may be older than your library."
 BUSY = "Surasura's library is busy just now: press again in a moment."
@@ -228,7 +229,7 @@ def _take(body, journey):
     lang, word, page_line = _named(body)
     settings = settings_manager.load_settings()
     if not settings_manager.connect_on(settings):
-        raise door.RouteError(OFF, "off")
+        raise door.RouteError(PAUSED if settings.get("connect_enabled") else OFF, "off")
     line_id, picked, steps = _found(lang, word, page_line, body, settings)
     got = _asked(lang, word, line_id, picked, journey, page_line, _at(body))
     if got["state"] == swap.DROPPED:

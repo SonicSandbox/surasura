@@ -75,7 +75,7 @@ OPUS_MAX_KBPS = 256                                     # `OPUS_MONO_MAX_KBPS`
 KINDS = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".ogg": "audio/ogg", ".opus": "audio/ogg",
          ".flac": "audio/flac", ".wav": "audio/wav"}       # Anki Miner's clip formats -> the door's Content-Type
 
-OFF = "Cards made for you is off: turn it on in Connect to play this line."
+OFF = "Cards made for you is off. In Surasura, open Settings › Ahead, then press ▶ again."       # FIRST-HOUR: PROVISIONAL
 NO_MINER = "Anki Miner isn't installed: it cuts this line's audio."
 # (PROVISIONAL, J-CLIP 3: the words name where Connect's update offer is; no door route opens the window from the
 # page)

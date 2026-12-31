@@ -251,6 +251,26 @@ def test_with_connect_off_nothing_is_asked_and_the_page_is_told_why(ledger):
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_cards_off_names_the_place_that_exists_and_a_pause_says_it_is_one(ledger, monkeypatch, lang):
+    """FIRST-HOUR: *turn it on in Connect* named a tab the window hasn't; the switch is in Settings › Ahead. An older
+    profile with everything paused has it on: told to turn it on, he would find nothing to do."""
+    from app import settings_manager
+    from app.qt import settings_strings
+    word, _old, other = CASES[lang]
+    item = _library(lang, connect=False)
+    line = _line(lang, item, other)[0]
+    for ask in ("card/make", "swap/queue"):
+        said = _refused(ask, lang, word, line).message
+        assert "Settings › Ahead" in said and "in Connect" not in said
+        assert settings_strings.ROWS["connect_enabled"][0] in said, "the switch's own name"
+    held = dict(settings_manager.load_settings(), connect_enabled=True)
+    held["logic"] = dict(held.get("logic") or {}, automation=False)
+    monkeypatch.setattr(settings_manager, "load_settings", lambda *a, **kw: held)
+    e = _refused("card/make", lang, word, line)
+    assert (e.message, e.kind) == (door_routes.PAUSED, "off") and _asks(ledger) == []
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
 def test_a_word_known_or_ignored_now_is_refused_in_words_and_no_card_is_asked(ledger, lang):
     word, _old, other = CASES[lang]
     item = _library(lang)

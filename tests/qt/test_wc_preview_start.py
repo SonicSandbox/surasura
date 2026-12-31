@@ -8,6 +8,7 @@ from tests.qt import work_counts as wc
 def test_the_small_window_opens_once_and_not_now_makes_nothing(qapp):
     win = preview_start.Going(qapp, "3.0.29.27")
     try:
+        assert not win.windowIcon().isNull()                 # Surasura's own, on the taskbar too
         with wc.measure(win) as opened:
             win.show()
         with wc.measure(win) as pressed:

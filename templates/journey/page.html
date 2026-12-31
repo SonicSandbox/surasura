@@ -2108,6 +2108,7 @@ function listAt(k, scrolled) {                        // List: card k is the wor
   const st = $("stage"), old = st.querySelector(".lc.cur"), el = st.querySelector(`.lc[data-k="${k}"]`);
   if (old) old.classList.remove("cur");
   if (el) el.classList.add("cur");
+  st.__h = null;                                       // (no more as it was drawn: a redraw at the word drawn last lights it again)
   S.wi = k; syncLine(); drawBack(); rail.update("where"); saveSoon();
   if (!scrolled) drawDesk();
 }

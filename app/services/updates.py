@@ -546,8 +546,8 @@ class UpdateService:
     def _feed_preview(self):
         """The feed's preview when it is whole, newer than this version and goes in by itself, else None."""
         from app.services.settings import thaw
-        info = update_checker.preview_info()
-        if info is None or update_checker.parse_version(info.version) <= update_checker.parse_version(__version__):
+        info = update_checker.preview_info(newer_than=__version__)
+        if info is None:
             return None
         return info if self._installs_on_close(info, self._class_of(info, thaw(self.settings.get()))[0]) else None
 

@@ -446,12 +446,23 @@ def test_a_feed_that_becomes_whole_after_the_start_is_copied_in_that_session(pc,
     svc, seen, reads = pc.start(), [], []
     svc.subscribe(lambda s: seen.append(s.quiet))
     real = update_checker.preview_info
-    monkeypatch.setattr(update_checker, "preview_info", lambda *a: (reads.append(1), real(*a))[1])
+    monkeypatch.setattr(update_checker, "preview_info", lambda *a, **k: (reads.append(1), real(*a, **k))[1])
     assert svc.preview_for_start() is None and not svc.look_at_feed() and not svc.look_at_feed()
     assert len(reads) == 2                               # (unchanged: its files' list only, nothing read)
     pc.part().write_bytes(data)
     assert svc.look_at_feed() and svc._ready is not None
     assert seen == [("copying", kit.NEW), ("ready", kit.NEW)]
+
+
+@pytest.mark.parametrize("newer", [True, False])
+def test_an_ordinary_start_with_nothing_new_in_the_feed_checks_no_signature(pc, monkeypatch, newer):
+    # every start of a PC with a feed pays for this look: the check takes 100 ms and more, only a newer preview is worth it
+    checked, real = [], ed25519.verify
+    monkeypatch.setattr(ed25519, "verify", lambda *a: (checked.append(1), real(*a))[1])
+    if not newer:
+        monkeypatch.setattr(U, "__version__", kit.NEW)
+    info = pc.start().preview_for_start()
+    assert (info is not None and info.signed and bool(checked)) if newer else (info is None and not checked)
 
 
 def test_the_looks_go_on_until_the_window_closes(pc, monkeypatch):

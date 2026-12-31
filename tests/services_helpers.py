@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -138,6 +139,50 @@ def until(condition, seconds=30.0, every=0.02):
         if value or time.monotonic() > deadline:
             return value
         time.sleep(every)
+
+
+class Turns:
+    """A small ticker beside a wait, for its red alone: `longest` is the longest (seconds) it stood still. About all of
+    the wait: the whole process had no turn. A few milliseconds: only the one waited for is late."""
+
+    def __init__(self, every=0.02):
+        self._every, self._gap, self._last, self._over = every, 0.0, time.perf_counter(), threading.Event()
+        self._thread = threading.Thread(target=self._tick, name="test-turns", daemon=True)
+
+    def _tick(self):
+        while not self._over.wait(self._every):
+            now = time.perf_counter()
+            self._last, self._gap = now, max(self._gap, now - self._last)
+
+    @property
+    def longest(self):
+        return max(self._gap, time.perf_counter() - self._last)     # (a stop it hasn't come out of yet counts too)
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._over.set()
+        self._thread.join(5)
+
+
+def where_threads_stand():
+    """Every other thread, a line each: its name, its innermost call and the calls of ours it came from (five at most):
+    what a red says of a worker that is late."""
+    names = {t.ident: t.name for t in threading.enumerate()}
+    lines = []
+    for ident, frame in sys._current_frames().items():
+        if ident == threading.get_ident() or names.get(ident) == "test-turns":
+            continue
+        calls = []
+        while frame is not None and len(calls) < 6:
+            path = frame.f_code.co_filename
+            if not calls or path.startswith(PROJECT_ROOT):
+                calls.append(f"{os.path.basename(path)}:{frame.f_lineno} {frame.f_code.co_name}")
+            frame = frame.f_back
+        lines.append(f"  {names.get(ident, 'a thread Python did not start')}: " + " < ".join(calls))
+    return "\n".join(lines) or "  (no other thread)"
 
 
 # A call the window's thread makes returns at once: within 4 ms in the timed run (SURASURA_STORE_BENCH=1, the machine

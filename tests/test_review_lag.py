@@ -17,6 +17,7 @@ import time
 
 import pytest
 
+from app import locks
 from app.services import generate as G
 from app.services import journey as J
 from app.services.generate import GenerateController
@@ -80,6 +81,28 @@ def _keeper(language="ja", known=lambda: True, reviewing=lambda _s: False, pendi
         original(run)
     keeper._launcher = lambda run: call(run)
     return keeper, controller, launches, state, end
+
+
+def _asked_within(keeper, controller, launches, seconds, turns, why):
+    """One Generate launched within `seconds`, else a red that says who it waited on (red once in a full run, its cause
+    not found: tests/FLAKES.md): the keeper, the controller, the job, the `results` lock, the longest the process stood
+    still — all read as the time ran out —, and whether the Generate came after all."""
+    if h.until(lambda: launches.count() == 1, seconds=seconds):
+        return
+    now, timer, run = time.monotonic(), keeper._timer, controller._run
+    left = max(keeper._last_change + keeper._settle, keeper._rest_until) - now
+    job = run.job.view() if run is not None and run.job is not None else None
+    said = (f"The keeper: timer {'none' if timer is None else 'running' if timer.is_alive() else 'over'}, "
+            f"armed {keeper._armed}, a look under way {keeper._looking}, reasons {keeper.reasons}, "
+            f"quiet time left {left:.2f} s, held {keeper._held is not None}, asked {keeper.asked}.\n"
+            f"The controller: {controller.state().state}. "
+            f"The job: {'none' if job is None else f'{job.state}, reason {job.reason!r}'}. "
+            f"`results` held by: {locks.read_holder('results')}.\n"
+            f"The ticker's longest stop: {turns.longest:.2f} s. The threads:\n{h.where_threads_stand()}")
+    came = h.until(lambda: launches.count() == 1, seconds=10)
+    pytest.fail(f"{why}: {launches.count()} launched, none within {seconds} s; "
+                f"{f'it came {time.monotonic() - now:.1f} s later' if came else 'nor in 10 s more'}.\n{said}",
+                pytrace=False)
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
@@ -192,16 +215,37 @@ def test_a_readers_want_and_anything_beyond_the_known_words_go_at_once():
     keeper.changed("start")
     time.sleep(0.4)
     assert launches.count() == 0, "held: the limit"
-    keeper.want("journey")
-    assert h.until(lambda: launches.count() == 1, seconds=2)
+    with h.Turns() as turns:
+        keeper.want("journey")
+        _asked_within(keeper, controller, launches, 2, turns, "a reader's want")
     end(0)
     keeper.close()
-    other, _c, launches2, state2, _e = _keeper(known=lambda: False, reviewing=lambda _s: True)
+    other, controller2, launches2, state2, _e = _keeper(known=lambda: False, reviewing=lambda _s: True)
     other._full_at = time.monotonic()
     state2["words"] = 2
-    other.changed("start")
-    assert h.until(lambda: launches2.count() == 1, seconds=2), "a file or a setting moved too: as before"
+    with h.Turns() as turns:
+        other.changed("start")
+        _asked_within(other, controller2, launches2, 2, turns, "a file or a setting moved too: as before")
     other.close()
+
+
+def test_a_generate_that_doesnt_come_says_who_it_waited_on():
+    """Another program's Generate holds `results`: the red names the controller's state, the job and that holder."""
+    keeper, controller, launches, state, end = _keeper(known=lambda: False)
+    try:
+        with h.Holder("results", "another program's Generate") as holder, h.Turns() as turns:
+            keeper.changed("start")
+            assert h.until(lambda: controller.state().message, seconds=5)       # (it waits for that holder)
+            real = locks.read_holder
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(locks, "read_holder", lambda name: (real(name), holder.release())[0])   # (read, let go)
+                with pytest.raises(pytest.fail.Exception) as red:
+                    _asked_within(keeper, controller, launches, 0.1, turns, "a Generate")
+        said = str(red.value)
+        assert "The controller: queued. The job: running" in said and "another program's Generate" in said, said
+        assert "it came" in said and "generate-wait: " in said and "longest stop" in said, said
+    finally:
+        keeper.close()
 
 
 def test_the_apps_own_end_of_run_work_starts_no_second_generate():

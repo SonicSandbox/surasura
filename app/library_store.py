@@ -12387,6 +12387,14 @@ def read_state(language, data_dir):
     return (got["store_id"], got["epoch"], got["state_version"]) if len(got) == 3 else None
 
 
+def library_name(language, data_dir):
+    """The library's own name, its `store_id`: the one the journey page and its door know a library by (D31). It goes
+    with the library when it is moved, and *Start over* gives a new one (the folder's `library_key` does neither). None:
+    no store, or not readable now."""
+    state = read_state(language, data_dir)
+    return state[0] if state is not None else None
+
+
 def read_downloaded_covers(language, data_dir):
     """Tools' Space (S15): the cache's file names *Remove downloaded covers* would delete for this library — the
     fetched, unlocked covers' `cache:<name>` (`forget_downloaded_covers`' own rows), less a name a locked cover still

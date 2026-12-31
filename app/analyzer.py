@@ -7890,7 +7890,7 @@ def _journey_fingerprint(language, settings):
     render reads: Yours is read only when it isn't English — the page's other looks are applied in the page, J-SET's
     LOOKS, and read back through the door), the learner's own dictionaries while Yours is asked (each one's id, time
     and size: `own_dicts.stamp`) and, in Japanese, their Kanjium copy (the pitch reads it first), and *Reading speed* (a
-    book's hours in `journey_render.worth_table`, J-WORTH; the episode length is in the run signature). The meanings and kanji
+    book's hours in `journey_render.worth_table`, J-WORTH; the episode length is in the run signature), and the library's name (*Start over*: a new one). The meanings and kanji
     tables and unidic ship with the app: its version is in the run signature. Never raises."""
     try:
         from app import own_dicts
@@ -7906,7 +7906,9 @@ def _journey_fingerprint(language, settings):
         logic = settings.get("logic") if isinstance(settings.get("logic"), dict) else {}
         selection = logic.get("selection") if isinstance(logic.get("selection"), dict) else {}
         speed = selection.get("chars_per_minute", word_selection.DEFAULT_CHARS_PER_MINUTE)
-        return ["journey v3", _template_fingerprint(("journey",)), meanings, yours, kanjium, speed]
+        from app import library_store                    # (the page sends only to the library it names: `head.store`)
+        name = library_store.library_name(language, get_data_path(language))
+        return ["journey v3", _template_fingerprint(("journey",)), meanings, yours, kanjium, speed, name]
     except Exception:
         return "journey unreadable"
 

@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import re
+import re
 import shutil
 import subprocess
 import sys
@@ -409,6 +410,7 @@ def _normal(name, data, spellings, stamp):
     if stamp:
         data = data.replace(stamp, b"<STAMP>")
     if name == "reading_list_static.html":     # the v3 page's head names its render time (`stamp`, ms)
+        data = re.sub(rb'"store": ?"[0-9a-f]{32}"', b'"store":"<STORE>"', data)    # and its library (random, a store's own)
         data = re.sub(rb'"stamp":"\d+"', b'"stamp":""', data, count=1)
         # and each episode's days (the growth row's added / done, the pre-studied mark): the store's UTC stamps of
         # the run itself, so a run after midnight UTC is another page (11-23). The page writes no other clock.

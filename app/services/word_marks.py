@@ -43,6 +43,7 @@ import threading
 import time
 import unicodedata
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from app import anki_sync
 from app.services import word_lists
@@ -496,7 +497,9 @@ def door_route(body, app):
             continue
         if m.get("at") is not None:
             if now is None:
-                now = (marks(language), _door_times(language))
+                file, times = anki_sync.KnownFile(language), _door_times(language)
+                newer = any(journey_door.stale(x.get("at"), times["known"]) for x in sent)   # (not written since any
+                now = (marks(language, file), times, _known_times(language, file) if newer else {})   # press: nothing newer)
             if _door_stale(language, m, *now):
                 stale.append(m["word"])
                 continue
@@ -560,14 +563,41 @@ def _door_times(language):
     return times
 
 
-def _door_stale(language, m, current, times):
+def _known_times(language, known):
+    """{word: (since when it is known, when it was turned not known)}, ns, None each when it isn't or has no date: the
+    dates its KnownWord.json entries keep (Anki's too), so a change made before this start is seen as well."""
+    try:
+        _data, words = known.read()
+    except anki_sync._KnownFileError:
+        return {}
+    out = {}
+    for e in words or ():
+        if not isinstance(e, dict):
+            continue
+        since, turned = out.get(_norm(e.get("dictForm")), (None, None))
+        if _turned(e):
+            ms = e[NOT_KNOWN].get("ms")
+            turned = max(turned or 0, int(ms) * 1_000_000) if isinstance(ms, (int, float)) else turned
+        elif anki_sync._is_known(e):
+            try:
+                ns = int(datetime.fromisoformat(e["created"]).timestamp()) * 1_000_000_000
+                since = max(since or 0, ns)
+            except (KeyError, TypeError, ValueError, OSError, OverflowError):
+                pass                                # (another program's date, or none)
+        out[_norm(e.get("dictForm"))] = (since, turned)
+    return out
+
+
+def _door_stale(language, m, current, times, known):
     """A waiting mark whose word changed after its press: changed by this Surasura since (`_CHANGED`: even back to what
-    the page showed), or its mark now isn't the one the page showed (`was`) and the file that could have changed it
+    the page showed), known since for a mark that isn't Known, turned not known since (Still learning) (`known`:
+    `_known_times`), or its mark now isn't the one the page showed (`was`) and the file that could have changed it
     was written after `at` (the word's file for a mark it has now; either file for one it lost)."""
     from app.services import journey_door
     with _CHANGED_LOCK:
         here = _CHANGED.get(language, {}).get(_norm(m["word"]))
-    if journey_door.stale(m.get("at"), here):
+    since, turned = known.get(_norm(m["word"]), (None, None))
+    if any(journey_door.stale(m.get("at"), t) for t in (here, turned, None if m.get("mark") == "known" else since)):
         return True
     now = current.get(m["word"].strip(), "")
     if now == (m.get("was") or ""):

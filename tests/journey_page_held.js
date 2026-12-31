@@ -92,6 +92,15 @@ window.__held = async function () {
   rec = [{ id: 9, word: other, line: lid(id, 0), state: "waits", why: "No card yet: x." }]; await J.readSwaps(); J.go(f.i, f.wi); await wait();
   ok("…not one that gave none", marks() === "☆ - -", marks());
 
+  // ⇄ on a sentence another card has: the ! stays while Connect looks at it, never *Making its card*; a free one spins
+  const look = () => ["running", "waits"].filter((c) => $(`#stage .lines .ak.${c}`)).join("+");
+  await open(f, [[norm(line(id, 0)[0]), other]]);
+  rec = [{ id: 10, word: J.wordNow(id)[0], line: lid(id, 0), state: "running", why: "Connect is making its card now." }]; await J.readSwaps(); J.go(f.i, f.wi); await wait();
+  ok("a sentence another card has: no *Making its card* while Connect looks", look() === "waits", look());
+  rec = [{ id: 10, word: J.wordNow(id)[0], line: lid(id, 1), state: "running", why: "Connect is making its card now." }]; await J.readSwaps(); J.go(f.i, f.wi); await wait();
+  ok("…a free sentence says its card is being made", look() === "running", look());
+  rec = [];
+
   // what it costs: Surasura says it once; asked again it says *the same*, and the page draws nothing again
   await open(f, [[norm(line(id, 0)[0]), other]]);
   n = CALLS.length; const before = $("#stage .lines"); await J.hello(); await wait();

@@ -130,6 +130,7 @@ def door_route(body, app=None):
     (`why` "press", on or off) -> {on, at, by, undo_id}: the episode's mark now, and the id its Undo asks with (None
     when nothing changed: an end card on an episode touched before, a press on one already so)."""
     from app import library_store
+    from app.services import journey_door
     lang = _language(body, app)
     item, on, why = body.get("id"), body.get("on"), body.get("why")
     if (isinstance(item, bool) or not isinstance(item, int) or not 0 < item < 2 ** 63 or not isinstance(on, bool)
@@ -141,6 +142,8 @@ def door_route(body, app=None):
         _refuse("Surasura couldn't read that mark.")
     store = _open(lang)
     try:
+        if on and journey_door.late(pressed) and (store.item(item) or {}).get("prestudied_by") == "off":
+            _refuse("That episode was un-marked since.", "stale")   # (an un-mark has no date: a late mark never undoes one)
         try:
             change = store.set_prestudied([item], on, why, pressed_at=pressed_at)
         except library_store.StoreBusy:

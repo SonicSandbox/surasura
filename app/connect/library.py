@@ -491,10 +491,22 @@ def parts_before(store, item_id, cache=None):
 def made_words_all(store):
     """Every word Connect has made a card for in this language's library, whatever the episode (N15, the store's
     `made_words`, keyed by the lemma; G1.3-4: a word made once is never made again automatically, even when its card
-    was deleted) — empty while the table holds nothing (2.x: written from P2.4 on)."""
+    was deleted) — empty while the table holds nothing (2.x: written from P2.4 on). Never a word whose card the
+    learner corrected to a longer one (`edited_away`: 棘's card, now 毒棘's)."""
     if not store.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'made_words'").fetchone():
         return set()
-    return {row[0] for row in store.conn.execute("SELECT DISTINCT word FROM made_words")}
+    return {row[0] for row in store.conn.execute("SELECT DISTINCT word FROM made_words")} - edited_away(store)
+
+
+def edited_away(store):
+    """`deleted.edited_away`: the made words with no card left, each corrected to a longer word -> a set
+    (none without a store)."""
+    if store is None:
+        return set()
+    if not store.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'made_words'").fetchone():
+        return set()
+    from app.connect import deleted
+    return deleted.edited_away(store)
 
 
 def made_items_all(store):
@@ -505,6 +517,8 @@ def made_items_all(store):
     out = {}
     for word, item_id in store.conn.execute("SELECT word, item_id FROM made_words"):
         out.setdefault(word, set()).add(item_id)
+    for word in edited_away(store):
+        out.pop(word, None)
     return out
 
 
@@ -725,7 +739,7 @@ def made_words_for(store, job):
     if not store.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'made_words'").fetchone():
         return set()
     return {row[0] for row in store.conn.execute("SELECT DISTINCT word FROM made_words WHERE note_ids NOT IN "
-                                                 "('[]', '')")}
+                                                 "('[]', '')")} - edited_away(store)
 
 
 def store_id(store):

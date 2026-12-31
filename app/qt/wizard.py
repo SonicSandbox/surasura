@@ -1457,12 +1457,16 @@ class KnownPage(_Page):
         # draft; the intent keeper's IK-17) — gone once the learner picked another way themselves
         _show(self.closed_part, look is not None and not is_open and (how == "anki" or not self._touched))
         _show(self.import_part, how == "import")
-        _show(self.loans, self.wiz.language == "ja")
+        self.show_loans()
         if is_open:
             self._render_decks(look)
         for name, b in self.doors.items():
             _show(b, self.wiz.door(name) is not None)
         self.wiz.paint_footer()
+
+    def show_loans(self):
+        """*Loanwords…* reads the library's words: offered once it holds something (Japanese only)."""
+        _show(self.loans, self.wiz.language == "ja" and not self.wiz.library_empty())
 
     def _open_loans(self):
         """*Loanwords…*: Your words opened on its loanword sheet (`word_lists_window.open_loans`)."""
@@ -3925,6 +3929,12 @@ class SetupWizard(QWidget):
         """The decks page 2 reads (page 4's deck is preselected from them)."""
         return self.pages[1].chosen_decks()
 
+    def library_empty(self):
+        """The window's own view of this language's library holds nothing (no read of its own; no view yet: False)."""
+        view = getattr(getattr(self.services, "library", None), "view", lambda: None)()
+        counts = getattr(view, "counts", None)
+        return counts is not None and view.language == self.language and not any(counts)
+
     def keeps_order(self, shown):
         """Page 4's switch, untouched, for page 2's way (`setup_wizard.keeps_order`); `shown` when it can't be told."""
         rule = getattr(self.api, "keeps_order", None)
@@ -5159,6 +5169,8 @@ class SetupWizard(QWidget):
             return
         if self.page.id == StartPage.id:
             self.read_start(again=True)
+        elif self.page.id == "known":
+            self.page.show_loans()
         elif self.page.id == WatchingPage.id and self.waits() is None and self._watch_keys != self._arrival_keys():
             self.read_watching()
 

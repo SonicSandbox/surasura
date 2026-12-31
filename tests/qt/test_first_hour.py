@@ -9,6 +9,7 @@ subtitles (tests/Test Resources/) with made-up show names, in both languages.
 """
 import os
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -311,3 +312,28 @@ def test_import_a_list_names_only_the_doors_this_language_has(make):
         assert (wiz.door("jiten") is not None) is jiten
         assert ("Jiten" in choice.line) is jiten and ("Jiten" in choice.toolTip()) is jiten
         assert "Migaku" in choice.line and "a file" in choice.line
+
+
+# --- 9: *Loanwords…* waits for a library ------------------------------------------------------------------------------ #
+def _view(language, files):
+    from app.services.view_rows import Counts
+    return SimpleNamespace(language=language, counts=Counts(files, files, 0, 0, 0, 0, 0))
+
+
+def test_loanwords_is_offered_once_the_library_holds_something(make):
+    """Before the first show its sheet could only say *Generate first*. Read from the view the window holds already."""
+    wiz, shell, *_ = make(api=HeldApi(), data={"target_language": "ja"})
+    held = {"view": _view("ja", 0)}
+    shell.services.library = SimpleNamespace(view=lambda: held["view"])
+    go_to(wiz, "known")
+    page = wiz.page
+    assert page.loans.isHidden()
+    held["view"] = _view("ja", 3)
+    wiz._library_moved()                                            # a library brought in, or back on this page later
+    assert not page.loans.isHidden()
+    held["view"] = _view("zh", 0)                                   # another language's view says nothing of this one
+    wiz._library_moved()
+    assert not page.loans.isHidden()
+    held["view"] = _view("zh", 3)
+    wiz._language_changed("zh")
+    assert page.loans.isHidden(), "Japanese only, as before"

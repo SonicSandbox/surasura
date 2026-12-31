@@ -3399,6 +3399,11 @@ class SetupWizard(QWidget):
         self.passed.update(range(target))                               # may not hold its shows yet at the open)
         return target
 
+    def _comes_back(self):
+        """Closed now, setup opens again at the next start (`setup_wizard.should_open`): never finished, and not a 2.x
+        profile's (its pages are shown once: `_seen`)."""
+        return not (self._finished or self.upgrading or self._settings().get("onboarding_completed") is True)
+
     def _seen(self):
         """A 2.x profile's wizard closing unfinished: its pages seen, so it opens once (*Skip* / close keep the rest)."""
         if not self.upgrading or self._finished:
@@ -3544,6 +3549,9 @@ class SetupWizard(QWidget):
             self.btn_next.setAccessibleName(text)
         if self.btn_next.toolTip() != tip:
             self.btn_next.setToolTip(tip)
+        later = S.FINISH_LATER_TIP if self._comes_back() else S.CLOSE_SETUP_TIP
+        if self.resort is None and self.btn_later.toolTip() != later:
+            self.btn_later.setToolTip(later)              # (the list asked for: setup is finished from there on)
         for b in (self.btn_back, self.btn_skip, self.btn_next):
             if b.isEnabled() == busy:
                 b.setEnabled(not busy)

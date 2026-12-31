@@ -9,7 +9,11 @@ from app import ankiconnect_addon as _addon
 # --- the frame -------------------------------------------------------------------------------------------------------- #
 NAME = "Setting up Surasura"
 FINISH_LATER = "Finish later"
-FINISH_LATER_TIP = "Close setup, go to your list.\n• Resume: Settings → ▶ Carry on."
+# FIRST-HOUR (PROVISIONAL): a first setup comes back by itself at the next start (`setup_wizard.reopen_at`), never in
+# Settings' own walk; a finished one, or one brought over from Surasura 2 (shown once), doesn't come back
+FINISH_LATER_TIP = ("Close setup, go to your list.\n• It comes back the next time you open Surasura, after the last step "
+                    "you saved.")
+CLOSE_SETUP_TIP = "Close setup. What you saved stays.\n• The rest any time: Settings"
 BACK = "Back"
 BACK_TIP = "The step before. Your choices stay as you left them."
 SKIP = "Skip"

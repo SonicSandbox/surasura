@@ -257,3 +257,32 @@ def test_a_book_is_counted_once_however_many_parts_it_has(language):
     epub(os.path.join(root, "本", "本.epub"), "本", language)
     got = setup_wizard.read_folders(language, [root])
     assert got["added"] > 2 and got["came"] == (2, 2)
+
+
+# --- 3: *Finish later* says where setup goes on -------------------------------------------------------------------- #
+def test_finish_laters_hint_says_where_setup_goes_on_and_it_does(make, language):
+    """It sent him to Settings' own walk (eight chapters), while setup waited for the next start all along."""
+    settings = {"target_language": language}
+    wiz, _shell, _api, saved, _m = make(api=HeldApi(), data=settings)
+    go_to(wiz, "shows")
+    assert wiz.btn_later.toolTip() == S.FINISH_LATER_TIP
+    assert "next time you open Surasura" in S.FINISH_LATER_TIP and "Settings" not in S.FINISH_LATER_TIP
+    wiz.finish_later()
+    assert setup_wizard.should_open(saved.get()), "what the hint says: it opens again at the next start"
+
+
+@pytest.mark.parametrize("data", [{"onboarding_completed": True, "setup_seen": "3.0"},
+                                  {"onboarding_completed": True}])
+def test_a_setup_that_wont_come_back_never_says_it_does(make, data):
+    """Set up again, and a profile brought over from Surasura 2 (its pages are shown once)."""
+    wiz, *_ = make(api=HeldApi(), data=data)
+    assert wiz.btn_later.toolTip() == S.CLOSE_SETUP_TIP
+
+
+def test_once_the_list_is_asked_for_the_hint_no_longer_promises_a_return(make, language):
+    wiz, _shell, _api, saved, _m = make(api=HeldApi(), data={"target_language": language})
+    go_to(wiz, "level")
+    assert wiz.btn_later.toolTip() == S.FINISH_LATER_TIP
+    wiz._finish()
+    wiz.paint_footer()
+    assert wiz.btn_later.toolTip() == S.CLOSE_SETUP_TIP and saved.get()["onboarding_completed"] is True

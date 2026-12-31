@@ -123,9 +123,11 @@ class _Socket:
 
 
 class Edge:
-    """A headless Edge with one page, driven by `call` / `evaluate`."""
+    """A headless Edge with one page, driven by `call` / `evaluate`. `learners`: a file page is as a learner's browser
+    has it (its Origin `null`, the one the journey's door answers)."""
 
-    def __init__(self, width=1280, height=800, scale=1.0):
+    def __init__(self, width=1280, height=800, scale=1.0, learners=False):
+        self.learners = learners
         refused = lock_refusal()
         if refused:
             raise RuntimeError(refused)
@@ -146,7 +148,8 @@ class Edge:
             [self.path, "--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + self.profile,
              f"--window-size={width},{height}", f"--force-device-scale-factor={scale}", "--no-first-run",
              "--disable-extensions", "--disable-background-networking", "--disable-component-update", "--disable-sync",
-             "--enable-precise-memory-info", "--js-flags=--expose-gc", "--allow-file-access-from-files", "about:blank"],
+             "--enable-precise-memory-info", "--js-flags=--expose-gc",
+             *(() if self.learners else ("--allow-file-access-from-files",)), "about:blank"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def _port(self, end):

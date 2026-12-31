@@ -198,17 +198,22 @@ def door_route(body, app):
     values it offers; written through the window's settings service (the learner's press: one key, one write), or
     without a window onto the file as it is (`save_keys`; a `logic.` key put in its place, the block kept).
 
-    A setting is the learner's last press (no `stale` check: settings.json has one change time for every key, so a
-    queue of two presses would skip its own second one). The page queues a press only while Surasura is closed, and
-    sends the queue at `hello`, before Settings can be opened."""
+    A setting is the learner's last press. settings.json has one change time for every key, so a press that waited
+    (`at`) is stale only when the file was written since and the setting is no longer what the page showed before the
+    press (`was`): changed in Settings meanwhile, it stays. The page itself lets go of one older than a day."""
     from app import door
+    from app.services import journey_door
     from app.services.settings import put
-    key, value = body.get("key"), body.get("value")
+    key, value, was = body.get("key"), body.get("value"), body.get("was")
     try:
         to_store = stored(key, value)
     except (ValueError, TypeError):
         raise door.RouteError("Surasura couldn't read that setting.", "refused")
     service = getattr(getattr(app, "services", None), "settings", None)
+    if was is not None and journey_door.stale(body.get("at"), _changed_ns()):
+        now = page_value(_saved(app), key)
+        if now != was and now != value:
+            raise door.RouteError("This setting was changed in Surasura since: it stays.", journey_door.STALE)
     if service is not None:
         service.set({key: to_store})
     else:
@@ -223,15 +228,19 @@ def door_state(lang, since_ns, app):
     changed = _changed_ns()
     if since_ns is not None and changed is not None and changed <= since_ns:
         return None
-    service = getattr(getattr(app, "services", None), "settings", None)
-    if service is not None:
-        settings = service.get()
-    else:
-        from app import settings_manager
-        settings = settings_manager.load_settings()
+    settings = _saved(app)
     from app.journey_render import known_score, study_order
     return {**page_values(settings), "known_score": known_score(settings),     # COMPREHENSION-1: Settings' row
             "study_order": study_order(settings)}                             # JOURNEY-STUDY-ORDER: the order it opens on
+
+
+def _saved(app):
+    """The settings now: the window's service, or without a window the file's."""
+    service = getattr(getattr(app, "services", None), "settings", None)
+    if service is not None:
+        return service.get()
+    from app import settings_manager
+    return settings_manager.load_settings()
 
 
 def _changed_ns():

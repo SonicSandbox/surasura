@@ -236,6 +236,9 @@ class Kept(dict):
     kept = True
 
 
+BUSY = "no store: busy"         # `Numbers.why()` of a load that will be asked again (`Numbers.awaited`)
+
+
 def _nothing(*_args):
     pass
 
@@ -2802,6 +2805,7 @@ class Numbers:
         self.plan_file = plan_file
         self._check = check
         self._on_change = on_change or _nothing
+        self.on_figures = _nothing                  # STATS-WAITS: () after `on_change` (`Services._numbers_moved`)
         self._lock = threading.Lock()
         self.version = 0
         self._table = {}
@@ -2958,6 +2962,12 @@ class Numbers:
         load was asked (nothing to wait for); False while it is still on its way. The window's reader waits on it before
         its first look, so the list is built once, with its numbers."""
         return not self._asked or self._first.wait(timeout)
+
+    def awaited(self):
+        """(Any thread, never the lock: a renumber holds it.) STATS-WAITS: no load has answered yet (asked or not), or
+        the last one found the store only busy (`ask_again` asks again): figures are still to come. False once there
+        are figures, or a reason why there are none."""
+        return not self._first.is_set() or self._why == BUSY
 
     def resync(self):
         """(Any thread.) The store's order may differ from the engine's (a nudge, Finished, an undo, another program):
@@ -3186,7 +3196,7 @@ class Numbers:
             mode, reason = _state_of(self.opener)
             self._owed = True                       # (before the reader is woken)
             self._set(None, Kept(seeded) if seeded else {},   # (a store by now, or one with no handle: only busy)
-                      f"no store: {'busy' if mode == 'store' else reason or mode}", None)
+                      BUSY if mode == "store" else f"no store: {reason or mode}", None)
             return
         self._data_dir = getattr(store, "data_dir", None)
         self.worker.put(self._read_growth)          # Kura-GS: after this load, never before its figures
@@ -3402,10 +3412,11 @@ class Numbers:
         self._changed.pop(self.version - CHANGED_KEPT - 1, None)
 
     def _call_change(self):
-        try:
-            self._on_change()
-        except Exception as e:
-            print(f"Window numbers: a listener failed: {e!r}")
+        for tell in (self._on_change, self.on_figures):
+            try:
+                tell()
+            except Exception as e:
+                print(f"Window numbers: a listener failed: {e!r}")
 
     def _close_handle(self):
         try:

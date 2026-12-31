@@ -427,8 +427,8 @@ def test_each_read_takes_the_windows_live_numbers_for_its_language_only(main, mo
     page = _show(main)
     assert asked[-1][-1] == {1: (9, 10, 0, (4, 3, 1))}
     Numbers.language = "zh" if main.language != "zh" else "ja"
-    _reread(page)
-    assert len(asked) == 2 and asked[-1][-1] is None, "another language's numbers are never read as this one's"
+    page.read()
+    assert page.waits and len(asked) == 1, "another language's numbers are never read as this one's: its own are to come"
 
 
 # --- Hours and Words & cards ------------------------------------------------------------------------------------- #

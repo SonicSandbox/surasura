@@ -790,6 +790,15 @@
         await later(80); await settle(6);
         ok("J: Undo answered after a newer Ignore: Ignore stays drawn", J.MARK.get(words[3]) === "ignore", J.MARK.get(words[3]));
       }
+      // K: the word marked anew in Surasura since: its Undo there changes nothing, and the page draws the mark that is saved
+      {
+        window.__J_DOOR_HOOK = null; await reset();
+        J.markWord("known", ids[3]); await settle(6);
+        window.__J_DOOR_HOOK = async (rt) => rt === "words/undo" ? { ok: true, done: 0 } : rt === "state" ? { ok: true, at: Date.now(), marks: { [words[3]]: "ignore" } } : null;
+        $("#toast button").click(); await later(40); await settle(6);
+        ok("K: an Undo Surasura had nothing left to undo for: the newer mark is drawn", J.MARK.get(words[3]) === "ignore", J.MARK.get(words[3]));
+        window.__J_DOOR_HOOK = null;
+      }
       await reset();
       ok("the queue ends empty, nothing waits", !J.QUEUE().length && words.every((w) => !J.MWAIT.has(w) && !J.MARK.has(w)) && (pq == null || !page.ep(pq).pre.wait), J.QUEUE().length);
     }

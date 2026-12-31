@@ -927,7 +927,7 @@ function undoPress(r, route, put) {
   const undoId = r.answer && r.answer.undo_id;
   if (undoId == null) return;
   doorCall(route, { undo_id: undoId }).then((a) => {
-    if (a && a.ok) { back(); if (LAST.get(r.q.tag) === r.q.id) put(); }   // a newer press since is what's drawn
+    if (a && a.ok) { back(); if (LAST.get(r.q.tag) === r.q.id) put(a); }   // a newer press since is what's drawn
     else toast(a && a.error || "Surasura is closed: that Undo can't be kept.");
   });
 }
@@ -1062,6 +1062,7 @@ async function undoOldIgnores(added, undos) {               // newest write firs
   }
   for (const w of added) if (MARK.get(w) === "ignore" && !MWAIT.has(w)) MARK.delete(w);
   redrawMarks();
+  if (await readState()) redrawMarks();                     // (one ignored anew since stays ignored)
 }
 const sinceMs = () => { const n = Number(HEAD.stamp); return isFinite(n) && n > 0 ? (HEAD.minor >= 1 ? n : Math.floor(n / 1e6)) : null; };   // 1.1: ms; v1: ns
 async function readState() {                              // true when an answer changed something on the page
@@ -1154,7 +1155,8 @@ function backTo(id) {                                   // Undo of a ✓: its wo
   S.wi = k; S.pitchShown = false; endOff(); drawWord(); toWord(true); rail.update("where"); saveSoon();
 }
 function undoMark(word, was, r, id) {
-  undoPress(r, "words/undo", () => {
+  undoPress(r, "words/undo", (a) => {
+    if (a && a.done === 0) readState().then(redrawMarks);   // marked anew in Surasura since, and left so: its mark is drawn
     if (was) MARK.set(word, was); else MARK.delete(word);
     if (queuedTag("m:" + word)) MWAIT.set(word, "queued"); else MWAIT.delete(word);
     drawActs(word); rail.update("word", id);

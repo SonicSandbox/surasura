@@ -1043,6 +1043,8 @@ class PeekHost(QObject):
             self.toast(strings.WORDS_STILL_LEARNING.format(word="、".join(learning)),
                        lambda: self._undo_learning(undo_id, learning, key, before))
         if self._here(key):
+            if self.card.all_done and any(w in sent for w in self.card.all_done):   # marked anew: no more the batch's
+                self.card.set_all_done([w for w in self.card.all_done if w not in sent], self.card.all_undo_id)
             self._again()
 
     def _undo_learning(self, undo_id, words, key, before):
@@ -1096,8 +1098,8 @@ class PeekHost(QObject):
             if self.say is not None:
                 self.say(strings.WORDS_MARK_FAILED.format(why=error))
             return
-        if here:
-            self.card.set_all_done(words, result.undo_id)
+        if here:                                    # (what it wrote: a word known already isn't its to take back)
+            self.card.set_all_done([w for w, _before, _after in result.done], result.undo_id)
             self._again()
 
     def _all_undone(self, result, words, key, p, win):
@@ -1108,7 +1110,8 @@ class PeekHost(QObject):
                 self.say(strings.WORDS_MARK_FAILED.format(why=error))
             return
         if self._here(key):
-            self.card.set_marks({w: None for w in self._still({w: "known" for w in words})})
+            # each word as it is saved now: one marked anew since, here or elsewhere, was left as it is
+            self.card.set_marks({w: result.now.get(w) for w in self._still({w: "known" for w in words})})
             self.card.set_all_done(None)
             self._again()
 

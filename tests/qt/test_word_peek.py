@@ -567,6 +567,71 @@ def test_the_same_title_opened_again_starts_fresh_and_an_open_cards_refresh_keep
     assert set(saved()[w] for w in BATCH[language]) == {"known"}
 
 
+def test_the_batchs_undo_leaves_the_word_ignored_since_and_the_card_shows_what_is_saved(listed):
+    """*I know all of these*, one of the words to ⊘, then Undo: the ⊘ stays, in the list and on the card, and the
+    button counts what it would still take back."""
+    from app.qt import strings
+    win, card, (first, _second), saved, language = listed
+    a, b, c = BATCH[language]
+    _open_on(win, first)
+    _batch(win, card)
+    card.clicked(_pair(card, _word_item(card, b), "ignore"))
+    _settled(win)
+    assert wait_until(lambda: card.all_known.text() == strings.WORDS_ALL_UNDO.format(n=2), 3)
+    card.all_known.click()
+    assert wait_until(lambda: card.all_done is None, 3) and _fresh(card)
+    assert card.marked == {b: "ignore"}
+    assert {w: m for w, m in saved().items() if m} == {b: "ignore"}
+
+
+def test_the_card_shows_a_batch_word_as_another_window_left_it(listed):
+    """A batch's word ignored elsewhere (the journey, Settings) while the card still shows its ✓: after the Undo the
+    card shows the ⊘ that is saved."""
+    from app.services import word_marks
+    win, card, (first, _second), saved, language = listed
+    a, b, c = BATCH[language]
+    _open_on(win, first)
+    _batch(win, card)
+    word_marks.apply(language, [(c, "ignore")])
+    word_marks.apply(language, [(a, "ignore")])
+    word_marks.apply(language, [(a, "known")])                          # ... and one known again by a newer press
+    card.all_known.click()
+    assert wait_until(lambda: card.all_done is None, 3)
+    assert card.marked == {a: "known", c: "ignore"}
+    assert {w: m for w, m in saved().items() if m} == {a: "known", c: "ignore"}
+
+
+def test_a_word_known_already_is_not_counted_and_every_word_changed_leaves_no_undo(listed):
+    from app.qt import strings
+    from app.services import word_marks
+    win, card, (first, _second), saved, language = listed
+    a, b, c = BATCH[language]
+    word_marks.apply(language, [(a, "known")])                          # (the journey marked it as the card stood open)
+    _open_on(win, first)
+    _batch(win, card)
+    assert card.all_known.text() == strings.WORDS_ALL_UNDO.format(n=2)
+    for word in (b, c):
+        card.clicked(_pair(card, _word_item(card, word), "known"))      # its lit ✓: cleared
+    _settled(win)
+    assert wait_until(lambda: _fresh(card), 3)                          # nothing of the batch left to take back
+    assert {w: m for w, m in saved().items() if m} == {a: "known"}
+
+
+def test_a_batch_word_whose_click_is_refused_stays_the_batchs(listed):
+    from app.services.word_marks import Marked
+    win, card, (first, _second), saved, language = listed
+    _open_on(win, first)
+    _batch(win, card)
+    mark, win.words.mark = win.words.mark, lambda marks: lambda: Marked(error="Anki is writing them.", busy=True)
+    card.clicked(_pair(card, _word_item(card, BATCH[language][0]), "ignore"))
+    _settled(win)
+    assert card.marked == {w: "known" for w in BATCH[language]} and len(card.all_done) == 3
+    win.words.mark = mark
+    card.all_known.click()
+    assert wait_until(lambda: card.all_done is None, 3)
+    assert not any(saved().values()) and card.marked == {}
+
+
 
 # --- Mado-LT (3.0.18): an In Anki word's lit ✓ → Still learning, with the toast's Undo ------------------------------ #
 # Real words: 注文の多い料理店's 看板 / 扉 / 戸口 in a Japanese learner's Anki; 招牌 / 门口 / 习惯 in a Chinese one's.

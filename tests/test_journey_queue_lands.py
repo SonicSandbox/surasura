@@ -485,7 +485,7 @@ def test_the_queue_goes_out_whole_while_a_generate_runs_and_connect_works(langua
                for n, i in enumerate(every * 20)])
         with open(os.path.join(path_utils.get_data_path(language), "HighPriority", "ShowA", "ShowA_ep04.txt"), "w", encoding="utf-8") as f:
             f.write("図書館で文化祭の本を読んだ。" if language == "ja" else "我们在夜市吃了很多东西。")    # (something to analyse)
-        stop, worked = threading.Event(), [0, 0]
+        stop, worked = threading.Event(), [0]
 
         def connect():                                                       # its look: its lock, its ledger, and a sync's
             sync, path = word_marks.anki_sync, os.path.join(path_utils.get_user_files_path(language), "KnownWord.json")
@@ -507,22 +507,29 @@ def test_the_queue_goes_out_whole_while_a_generate_runs_and_connect_works(langua
                             held.release()
                     time.sleep(0.05)
         look = threading.Thread(target=connect, daemon=True)
-        generate = subprocess.Popen([sys.executable, os.path.join(REPO, "app", "analyzer.py"), *ARGS(language)[1:]], cwd=REPO,
-                                    env=child_env(root), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        said = threading.Thread(target=lambda: worked.__setitem__(1, generate.stdout.read()), daemon=True)
+        ended = []                                                           # each Generate's (exit code, output)
+
+        def generates():                                                     # one that met the known words in the moment they
+            while len(ended) < 5:                                            # are replaced stops (tests/FLAKES.md): pressed again
+                got = subprocess.run([sys.executable, os.path.join(REPO, "app", "analyzer.py"), *ARGS(language)[1:]], cwd=REPO,
+                                     env=child_env(root), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180)
+                ended.append((got.returncode, got.stdout.decode("utf-8", "replace")))
+                last = ended[-1][1].strip().splitlines()[-1:]
+                if got.returncode == 0 or not (last and last[0].startswith("PermissionError") and "KnownWord.json" in last[0]):
+                    return
+        said = threading.Thread(target=generates, daemon=True)
         try:
             said.start(), look.start()
             assert _until(lambda: locks.read_holder("results") and worked[0]), "both at work"
             j.surasura(on=True)
             j.open(heard="window.__J.D.state === 'on'")                       # (its sending still going)
             assert _until(lambda: j.sent("words/mark"), 30)
-            assert generate.poll() is None and look.is_alive(), "sent beside them, not after"
+            assert said.is_alive() and look.is_alive(), "sent beside them, not after"
             assert _until(lambda: not j.queue(), 60), j.queue()
         finally:
             stop.set()
             look.join(10), said.join(90)
-            generate.kill() if generate.poll() is None else None
-        assert generate.wait(10) == 0, worked[1].decode("utf-8", "replace")[-2000:]
+        assert ended and ended[-1][0] == 0, ended[-1:] and ended[-1][1][-2000:]
         assert e.errors() == []
     assert {w: m for w, m in word_marks.marks(language).items() if w in right} == right
     with open(os.path.join(path_utils.get_user_files_path(language), "KnownWord.json"), encoding="utf-8") as f:

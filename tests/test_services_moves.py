@@ -627,9 +627,28 @@ def test_E5_a_replay_whose_mode_check_raises_waits_and_keeps_the_journal(lib, ma
 
 # --- E6: a drag holds the writer ----------------------------------------------------------------------------------- #
 def test_E6_a_move_given_during_a_drag_waits_and_lands_after_release(lib, make_writer):
-    # A held move's wait never reads *saving…*: held longer than saving_after, then each save gets a second of its
-    # own — at the default 0.3 s, a save slowed by a loaded machine said *saving…*, as it should (a load red).
+    # A held move's wait never reads *saving…*: that word counts from the save's own first try, never from the drag's
+    # start. Held longer than `saving_after`; then the first save takes a moment and meets a busy store once, so a
+    # count begun at the drag would be over in it. A save that really takes that long may say it (a loaded machine:
+    # tests/FLAKES.md), so what is asked is how old the save was when it was said, never that nothing was.
     w, heard = make_writer(saving_after=1.0)
+    tried, said = {}, []                            # a command's first try, and its age each time *saving…* was due
+    attempt, stuck, apply = w._attempt, w._stuck, w._apply
+
+    def first_try(cmd):
+        tried.setdefault(cmd["seq"], time.monotonic())
+        attempt(cmd)
+
+    def due(cmd):
+        said.append(time.monotonic() - tried.get(cmd["seq"], time.monotonic()))
+        stuck(cmd)
+
+    def slow_and_busy_once(store, cmd):
+        if w.attempts == 1:
+            time.sleep(0.3)
+            raise ls.StoreBusy("the library is busy")
+        apply(store, cmd)
+    w._attempt, w._stuck, w._apply = first_try, due, slow_and_busy_once
     goal = lib.ids("goal")
     w.hold()
     w.move([goal[5]], "goal")
@@ -637,10 +656,13 @@ def test_E6_a_move_given_during_a_drag_waits_and_lands_after_release(lib, make_w
     assert h.until(lambda: len(journalled(lib.language)) == 2)        # held moves survive a crash too
     time.sleep(1.2)
     assert w.attempts == 0 and lib.ids("goal") == goal and heard.saved == []
+    assert said == [] and heard.saving == []                          # held past `saving_after`: not a word
     w.release()
     assert h.until(lambda: len(heard.saved) == 2)
     assert lib.ids("goal")[:2] == [goal[6], goal[5]]
-    assert journal(lib.language) is None and heard.saving == []
+    assert journal(lib.language) is None
+    assert all(age >= w.saving_after - 0.05 for age in said), said     # (0.05: the clock's own tick)
+    assert said or heard.saving == []
 
 
 # --- E21: Undo after an outside change ------------------------------------------------------------------------------ #

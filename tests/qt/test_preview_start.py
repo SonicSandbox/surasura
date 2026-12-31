@@ -35,6 +35,13 @@ def test_the_window_shows_the_version_and_the_start_ends_once_it_is_armed(goes):
     assert goes() == (False, "") and len(goes.shown) == 1                         # armed: no window, no second try
 
 
+def test_a_start_over_a_starts_own_swap_leaves_with_no_window(goes, monkeypatch):
+    assert goes() == (True, "")
+    goes.pc.end(preview_start._KEPT.pop())                                        # (that start's process ended)
+    monkeypatch.setattr(updater, "_processes_in", lambda folder: {4321: folder} if folder == updater.swapper_dir() else {})
+    assert goes() == (True, "") and len(goes.shown) == 1 and not preview_start._KEPT
+
+
 def test_with_no_feed_there_is_no_window(goes, monkeypatch):
     monkeypatch.delenv("SURASURA_PREVIEW_FEED")
     assert goes() == (False, "") and not goes.shown

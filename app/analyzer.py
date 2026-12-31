@@ -9323,12 +9323,12 @@ def main():
     # A word's candidate sentences are ranked by the whole library's counts, never the counts so far (which made the
     # shortlist depend on the order): the store's — less a one-kanji word's uses as a piece, plus the uses of the rare
     # compounds that count toward it — and a phrase's, as its first pass found them (`_phrase_uses`). Without the
-    # store, one quick count of the same sentences first. Only the ranking reads them: every count the list shows is
-    # still the walk's own.
+    # store, one quick count of the same sentences first — for the shortlists alone: release 2 keeps none, so it splits
+    # no file twice. Only the ranking reads them: every count the list shows is still the walk's own.
     _whole = _counts
     if _whole is None:
         _whole = Counter()
-        for file_path, _label, _weight, _type in found_files:
+        for file_path, _label, _weight, _type in found_files if plan_rules.SENTENCE_TABLE < 2 else ():
             for _s_text, s_tokens in _sentences_of(file_path):     # as the store counts: the songs left out
                 for lemma, reading, surface, _orth in s_tokens:
                     if has_target_language(lemma, language) or has_target_language(surface, language):

@@ -265,3 +265,30 @@ def test_a_store_that_isnt_there_reads_as_no_file_let_in(monkeypatch):
         for read_only in (False, True):
             assert analyzer.spoil_drawn(language, drawn, settings, read_only) is True
             assert analyzer.spoil_drawn(language, {}, settings, read_only) is False
+
+
+# --- the token store out of reach -------------------------------------------------------------------------------------- #
+
+@pytest.mark.parametrize("language, reads", [("zh", 1), ("ja", 2)])
+def test_with_the_token_store_out_of_reach_no_file_is_split_for_a_count_nothing_reads(language, reads, monkeypatch):
+    # Why: a locked or damaged token store costs a learner time, never words; the time was a count of the whole library
+    # only the retired shortlists read. (Japanese keeps its own first pass: the one-kanji words' uses as pieces.)
+    from app import token_index
+    _books(language)
+    _generate(language)
+    whole = {kind: _list(kind) for kind in ("priority", "progressive")}
+    assert whole["priority"][1]
+    split, real = [], analyzer.file_sentences
+
+    def out_of_reach(*_args, **_kwargs):
+        raise OSError("the token store can't be opened")
+
+    def counted(store, tokenizer, path, *rest):
+        assert store is None
+        split.append(os.path.basename(path))
+        return real(store, tokenizer, path, *rest)
+    monkeypatch.setattr(token_index, "open_store", out_of_reach)
+    monkeypatch.setattr(analyzer, "file_sentences", counted)
+    _generate(language)
+    assert sorted(split) == sorted(["0.txt", "1.txt"] * reads)
+    assert {kind: _list(kind) for kind in whole} == whole, "the same words, scores, order and sentences"

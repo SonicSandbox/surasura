@@ -14,7 +14,8 @@ batch across note types is still one call and one Undo). One writer for every fi
 - **Only an empty field is filled:** each note read again under Anki's write lock just before it is written; a note
   gone, one whose type has no such field, or one whose field holds anything (sound, text, a space) is skipped with its
   why — never overwritten. Nothing else of a note is written: one `updateNoteFields` naming that field alone, then
-  `addTags` with `tag`.
+  `addTags` with `tag`. **Counted once read back** (one question for the whole call): a note Anki didn't change (open
+  in its editor) is skipped, `NOT_APPLIED`, never tagged or put on record; an Undo counts the same way.
 - **The clip** is stored once by its bytes (`surasura-sa-<sha1>.<ext>`; `deleteExisting` false: a file of the
   learner's is never replaced; the same clip for two notes is one file).
 - **One Undo record a call**, written to the ledger's meta BEFORE Anki is (`RECORD` + its id → {at, field, tag, by,
@@ -49,6 +50,7 @@ import json
 import os
 import re
 import time
+import unicodedata
 import uuid
 
 FIELD = "SentenceAudio"
@@ -153,6 +155,37 @@ def _value_of(note, field):
 def _field_of(field, n):
     """The field note `n` is written in: `field` itself, or its entry when `field` is {note id: field}."""
     return field.get(n) if isinstance(field, dict) else field
+
+
+def _holds(note, values):
+    """Does the note hold every one of `values` {field: value}? As Anki keeps a text: composed (NFC)."""
+    return all(unicodedata.normalize("NFC", _value_of(note, f)) == unicodedata.normalize("NFC", str(v))
+               for f, v in values.items())
+
+
+def _held(anki, want):
+    """What a write is counted by: the notes of `want` {note id: {field: value}} that hold it, read again after the
+    writes in one question for all of them. One open in Anki's editor may not have taken it."""
+    now = _by_id(anki.notes(sorted(want))) if want else {}
+    return {n for n, values in want.items() if n in now and _holds(now[n], values)}
+
+
+def _unused(anki, names):
+    """Each media file of `names` no note names, deleted -> those."""
+    gone = [name for name in names if not anki.users(name)]
+    for name in gone:
+        anki.delete_media(name)
+    return gone
+
+
+def _only(rec, notes):
+    """A `fill`'s record naming `notes` alone."""
+    keep = {str(n) for n in notes}
+    return dict(rec, **{k: {n: v for n, v in rec[k].items() if n in keep} for k in ("notes", "fields", "prior") if k in rec})
+
+
+def _utc_now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
 def _by_id(notes):
@@ -278,12 +311,20 @@ def fill(anki, ledger, clips, field=FIELD, tag=TAG, by="connect", texts=None, ve
                                media=sorted(set(rec["media"]) | {stored[name]}))
                     _write_record(ledger, rid, rec)
                 anki.update(n, {_field_of(field, n): value})
-            anki.tag(sorted(todo), tag)
+            held = _held(anki, {n: {_field_of(field, n): rec["notes"][str(n)]} for n in todo})
+            if held:
+                anki.tag(sorted(held), tag)
+            if len(held) < len(todo):                         # a note Anki didn't change: never counted, tagged, undone
+                skipped.update({n: NOT_APPLIED for n in todo if n not in held})
+                rec = _only(rec, held)
+                played = {m for v in rec["notes"].values() for m in media_in(v)}
+                _unused(anki, [m for m in rec["media"] if m not in played])
+                rec["media"] = [m for m in rec["media"] if m in played]
         except BaseException as e:
             e.sentence_audio_id = rid                         # the caller's way to its Undo (`pending` too: r2 S4)
             raise
-        _write_record(ledger, rid, dict(rec, state=DONE))
-    return {"id": rid, "filled": sorted(todo), "skipped": skipped}
+        _write_record(ledger, rid, dict(rec, state=DONE) if held else dict(rec, state=UNDONE, not_applied=True))
+    return {"id": rid if held else None, "filled": sorted(held), "skipped": skipped}
 
 
 def media_in(value):
@@ -403,11 +444,13 @@ def replace(anki, ledger, note_id, new, was, media=None, keep_dir=None, tag=None
 def settle(anki, ledger, rid, verb=VERB):
     """A `replace` record a kill or an error left `writing` (its note maybe written, maybe not) put right before the
     same write is tried again: undone as any (`undo`: every old value back where the note holds the write), then
-    closed `undone`, each new file no note names deleted -> True when it was one to settle."""
+    closed `undone`, each new file no note names deleted -> True when it was one to settle; `NOT_APPLIED` when Anki
+    didn't keep the put-back (the note open in its editor): the record stays, nothing may be written over it yet."""
     rec = record(ledger, rid)
     if rec is None or rec.get("mode") != REPLACE or rec.get("state") != WRITING:
         return False
-    undo(anki, ledger, rid, verb=verb)
+    if NOT_APPLIED in undo(anki, ledger, rid, verb=verb)["kept"].values():
+        return NOT_APPLIED
     rec = record(ledger, rid)
     if rec is not None and rec.get("state") != UNDONE:
         with anki.writer(verb):
@@ -418,10 +461,12 @@ def settle(anki, ledger, rid, verb=VERB):
     return True
 
 
-def _undo_replace(anki, rec):
-    """`undo` of a `replace` record, under the caller's lock -> (emptied, kept, deleted): every old value back only
-    while every field still holds what was written; a kept file stored again (Anki's name for it put in the values)."""
-    emptied, kept, deleted = [], {}, []
+def _put_back(anki, ledger, rid, rec):
+    """`undo` of a `replace` record, under the caller's lock, its write -> ({note id: what was put back}, the notes put
+    back already, {note id: why kept}, the kept files stored): every old value back only while every field still holds
+    what was written; a kept file stored again (Anki's name for it put in the values, on record before the write).
+    `_close_back` reads the notes again and closes the record."""
+    back, already, kept, stored = {}, set(), {}, []
     wrote = {int(n): v for n, v in (rec.get("notes") or {}).items()}
     info = _by_id(anki.notes(sorted(wrote)))
     for n, value in sorted(wrote.items()):
@@ -429,30 +474,50 @@ def _undo_replace(anki, rec):
         if note is None:
             kept[n] = GONE
             continue
-        fields = note.get("fields") or {}
         old = dict((rec.get("was") or {}).get(str(n)) or {})
-        if old and all(str((fields.get(f) or {}).get("value") or "") == v for f, v in old.items()):
-            emptied.append(n)                                 # put back already (an Undo stopped after its write)
-            _tags_off(anki, n, rec)
+        if any(o and _holds(note, o) for o in (old, (rec.get("back") or {}).get(str(n)))):
+            already.add(n)                                    # put back already (an Undo stopped after its write)
             continue
         loose = set(rec.get("loose") or ())
-        if any(str((fields.get(f) or {}).get("value") or "") != v for f, v in value.items() if f not in loose):
+        if any(_value_of(note, f) != v for f, v in value.items() if f not in loose):
             kept[n] = "changed since"
             continue
         for name in rec.get("kept") or {}:
             path = os.path.join(rec.get("keep_dir") or "", os.path.basename(name))
             with open(path, "rb") as f:
                 got = anki.store(name, base64.b64encode(f.read()).decode("ascii"))
-            if isinstance(got, str) and got and got != name:
+            got = got if isinstance(got, str) and got else name
+            stored.append(got)
+            if got != name:
                 old = {f: v.replace(name, got) for f, v in old.items()}
+        if old != (rec.get("was") or {}).get(str(n)):
+            rec["back"] = {**(rec.get("back") or {}), str(n): old}
+            _write_record(ledger, rid, rec)                   # (a second press knows this text too)
         anki.update(n, old)
-        emptied.append(n)
-        _tags_off(anki, n, rec)
-    if emptied:
-        for name in rec.get("media") or ():
-            if not anki.users(name):
-                anki.delete_media(name)
-                deleted.append(name)
+        back[n] = old
+    return back, already, kept, stored
+
+
+def _close_back(anki, ledger, owed):
+    """The `replace` records an Undo has just put back (`owed`: [(id, record, `_put_back`'s answer)], no note twice),
+    their notes read again in one question -> (emptied, kept, deleted). Only what Anki holds now counts: its tags off,
+    each new file no note names deleted, its record closed `undone`. A note Anki didn't change (open in its editor):
+    `NOT_APPLIED`, its record left open for another try, nothing of it closed or taken off."""
+    held = _held(anki, {n: v for _rid, _rec, (back, *_) in owed for n, v in back.items()})
+    emptied, kept, deleted = [], {}, []
+    for rid, rec, (back, already, why, stored) in owed:
+        kept.update(why)
+        lost = [n for n in back if n not in held]
+        done = sorted(already | (set(back) - set(lost)))
+        for n in done:
+            _tags_off(anki, n, rec)
+        emptied += done
+        if lost:
+            kept.update({n: NOT_APPLIED for n in lost})
+            _unused(anki, stored)                             # stored for a write Anki didn't keep: none left behind
+        elif done:
+            deleted += _unused(anki, rec.get("media") or ())
+            _write_record(ledger, rid, dict(rec, state=UNDONE, undone_at=_utc_now()))
     return emptied, kept, deleted
 
 
@@ -470,50 +535,87 @@ def _tags_off(anki, n, rec):
 def undo(anki, ledger, rid, verb=VERB):
     """A `fill`'s one Undo -> {"emptied": [note ids], "kept": {note id: why}, "deleted": [clip names]}: the field
     emptied only where it still holds what was written, the tag off those notes, then each clip no note names any
-    more. A `replace` record: the old values put back instead (`_undo_replace`); one whose note changed since is
-    kept, its record left as it was (an Undo after you put the swap's text back works). A record already undone, or
-    none: nothing written ({"emptied": [], …, "refused": why})."""
-    rec = record(ledger, rid)
-    if rec is None or rec.get("state") == UNDONE:
-        return {"emptied": [], "kept": {}, "deleted": [], "refused": "nothing to undo"}
+    more. A `replace` record: the old values put back instead (`_put_back`); one whose note changed since is
+    kept, its record left as it was (an Undo after you put the swap's text back works). Each note is read again before
+    it counts: one Anki didn't change (open in its editor) is kept, `NOT_APPLIED`, and the record stays open for it —
+    pressing again tries that note. A record already undone, or none: nothing written ({"emptied": [], …, "refused":
+    why})."""
+    return undo_all(anki, ledger, [rid], verb)
+
+
+def undo_all(anki, ledger, rids, verb=VERB):
+    """`undo` of several records in the order given (Card sound's run, newest first), under one hold of the writer ->
+    one answer for all ("refused" only when no record had anything to undo). Their `replace` records are read back
+    together, so 51 cards cost a question or two more, never 51 (a note named twice is read back between the two)."""
+    out = {"emptied": [], "kept": {}, "deleted": []}
+    nothing = dict(out, refused="nothing to undo")
+
+    def add(emptied, kept, deleted):
+        out["emptied"] += [n for n in emptied if n not in out["emptied"]]
+        out["kept"].update(kept)
+        out["deleted"] += deleted
+
+    def still(rid):
+        rec = record(ledger, rid)
+        return rec if rec is not None and rec.get("state") != UNDONE else None
+    rids = [rid for rid in rids if still(rid)]
+    if not rids:
+        return nothing
     if anki.reviewing():
         raise Reviewing()
-    emptied, kept, deleted = [], {}, []
     with anki.writer(verb + " (undo)"):
-        if anki.reviewing():
-            raise Reviewing()
-        rec = record(ledger, rid)                             # read again under the lock: two Undos, one runs (r2 N4)
-        if rec is None or rec.get("state") == UNDONE:
-            return {"emptied": [], "kept": {}, "deleted": [], "refused": "nothing to undo"}
-        if rec.get("mode") == REPLACE:
+        owed, refused = [], None
+        for rid in rids:
+            if anki.reviewing():
+                raise Reviewing()
+            rec = still(rid)                                  # read again under the lock: two Undos, one runs (r2 N4)
+            if rec is None:
+                refused = refused or nothing["refused"]
+                continue
+            if rec.get("mode") != REPLACE:
+                add(*_close_back(anki, ledger, owed))
+                owed = []
+                add(*_undo_fill(anki, ledger, rid, rec))
+                continue
             if any(not os.path.isfile(os.path.join(rec.get("keep_dir") or "", os.path.basename(name)))
                    for name in rec.get("kept") or {}):
-                return {"emptied": [], "kept": {}, "deleted": [], "refused": TOO_OLD}  # nothing put back by halves
-            emptied, kept, deleted = _undo_replace(anki, rec)
-            if emptied:
-                _write_record(ledger, rid, dict(rec, state=UNDONE, undone_at=time.strftime(
-                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
-            return {"emptied": emptied, "kept": kept, "deleted": deleted}
-        wrote = {int(n): v for n, v in (rec.get("notes") or {}).items()}
-        fields = {int(n): f for n, f in (rec.get("fields") or {}).items()}      # a batch across note types
-        info = _by_id(anki.notes(sorted(wrote)))
-        for n, value in sorted(wrote.items()):
-            note, field = info.get(n), fields.get(n) or rec["field"]
-            if note is None:
-                kept[n] = GONE
+                refused = TOO_OLD                             # nothing put back by halves
                 continue
-            now = ((note.get("fields") or {}).get(field) or {}).get("value")
-            if now != value:
-                kept[n] = "never written" if not now else "changed since"
-                continue
-            anki.update(n, {field: (rec.get("prior") or {}).get(str(n), "")})
-            emptied.append(n)
-        if emptied:
-            anki.tag(emptied, rec.get("tag") or TAG, on=False)
-        for name in rec.get("media") or ():
-            if not anki.users(name):                          # a clip still named by a note stays
-                anki.delete_media(name)
-                deleted.append(name)
-        _write_record(ledger, rid, dict(rec, state=UNDONE, undone_at=time.strftime("%Y-%m-%dT%H:%M:%SZ",
-                                                                                    time.gmtime())))
-    return {"emptied": emptied, "kept": kept, "deleted": deleted}
+            if len(owed) >= CHUNK or set(rec["notes"]) & {n for _rid, other, _got in owed for n in other["notes"]}:
+                add(*_close_back(anki, ledger, owed))
+                owed = []
+            owed.append((rid, rec, _put_back(anki, ledger, rid, rec)))
+        add(*_close_back(anki, ledger, owed))
+    if refused and not (out["emptied"] or out["kept"]):
+        out["refused"] = refused
+    return out
+
+
+def _undo_fill(anki, ledger, rid, rec):
+    """`undo` of a `fill`'s record, under the caller's lock -> (emptied, kept, deleted)."""
+    emptied, kept, back = [], {}, {}
+    wrote = {int(n): v for n, v in (rec.get("notes") or {}).items()}
+    fields = {int(n): f for n, f in (rec.get("fields") or {}).items()}          # a batch across note types
+    info = _by_id(anki.notes(sorted(wrote)))
+    for n, value in sorted(wrote.items()):
+        note, field = info.get(n), fields.get(n) or rec["field"]
+        if note is None:
+            kept[n] = GONE
+            continue
+        now = ((note.get("fields") or {}).get(field) or {}).get("value")
+        if now != value:
+            kept[n] = "never written" if not now else "changed since"
+            continue
+        back[n] = {field: (rec.get("prior") or {}).get(str(n), "")}
+        anki.update(n, back[n])
+    held = _held(anki, back)
+    emptied, lost = sorted(held), sorted(set(back) - held)
+    if emptied:
+        anki.tag(emptied, rec.get("tag") or TAG, on=False)
+    deleted = _unused(anki, rec.get("media") or ())           # a clip still named by a note stays
+    if lost:                                                  # the record stays open for the notes Anki didn't change
+        kept.update({n: NOT_APPLIED for n in lost})
+        _write_record(ledger, rid, dict(_only(rec, lost), media=[m for m in rec.get("media") or () if m not in deleted]))
+    else:
+        _write_record(ledger, rid, dict(rec, state=UNDONE, undone_at=_utc_now()))
+    return emptied, kept, deleted

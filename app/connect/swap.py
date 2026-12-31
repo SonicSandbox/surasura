@@ -1945,8 +1945,12 @@ def _put_back(anki, ledger, language):
     for row in _unrecorded(ledger, language) if anki is not None else ():
         try:
             writer = anki.field_writer() if hasattr(anki, "field_writer") else anki
-            if not sentence_audio.settle(writer, ledger, row["wrote"], verb=VERB):
-                sentence_audio.undo(writer, ledger, row["wrote"], verb=VERB)
+            got = sentence_audio.settle(writer, ledger, row["wrote"], verb=VERB)
+            if not got:
+                kept = sentence_audio.undo(writer, ledger, row["wrote"], verb=VERB)["kept"]
+                got = sentence_audio.NOT_APPLIED if sentence_audio.NOT_APPLIED in kept.values() else None
+            if got == sentence_audio.NOT_APPLIED:
+                continue                        # the card open in Anki's editor: at a later look
             _set(ledger, row["id"], wrote=None)
         except Exception:
             log.info("Swap: swap %s's card wasn't put back this look", row["id"], exc_info=True)
@@ -1968,8 +1972,8 @@ def write_in_place(anki, ledger, row, rendered, mapping, keep_dir, learned=None,
     from app.connect import sentence_audio
     note = int(row["old_note"])
     writer = anki.field_writer() if hasattr(anki, "field_writer") else anki
-    if row.get("wrote"):
-        sentence_audio.settle(writer, ledger, row["wrote"])     # a write a kill or an error stopped: put back first
+    if row.get("wrote") and sentence_audio.settle(writer, ledger, row["wrote"]) == sentence_audio.NOT_APPLIED:
+        return None, NOT_APPLIED        # a write a kill or an error stopped is put back first: not kept, tried again
     info = next((n for n in writer.notes([note]) or () if isinstance(n, dict) and n.get("noteId")), None)
     if info is None:
         return NEW_CARD, CARD_GONE
@@ -2355,7 +2359,8 @@ def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN
 def _undo_in_place(anki, ledger, language, row, entry, open_store=None):
     """An in-place swap undone: the field writer's record put back (`sentence_audio.undo`: every old value, the old
     clip and picture stored again, the tag off — only while every field still holds what the swap wrote, else
-    `CHANGED` and nothing changes); the swap job's made outcome for the card marked `undone` (the card's line is its
+    `CHANGED` and nothing changes; the card read again first — one Anki didn't change, its editor open, is
+    `sentence_audio.NOT_APPLIED` and the swap stays as it was); the swap job's made outcome for the card marked `undone` (the card's line is its
     old one again for the deleted-card look and Swap's own avoid list); the card left in your reviews (decision 8);
     then the queue's entry `undone` with the ledger's row in one step (a retry after the queue's write failed finds the
     record undone already and only finishes); last, the store's made words: the card back under the item its line is
@@ -2369,6 +2374,8 @@ def _undo_in_place(anki, ledger, language, row, entry, open_store=None):
         got = sentence_audio.undo(writer, ledger, row["wrote"], verb=VERB)
         if got.get("refused") == sentence_audio.TOO_OLD:
             raise tidy.Refused(TOO_OLD)
+        if sentence_audio.NOT_APPLIED in (got.get("kept") or {}).values():
+            raise tidy.Refused(sentence_audio.NOT_APPLIED)      # open in Anki's editor: nothing closed, press again
         if got.get("kept") or not got.get("emptied"):
             raise tidy.Refused(CHANGED)
     with ledger.transaction():

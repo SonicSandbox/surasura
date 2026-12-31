@@ -10,18 +10,23 @@ press from weeks ago undoing what they have done in Surasura since; a card asked
 import json
 import os
 import sqlite3
+import subprocess
+import sys
+import threading
 import time
 
 import pytest
 
-from app import door, path_utils
+from app import door, locks, path_utils
 from app import library_store as ls
+from app.connect import ledger
 from app.services import flags, journey_door, word_lists, word_marks
 from tests.journey_page_edge import Edge, find_edge
-from tests.test_journey_cutover import _as_the_child, _generate, _head, _page
+from tests.test_journey_cutover import ARGS, REPO, _as_the_child, _generate, _head, _page
 from tests.test_journey_door import FakeServices
 from tests.test_journey_stones import _library
 from tests.test_library_store_support import LANGUAGES, roots
+from tests.plan_file_cases import child_env
 
 OLD = {"ja": "ハルヒ", "zh": "鲁迅"}                       # names, ignored on the page before v3
 needs_edge = pytest.mark.skipif(not find_edge(), reason="Edge isn't installed")
@@ -66,14 +71,14 @@ class Journey:
             door.stop()
             self.door = None
 
-    def open(self):
+    def open(self, heard="window.__J.D.heard"):
         """The page as *Journey ↗* opens it: a new page, handed the door that is open now."""
         self.edge.call("Page.navigate", url="about:blank")
         url = "file:///" + os.path.join(self.results, "reading_list_static.html").replace("\\", "/")
         if self.door is not None:
             url += f"#door={self.door.port}.{self.door.token}"
         assert self.edge.open(url)
-        assert self.edge.open_wait("window.__J.D.heard")
+        assert self.edge.open_wait(heard)
 
     def js(self, expr):
         return self.edge.evaluate(expr)
@@ -302,6 +307,132 @@ def test_a_library_put_back_takes_presses_on_the_page_made_before_any_generate(l
         known, ignored = j.press(0, "known"), j.press(1, "ignore")
         assert _until(lambda: {known, ignored} <= set(word_marks.marks(language))), j.queue()
         assert j.js("window.__J.MWAIT.size") == 0 and e.errors() == []
+
+
+@needs_edge
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_queue_goes_out_whole_while_a_generate_runs_and_connect_works(language, monkeypatch):
+    # Why: a day's reading is sent at the first opening, which is when a Generate and Connect start too. All three write
+    # the known words and the library: a press must not go missing between them, nor land twice, nor spoil the page
+    ids = _drawn(language, monkeypatch)
+    root, every = os.environ["SURASURA_TEST_ROOT"], list(ids.values())
+    day = int(time.time() * 1000) - 20 * 60 * 60 * 1000
+    words = [("語彙" if language == "ja" else "词汇") + str(n) for n in range(200)]
+    right = {w: "known" if n % 2 else "ignore" for n, w in enumerate(words)}
+    gone = {(i, w) for n, i in enumerate(every * 20) for w in words[n:n + 20]}
+    with Edge(learners=True) as e:
+        j = Journey(e, language)
+        j.open()                                                             # by hand, Surasura closed
+        _left_by_the_page_before(j, [_mark(w, mark, day + n) for n, (w, mark) in enumerate(right.items())]
+            + [{"route": "episode/prestudied", "tag": f"p:{i}", "body": {"id": i, "on": True, "why": "press", "at": day}} for i in every]
+            + [{"route": "episode/seen", "tag": f"N:{i}:{n}", "body": {"id": i, "keys": [[w, ""] for w in words[n:n + 20]]}}
+               for n, i in enumerate(every * 20)])
+        with open(os.path.join(path_utils.get_data_path(language), "HighPriority", "ShowA", "ShowA_ep04.txt"), "w", encoding="utf-8") as f:
+            f.write("図書館で文化祭の本を読んだ。" if language == "ja" else "我们在夜市吃了很多东西。")    # (something to analyse)
+        stop, worked = threading.Event(), [0, 0]
+
+        def connect():                                                       # its look: its lock, its ledger, and a sync's
+            sync, path = word_marks.anki_sync, os.path.join(path_utils.get_user_files_path(language), "KnownWord.json")
+            with locks.take(ls.CONNECT_MINING, "Connect"):                   # rewriting of the known words, one more each time
+                while not stop.is_set():
+                    held, refused = sync.hold_known_words(language, "Anki known-words sync")
+                    if refused is None:
+                        try:
+                            now = {"words": []}
+                            if os.path.exists(path):
+                                with open(path, encoding="utf-8") as f:
+                                    now = json.load(f)
+                            with ledger.Ledger() as own, own.transaction():
+                                time.sleep(0.15)
+                            now["words"].append(sync._entry(f"同期{worked[0]}", 1, language, sync._now_iso()))
+                            sync._atomic_write_json(path, now)
+                            worked[0] += 1
+                        finally:
+                            held.release()
+                    time.sleep(0.05)
+        look = threading.Thread(target=connect, daemon=True)
+        generate = subprocess.Popen([sys.executable, os.path.join(REPO, "app", "analyzer.py"), *ARGS(language)[1:]], cwd=REPO,
+                                    env=child_env(root), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        said = threading.Thread(target=lambda: worked.__setitem__(1, generate.stdout.read()), daemon=True)
+        try:
+            said.start(), look.start()
+            assert _until(lambda: locks.read_holder("results") and worked[0]), "both at work"
+            j.surasura(on=True)
+            j.open(heard="window.__J.D.state === 'on'")                       # (its sending still going)
+            assert _until(lambda: j.sent("words/mark"), 30)
+            assert generate.poll() is None and look.is_alive(), "sent beside them, not after"
+            assert _until(lambda: not j.queue(), 60), j.queue()
+        finally:
+            stop.set()
+            look.join(10), said.join(90)
+            generate.kill() if generate.poll() is None else None
+        assert generate.wait(10) == 0, worked[1].decode("utf-8", "replace")[-2000:]
+        assert e.errors() == []
+    assert {w: m for w, m in word_marks.marks(language).items() if w in right} == right
+    with open(os.path.join(path_utils.get_user_files_path(language), "KnownWord.json"), encoding="utf-8") as f:
+        known = [w["dictForm"] for w in json.load(f)["words"]]
+    with open(word_lists.list_path("ignore", language), encoding="utf-8") as f:
+        ignored = [line.strip() for line in f if line.strip() and not line.startswith("#")]
+    synced = [f"同期{n}" for n in range(worked[0])]
+    assert sorted(known) == sorted([w for w in words if right[w] == "known"] + synced), "each once, and Connect's own"
+    assert sorted(ignored) == sorted(w for w in words if right[w] == "ignore"), "each once"
+    with ls.open_store(language, *roots(language)) as store:
+        assert set(store.prestudied_marks()) == set(every)
+        kept = {(i, w) for i, w in store.conn.execute("SELECT item_id, word FROM prestudied_words WHERE waiting = 0")}
+    assert gone <= kept
+    assert len(_head(_page(root))["eps"]) >= len(every), "and the page drawn meanwhile is whole"
+
+
+@needs_edge
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_step_and_a_pre_studied_of_one_episode_sent_together_leave_the_right_n_new(language, monkeypatch):
+    # Why: the stone's *n new* is what the learner still has to look at. Two kinds of press about it wait side by side:
+    # in the wrong order, or one without the other, it would ask for words gone through, or hide one that wasn't
+    ids = _drawn(language, monkeypatch)
+    root, first, second = os.environ["SURASURA_TEST_ROOT"], ids["A1"], ids["A2"]
+
+    def listed(j, item):                                                     # the episode's words, as the page sends them
+        return [tuple(k) for k in json.loads(j.js(
+            "(async () => { const J = window.__J; let i = 0; while (J.page.ep(i).id !== %d) i++; await J.loadEp(i);"
+            " return JSON.stringify(J.seq(i).map((id) => J.wordNow(id)).map((w) => [w[0], w[6] & 16 ? '' : w[2] || ''])); })()" % item))]
+
+    def new(j, item):                                                        # the stone's *n new*, and Surasura's own
+        with ls.open_store(language, *roots(language)) as store:
+            waits = {k for k in store.prestudy_waiting([item]).get(item, ())}
+        return j.js("(() => { const J = window.__J; let i = 0; while (J.page.ep(i).id !== %d) i++; return J.newCount(i); })()" % item), waits
+    with Edge(learners=True) as e:
+        j = Journey(e, language)
+        j.open()
+        words = {item: listed(j, item) for item in (first, second)}
+        assert min(map(len, words.values())) > 4
+        with ls.open_store(language, *roots(language)) as store:             # both pre-studied before three words joined them
+            store.set_prestudied([first, second], True, "press")
+            for item in (first, second):
+                store.add_seen(item, words[item][3:])
+        os.remove(os.path.join(root, "results", "reading_list_static.html"))  # (drawn anew, as when words join one)
+        _generate(root, language)
+        j.surasura(on=True)
+        j.open()
+        assert new(j, first) == (3, set(words[first][:3])) and new(j, second) == (3, set(words[second][:3]))
+        j.surasura(on=False)
+        j.js("window.__J.hello().then(() => true)")
+        # closed: one word of the first gone through; the second un-marked and pre-studied again, which goes through it all
+        step = "(async () => { const J = window.__J; let i = 0; while (J.page.ep(i).id !== %d) i++; await J.loadEp(i); %s; return true; })()"
+        j.js(step % (first, "J.go(i, J.seq(i).findIndex((id) => J.isNew(i, id)))"))
+        j.js(step % (second, "J.prestudied(i, 'unmark'), J.prestudied(i, 'press')"))
+        assert _until(lambda: {q["body"]["id"] for q in json.loads(j.js("JSON.stringify(window.__J.QUEUE())")) if q["route"] == "episode/seen"}
+                      == {first, second} and "episode/prestudied" in j.queue())
+        j.surasura(on=True)
+        j.open()
+        assert _until(lambda: not j.queue()), j.queue()
+        names = [name for name, _body in j.calls]
+        assert names.index("episode/seen") == len(names) - 2, "the marks before the words gone through"
+        left = new(j, first)
+        assert left[0] == len(left[1]) == 2 and left[1] < set(words[first][:3])
+        assert new(j, second) == (0, set())
+        j.open()                                                             # and the same on the page opened again
+        assert new(j, first) == left and new(j, second) == (0, set())
+        assert e.errors() == []
 
 
 # --- the door's own rules for a press that waited ---------------------------------------------------------------------- #

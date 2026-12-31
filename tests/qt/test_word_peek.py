@@ -475,6 +475,98 @@ def test_kotoba_k_keep_marked_keeps_only_the_marked_words_and_adds_new_ones():
     assert [(g.title, [w.label for w in g.words]) for g in got.before] == [("喫茶店の朝", ["遠慮"])]
 
 
+# --- UNDO-MARKS: the batch's Undo is its own title's, and takes back only what still is the batch's ----------------- #
+# (the learner's lists are the real ones here: `word_marks` on the test root's files, read back after each step)
+BATCH = {"ja": ("鉄砲", "白熊", "山鳥"), "zh": ("夜市", "每天", "珍珠奶茶")}
+NEXT = {"ja": ("カフスボタン", "損害"), "zh": ("办公室", "突然")}
+
+
+@pytest.fixture(params=["ja", "zh"])
+def listed(request, peek):
+    """Two titles with new words of their own; the card open on the first, its marks written to the real lists."""
+    import functools
+    from app.services import word_lists, word_marks
+    language = request.param
+    win, lst, _i, provider = peek
+    shown = [e[1] for e in lst.model().entries if e[0] == rows.ROW and e[1].n_new is not None][:2]
+    assert len(shown) == 2
+    words = {shown[0].key: BATCH[language], shown[1].key: NEXT[language]}
+    provider.ask = lambda row, view, done: done(_card(row, new=words[row.key], before=()))
+    word_lists._BACKED_UP.clear()
+    word_marks._UNDO.clear()
+    win.words.mark = lambda marks: functools.partial(word_marks.apply, language, list(marks))
+    win.words.undo = lambda undo_id: functools.partial(word_marks.undo, language, undo_id)
+    saved = lambda: word_marks.states(language, BATCH[language] + NEXT[language])  # noqa: E731
+    yield win, win.words.card, shown, saved, language
+    word_marks._UNDO.clear()
+
+
+def _open_on(win, row):
+    win.words.keep(row, win.rect().adjusted(40, 40, -400, -600))
+    assert wait_until(lambda: win.words._here(row.key) and win.words.card.card is not None, 3)
+
+
+def _settled(win):
+    assert win.words._writes.idle(5)
+    QApplication.processEvents()
+
+
+def _fresh(card):
+    from app.qt import strings
+    return (card.all_known.text() == strings.WORDS_ALL_KNOWN and card.all_known.toolTip() == strings.WORDS_ALL_KNOWN_TIP
+            and card.all_done is None and card.all_undo_id is None)
+
+
+def _batch(win, card):
+    from app.qt import strings
+    card.all_known.click()
+    assert wait_until(lambda: card.all_done, 3)
+    assert card.all_known.text() == strings.WORDS_ALL_UNDO.format(n=len(card.all_done))
+
+
+@pytest.mark.parametrize("left_by", ["esc", "x", "away", "row"])
+def test_the_next_titles_card_never_says_undo_and_its_button_marks_only_when_it_says_so(listed, left_by):
+    """The batch left as its Undo, the card closed (or another row's words shown in it): the next title's button says
+    *I know all of these* — it said *Undo*, and pressing it marked that title's words known."""
+    from app.qt import strings
+    win, card, (first, second), saved, language = listed
+    _open_on(win, first)
+    _batch(win, card)
+    lays = card.lays
+    if left_by == "esc":
+        QTest.keyClick(win, Qt.Key.Key_Escape)
+    elif left_by == "x":
+        card.close_button.click()
+    elif left_by == "away":
+        QTest.mouseClick(win, Qt.MouseButton.LeftButton, pos=QPoint(3, win.height() - 3))
+    if left_by != "row":
+        assert wait_until(lambda: not card.isVisible(), 3)
+        assert _fresh(card) and card.lays == lays                        # nothing laid out as it goes
+    _open_on(win, second)
+    assert card.all_known.isVisible() and _fresh(card)
+    card.all_known.click()                                              # ... and it does what it says
+    assert wait_until(lambda: card.all_done, 3)
+    assert list(card.all_done) == list(NEXT[language])
+    assert card.all_known.text() == strings.WORDS_ALL_UNDO.format(n=2)
+    card.all_known.click()                                              # that title's own Undo: the first one's stay
+    assert wait_until(lambda: card.all_done is None, 3) and _fresh(card)
+    assert saved() == {**{w: "known" for w in BATCH[language]}, **{w: None for w in NEXT[language]}}
+
+
+def test_the_same_title_opened_again_starts_fresh_and_an_open_cards_refresh_keeps_its_undo(listed):
+    win, card, (first, _second), saved, language = listed
+    _open_on(win, first)
+    _batch(win, card)
+    undo_id = card.all_undo_id
+    win.words._ask(first)                                               # the numbers come again: the card stays open
+    QApplication.processEvents()
+    assert card.all_done == list(BATCH[language]) and card.all_undo_id == undo_id and undo_id is not None
+    card.close()
+    _open_on(win, first)
+    assert _fresh(card)
+    assert set(saved()[w] for w in BATCH[language]) == {"known"}
+
+
 
 # --- Mado-LT (3.0.18): an In Anki word's lit ✓ → Still learning, with the toast's Undo ------------------------------ #
 # Real words: 注文の多い料理店's 看板 / 扉 / 戸口 in a Japanese learner's Anki; 招牌 / 门口 / 习惯 in a Chinese one's.

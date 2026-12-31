@@ -508,8 +508,9 @@ class Services:
         if writer is not None:
             writer.on_counted = self._counted
             writer.on_stone = lambda: self._stone_marked(writer.language)
-            numbers, language = getattr(writer, "numbers", None), writer.language
+            numbers = getattr(writer, "numbers", None)
             if numbers is not None:
+                language = getattr(numbers, "language", None)
                 numbers.on_figures = lambda: self._numbers_moved(language)
 
     def _numbers_moved(self, language):

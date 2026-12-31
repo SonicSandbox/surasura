@@ -436,6 +436,30 @@ def test_a_tab_takes_from_the_browser_only_the_presses_it_sent_and_one_shut_befo
         assert e.errors() == []
 
 
+@needs_edge
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_an_old_ignore_never_covers_a_word_the_learner_has_chosen_for_since(language, monkeypatch):
+    _drawn(language, monkeypatch)
+    with Edge(learners=True) as e:
+        j = Journey(e, language)
+        j.open()
+        still, here, plain = json.loads(j.js("JSON.stringify([0, 1, 2].map((k) => window.__J.wordNow(window.__J.seq(window.__J.S.ep)[k])[0]))"))
+        path = os.path.join(path_utils.get_user_files_path(language), "KnownWord.json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:                         # learned in Anki, then turned Still learning
+            json.dump({"words": [dict(word_marks.anki_sync._entry(still, 8, language, "2026-01-01T10:00:00"))]}, f, ensure_ascii=False)
+        assert word_marks.apply(language, [(still, "learning")]).error is None
+        j.js(f"localStorage.setItem('surasura_ignored_words_{language}', {json.dumps(json.dumps([still, here, plain], ensure_ascii=False))}), true")
+        j.surasura(on=True)
+        assert word_marks.apply(language, [(here, "ignore")]).error is None and word_marks.apply(language, [(here, None)]).error is None
+        j.open()                                                             # (`here`: its ⊘ taken back in this Surasura)
+        assert _until(lambda: word_marks.marks(language).get(plain) == "ignore")
+        assert still in word_marks.learning(language)
+        assert not {still, here} & set(word_marks.marks(language)) and j.js(f"window.__J.MARK.has({json.dumps(still)})") is False
+        assert j.js("document.getElementById('toast').textContent").startswith("⊘ 1 word ")
+        assert e.errors() == []
+
+
 # --- the door's own rules for a press that waited ---------------------------------------------------------------------- #
 def _call(route, body, language="ja"):
     services = FakeServices()

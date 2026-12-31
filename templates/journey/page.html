@@ -1279,12 +1279,12 @@ const ASK_POLL_MS = 10000, ASK_POLL_MAX = 60000;      // while one waits: `swaps
 const askKey = (word, lid) => word + "\u0001" + lid;
 const ASK_LOOK = { chosen: ["Your sentence", "☆ "], pending: ["Card asked", "☆ "], running: ["Making its card", ""], waits: ["No card yet", ""] };
 function askTag(x, by) {                               // `by`: the word whose card has this line, "" none
-  const no = x.state === "waits" || by && x.state === "pending" && !x.queued;   // (a card has it: the ! at once, not when Connect has looked)
+  const no = x.state === "waits" || by && (x.state === "pending" || x.state === "running") && !x.queued;   // (a card has it: the ! at once and while Connect looks, no card comes of it)
   const [name, glyph] = no ? ASK_LOOK.waits : ASK_LOOK[x.state] || ASK_LOOK.pending, why = by && no ? `On another card: ${by}. Click another sentence` : x.queued ? waitWord().replace("⧗ ", "") : x.why || (x.state === "pending" ? ASK_SENT : x.state === "chosen" ? "Its card will hold this one" : "");
   const rest = why.startsWith(name) ? why.slice(name.length).replace(/^[:.]\s*/, "") : why;
   const tip = glyph + name + (rest ? "\n" + rest[0].toUpperCase() + rest.slice(1) : "");
   // a card not made yet is one look: the dashed ☆, lit on the line you chose
-  return `<span class="li ${x.state === "running" ? "ak running wait" : no ? "ak waits" : "anki cm pick ask"}" role="img" aria-label="${name}" data-tip="${esc(tip)}"></span>`;
+  return `<span class="li ${no ? "ak waits" : x.state === "running" ? "ak running wait" : "anki cm pick ask"}" role="img" aria-label="${name}" data-tip="${esc(tip)}"></span>`;
 }
 const openAsks = (word) => [...ASKS].filter(([, x]) => x.word === word && x.state !== "made");
 const askedFor = (word) => openAsks(word).some(([, x]) => x.state !== "chosen");   // a card is asked, not only a sentence chosen
@@ -1586,7 +1586,7 @@ function lineHtml(id, w, k, p, sel, meet, pick, by, none) {   // line k of the w
   // the ask's mark too (JOURNEY-ICONS, Sonic 12-10): an icon in the same place, never a text tag
   const cm = carded ? `<span class="li anki cm" role="img" aria-label="On your card" data-tip="${CARD_TIP}${ecTip(w)}"></span>`
     : picked ? `<span class="li anki cm pick" role="img" aria-label="Surasura's pick" data-tip="${PICK_TIP}${ecTip(w)}"></span>`
-    : by && (!ask || ask.state === "chosen") ? `<span class="li anki cm held" role="img" aria-label="On another card" data-tip="${esc(heldTip(w, by, !!ask, none))}"></span>` : ask ? askTag(ask, ask.state === "pending" ? cardBy(w, ln) : by) : "";
+    : by && (!ask || ask.state === "chosen") ? `<span class="li anki cm held" role="img" aria-label="On another card" data-tip="${esc(heldTip(w, by, !!ask, none))}"></span>` : ask ? askTag(ask, ask.state === "pending" || ask.state === "running" ? cardBy(w, ln) : by) : "";
   // marked silent (SPEC § 4.5: the render sets ln[4] only while Always include one with audio is on): in the ▶'s
   // place, never beside a ▶ that plays
   const mute = ln[4] === 1 && !can;

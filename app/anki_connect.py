@@ -408,6 +408,22 @@ def _closed_for_run(url):
     return port is not None and port in {int(p) for p in ports.split(",") if p.strip().isdigit()}
 
 
+LISTENING_S = 0.25              # this computer's own port answers in under a millisecond, or nobody listens on it
+
+
+def listening(url):
+    """Does a program listen on `url`'s port (Anki open)? No request is sent: a closed port refuses a request only after
+    1 s on Windows (2 s by the name `localhost`), this after LISTENING_S. Never raises."""
+    if not is_loopback(url) or _closed_for_run(url):
+        return False
+    try:
+        at = urllib.parse.urlsplit(str(url))
+        socket.create_connection((at.hostname, at.port or 80), timeout=LISTENING_S).close()
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def _loopback_only(url):
     if not is_loopback(url):
         raise AnkiError(f"Refusing to contact {url}: AnkiConnect must be on this computer "

@@ -138,6 +138,25 @@ def test_hover_w_a_click_keeps_it_open_expands_every_part_and_esc_closes_it(peek
     assert wait_until(lambda: not card.isVisible(), 3)
 
 
+ZH_NEW = "突然 办公室 紧张 安静 咖啡 终于".split()
+
+
+@pytest.mark.parametrize("words", [NEW, ZH_NEW], ids=["ja", "zh"])
+def test_a_card_opened_by_a_click_alone_has_its_two_buttons_at_its_foot_at_once(peek, words):
+    """SMALL-24: the card is laid out before it is on screen; its buttons, placed only once it was, stood at its top
+    left corner over its title until its words were read again."""
+    win, lst, i, provider = peek
+    row = lst.model().entries[i][1]
+    win.words._cards = {row.key: _card(row, new=words)}        # its words are here already (the pointer passed over it)
+    provider.ask = provider.sentences = lambda *_a: None       # ... and no later answer lays the card out again
+    QTest.mouseClick(lst.viewport(), Qt.MouseButton.LeftButton, pos=_new_part(lst, i)[1].center())
+    card = win.words.card
+    assert wait_until(lambda: card.isVisible() and card.kept, 3)
+    for button in (card.journey, card.all_known):
+        assert button.isVisible() and card.rect().contains(button.geometry())
+        assert button.y() > card.scroll.geometry().bottom()
+
+
 def test_hover_w_plus_n_more_opens_its_part_at_the_top_of_the_kept_card(peek):
     win, lst, i, _provider = peek
     _rest_on(lst, i)

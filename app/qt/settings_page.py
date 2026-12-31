@@ -871,7 +871,7 @@ class RowView(QWidget):
         m = self.layout().contentsMargins()
         # a custom slot that narrows further once stacked says what it needs beside the words (`slot_needs`)
         needs = next((w.slot_needs for w in self.slot.children() if getattr(w, "slot_needs", None)), None)
-        slot = needs() if needs is not None else self.slot.minimumSizeHint().width()
+        slot = needs() if needs is not None else self._across() or self.slot.minimumSizeHint().width()
         return m.left() + m.right() + self._words_least() + self.layout().spacing() + slot
 
     def _words_least(self):
@@ -888,12 +888,13 @@ class RowView(QWidget):
 
     def minimumSizeHint(self):
         """As narrow as the stacked row: the page never cuts a control at its right edge, it stacks the row (B4); a
-        `links` block as narrow as its widest button (its buttons stack too, `arrange`)."""
+        `links` block as narrow as its widest button (its buttons stack too, `arrange`), a custom row with a door as
+        narrow as the wider of the two."""
         hint = super().minimumSizeHint()
         m = self.layout().contentsMargins()
         slot = self.slot.minimumSizeHint().width()
-        if self.row.kind == "links":
-            slot = max((b.minimumSizeHint().width() for b in self.links.values()), default=0)
+        if self.row.kind == "links" or self._parts():
+            slot = max((b.minimumSizeHint().width() for b in self._parts()), default=0)
         if self.aside is not None:              # (its title's controls, on their own line under the words: `arrange`)
             slot = max(slot, self.aside.minimumSize().width())
         words = 0 if self.bare else self._words_min() // 2    # (a picture shows no words)
@@ -911,6 +912,8 @@ class RowView(QWidget):
         if self.row.id in _STACKED:
             return                                      # (stacked always: the words, then the control under them)
         width = self.width() if width is None else width
+        if self._parts():
+            self._arrange_links(width)
         stacked = width < self.side_by_side()
         if stacked == self.stacked:
             return
@@ -948,13 +951,30 @@ class RowView(QWidget):
             self.title_line.addLayout(self.aside)
         self.aside.setAlignment(Qt.AlignmentFlag.AlignLeft if under else Qt.AlignmentFlag(0))
 
+    def _parts(self):
+        """What stands one under another when the row can't hold it on one line: a `links` block's buttons; a custom
+        row's own part and its door (*Library folders*: at large text the two held the whole page wider than its view)."""
+        if self.row.kind == "links":
+            return list(self.links.values())
+        if self.row.kind == "custom" and self.doors:
+            box = self.slot.layout()
+            return [box.itemAt(i).widget() for i in range(box.count())]
+        return []
+
+    def _across(self):
+        """The width `_parts` need on one line (0: none)."""
+        parts = self._parts()
+        return sum(w.minimumSizeHint().width() for w in parts) + self.slot.layout().spacing() * max(0, len(parts) - 1)
+
     def _arrange_links(self, width):
         m, box = self.layout().contentsMargins(), self.slot.layout()
-        need = sum(b.minimumSizeHint().width() for b in self.links.values()) + box.spacing() * (len(self.links) - 1)
-        across = width - m.left() - m.right() >= need
+        across = width - m.left() - m.right() >= self._across()
         direction = QBoxLayout.Direction.LeftToRight if across else QBoxLayout.Direction.TopToBottom
         if box.direction() != direction:
             box.setDirection(direction)
+            if self.row.kind == "custom":                 # (its door at its own size, never stretched under the part)
+                for w in self._parts():
+                    box.setAlignment(w, Qt.AlignmentFlag(0) if across else Qt.AlignmentFlag.AlignLeft)
 
     def _fit_title(self):
         """The ? right after the label's last word (a9.1): the label never wider than its words on one line — it wraps
@@ -2292,11 +2312,25 @@ class SettingsPage(QWidget):
 
     def _toast(self, message, undo):
         """The window's toast with its Undo (a page alone has none: it keeps the last in `last_toast`, as a test reads
-        it)."""
+        it). *✓ Saved* reads *Saving…* until the change is in the file (`_say_saved`): never said of one that waits."""
         self.last_toast = (message, undo)
         toasts = getattr(self.shell, "toasts", None)
-        if toasts is not None:
+        if toasts is None:
+            return
+        if message == S.SAVED and self._waiting():
+            toasts.show(S.SAVING, undo=undo, becomes=S.SAVED)
+        else:
             toasts.show(message, undo=undo)
+
+    def _waiting(self):
+        waiting = getattr(self.store, "waiting", None)             # (a test's stand-in may have none)
+        return waiting is not None and waiting()
+
+    def _say_saved(self):
+        """A write landed: the toast that said *Saving…* says *✓ Saved*, once nothing of the page's waits any more."""
+        toasts = getattr(self.shell, "toasts", None)
+        if toasts is not None and toasts.text == S.SAVING and not self._waiting():
+            toasts.reword(S.SAVED)
 
     def reset_section(self, section_id):
         """*↺ Reset section*: every row shown here that it puts back (`catalog.resets`: never usage counts, updates,
@@ -2348,6 +2382,7 @@ class SettingsPage(QWidget):
         if not _alive(self):
             return
         self._landings += 1
+        self._say_saved()
         keys = set(keys)
         settings = self.store.get()
         for key, (whole, seen) in list(self._overlay.items()):

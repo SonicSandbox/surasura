@@ -275,7 +275,11 @@ class OverviewSection(parts.Slab):
         self.body.addWidget(self.wow)
 
     def answer(self):
-        total = (self.figures.get("known") or {}).get("total") or 0
+        return self.answer_from(self.figures)
+
+    @staticmethod
+    def answer_from(figures):
+        total = (figures.get("known") or {}).get("total") or 0
         return strings.STATS_ANSWER["overview"].format(n=_n(total)) if total else ""
 
     def show_figures(self, figures):
@@ -308,6 +312,20 @@ class OverviewSection(parts.Slab):
                                                             last=stats.month_name(months[-1][0])) if months else "")
         parts.show(self.span, len(months) > 1)
         parts.show(self.empty, figures and not months)
+
+
+class Sections(dict):
+    """The sections made so far, by key. `sections[key]` makes one at its first opening, with the figures the page has
+    by then (SOONER-WINDOW: all seven were made and filled at the page's first open, which shows none of them);
+    walking them, `in` and `get` meet only those made."""
+
+    def __init__(self, page):
+        super().__init__()
+        self.page = page
+
+    def __missing__(self, key):
+        self[key] = slab = self.page._made(key)
+        return slab
 
 
 class StatsPage(QWidget):
@@ -385,20 +403,11 @@ class StatsPage(QWidget):
         from app.qt.stats_media import MediaSection
         from app.qt.stats_jlpt import JlptSection
         from app.qt.stats_piyo import PiyoSection
-        made = {"overview": OverviewSection, "achievements": AchievementsSection, "media": MediaSection,
-                "hours": HoursSection, "words": WordsSection, "piyo": PiyoSection, "jlpt": JlptSection}
-        self.sections = {}
-        for k, key in enumerate(SECTIONS):
-            slab = made[key](k % 2 == 1, self.column)
-            self.sections[key] = slab
-            self.column_box.addWidget(slab)
-            slab.setVisible(False)
-        self.overview = self.sections["overview"]
-        self.sections["jlpt"].page = self
-        self.sections["hours"].covers.opened.connect(self._open_title)
+        self.kinds = {"overview": OverviewSection, "achievements": AchievementsSection, "media": MediaSection,
+                      "hours": HoursSection, "words": WordsSection, "piyo": PiyoSection, "jlpt": JlptSection}
+        self.sections = Sections(self)
         self.board.c_covers.opened.connect(self._open_title)
         self.board.level_opened.connect(self._open_level)
-        self.sections["hours"].speed.connect(self.open_speed)
         self.column_box.addStretch(1)
         self.scroll.setWidget(self.body)
         right.addWidget(self.scroll, 1)
@@ -415,6 +424,19 @@ class StatsPage(QWidget):
         self._apply_sizes()
         self._blank()
         self._from_bank()
+
+    def _made(self, key):
+        """`key`'s section, hidden, its figures drawn: above the column's stretch, as every one before it."""
+        slab = self.kinds[key](SECTIONS.index(key) % 2 == 1, self.column)
+        slab.setVisible(False)
+        self.column_box.insertWidget(self.column_box.count() - 1, slab)
+        if key == "jlpt":
+            slab.page = self
+        elif key == "hours":
+            slab.covers.opened.connect(self._open_title)
+            slab.speed.connect(self.open_speed)
+        slab.show_figures(self.figures or {})
+        return slab
 
     def _row(self):
         """The board's row and the rail for this language: JLPT only for Japanese (YARDSTICK)."""
@@ -452,9 +474,11 @@ class StatsPage(QWidget):
         self.column.setMaximumWidth(parts.size("stats-board" if self.open_key is None else "settings-column-max"))
 
     def answer_of(self, section):
-        """A section's one figure (a tile's and the rail's): a pure read of what's drawn."""
+        """A section's one figure (a tile's and the rail's): a pure read of what's drawn, or, until the section is
+        made, of the figures it will draw — by the section's own rule either way (`answer_from`)."""
         try:
-            return self.sections[section].answer()
+            slab = self.sections.get(section)
+            return slab.answer() if slab is not None else self.kinds[section].answer_from(self.figures or {})
         except Exception:                                 # noqa: BLE001 — a hover never stops the page
             return ""
 
@@ -462,7 +486,7 @@ class StatsPage(QWidget):
     def open_section(self, key):
         """A tile or a rail entry pressed: the board folds into the rail, `key`'s slab opens under it (the window's
         router closes the rail on Esc and Back: `close_section`)."""
-        if key not in self.sections or (key == "jlpt" and self.language != "ja"):
+        if key not in SECTIONS or (key == "jlpt" and self.language != "ja"):
             return
         if not self.registered:
             register = getattr(self.shell, "register_overlay", None)
@@ -470,6 +494,7 @@ class StatsPage(QWidget):
                 register(self.rail)                       # Esc and Back close it (the router), never bound here
             self.registered = True
         first = self.open_key is None
+        opened = self.sections[key]                       # (its first opening makes it)
         self.open_key = key
         self.section = key
         if first:
@@ -477,8 +502,8 @@ class StatsPage(QWidget):
             self.head.setVisible(False)
             self.rail_row.setVisible(True)
             self.rail.setVisible(True)
-        for k, slab in self.sections.items():
-            parts.show(slab, k == key)
+        for slab in self.sections.values():
+            parts.show(slab, slab is opened)
         self.rail.set_figures(self.answer_of)
         self.rail.light(key)
         self._column_width()
@@ -593,8 +618,9 @@ class StatsPage(QWidget):
         self.reads += 1                                   # (an older read still under way draws nothing)
         self._show(language, self.reads, figures)
         self.landed, self.banked_figures = self.reads, self.figures
-        if self.sections["jlpt"].isVisible():
-            self.sections["jlpt"].load()
+        jlpt = self.sections.get("jlpt")
+        if jlpt is not None and jlpt.isVisible():
+            jlpt.load()
 
     def read(self):
         """Everything but W4 on a worker, drawn where it changed and banked; then W4 alone (`_read_needed`)."""
@@ -625,7 +651,7 @@ class StatsPage(QWidget):
     def _read_needed(self, language, asked, kept):
         from app.services import stats
         settings = _settings(self.shell)
-        writes = self.sections["jlpt"].writes
+        writes = self._jlpt_writes()
 
         def work():                                       # (the levels first: the library's counts they read are W4's)
             levels = stats.jlpt_levels(language, settings, kept=kept)
@@ -637,10 +663,15 @@ class StatsPage(QWidget):
                              then=lambda got: self._alive() and self._needed_back(language, asked, *got, writes=writes),
                              failed=lambda _info: self._alive() and self._bank(language, asked), tier=window_idle.T1)
 
+    def _jlpt_writes(self):
+        """The ✓s made in the JLPT section (none before it is made: a ✓ there needs it open)."""
+        jlpt = self.sections.get("jlpt")
+        return jlpt.writes if jlpt is not None else 0
+
     def _needed_back(self, language, asked, needed, jlpt=None, writes=None):
         if language != self.language or asked != self.reads or self.figures is None:
             return
-        if writes is not None and writes != self.sections["jlpt"].writes:
+        if writes is not None and writes != self._jlpt_writes():
             jlpt = self.figures.get("jlpt")               # a ✓ since this read began: as it stands (its read follows)
         if needed != self.figures.get("needed") or jlpt != self.figures.get("jlpt"):
             self._show(language, asked, dict(self.figures, needed=needed, jlpt=jlpt))
@@ -686,8 +717,8 @@ class StatsPage(QWidget):
         self.eyebrow.setText(strings.STATS_YOUR.format(language=lang))
         self.since.setText(strings.STATS_READING)
         self.status.setVisible(False)
-        for key in SECTIONS:
-            self.sections[key].show_figures({})
+        for slab in self.sections.values():
+            slab.show_figures({})
         self.board.show_figures({}, self.answer_of)
         self.rail.set_figures(self.answer_of)
 
@@ -717,7 +748,7 @@ class StatsPage(QWidget):
         self.head_why.set_about(strings.STATS_SECTIONS_NAME, strings.STATS_HEAD_WHY + (
             "\n" + strings.STATS_HEAD_SINCE.format(month=stats.month_name(months[0][0])) if months else ""))
         with parts.one_pass(self.board):                  # (a tile's words, its strip, its row: laid out once, not each)
-            for key in keys:
+            for key in [key for key in keys if key in self.sections]:       # (one not made yet draws them when it is)
                 self.sections[key].show_figures(figures)
                 self.drawn[key] = self.drawn.get(key, 0) + 1
             self.board.show_figures(figures, self.answer_of, keys)

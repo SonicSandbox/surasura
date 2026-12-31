@@ -544,6 +544,33 @@ def chosen_state(lang, since_ns, app):
     return swap.chosen(lang)
 
 
+def held_route(body, app):
+    """`lines/held` {lang, have} -> {stamp, lines} (ASK-WHY 2): the sentences Connect's cards hold now, as two lines are
+    compared (`sentences.norm_line`), each with its cards' words, [[line, word, ...], ...] — the record every pick goes by
+    (`ledger.used_lines`), so the page's ☆ never lies on one and its icon says whose it is. `have`: the stamp of the
+    page's own copy: the same still, and only the stamp goes back. Chinese in the report's script, as the page's lines
+    are. Refused (busy) when the record can't be read now: the page keeps what it shows."""
+    import hashlib
+    import json
+    from app import door, settings_manager
+    from app.connect import ledger as ledger_mod
+    lang = body.get("lang")
+    if lang not in LANGS:
+        raise door.RouteError(NOT_READ, "refused")
+    held = ledger_mod.held_lines(lang)
+    if held is None:
+        raise door.RouteError(BUSY, "busy")
+    if lang == "zh" and held:
+        from app.zh_script import convert, effective
+        script = effective(lang, settings_manager.load_settings().get("zh_script"))
+        said, held = held, {}
+        for line, words in said.items():        # (two lines the card's own scripts told apart may be one here)
+            held.setdefault(convert(line, script), []).extend(convert(w, script) for w in words)
+    lines = [[line, *dict.fromkeys(words)] for line, words in held.items()]
+    stamp = hashlib.blake2b(json.dumps(lines, ensure_ascii=False).encode("utf-8", "replace"), digest_size=8).hexdigest()
+    return {"stamp": stamp} if body.get("have") == stamp else {"stamp": stamp, "lines": lines}
+
+
 def _connect_running():
     try:
         from app.connect import status

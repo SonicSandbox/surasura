@@ -57,6 +57,7 @@ ROUTES = {
     "swap/queue": ("app.connect.door_routes", "swap_route"),             # Swap, the loop's queue (J-SWAP)
     "card/make": ("app.connect.door_routes", "card_route"),              # Connect, an asked card (J-SWAP)
     "line/choose": ("app.connect.door_routes", "choose_route"),          # Swap, the sentence a word's card takes (ASK-MOVE-2)
+    "lines/held": ("app.connect.door_routes", "held_route"),             # the sentences cards have, and whose (ASK-WHY 2)
     "clip/cut": ("app.connect.door_routes", "clip_route"),               # Connect's clip (`door.serve_file`)
     "line/sound": ("modules.youtube_downloader.line_sound", "door_route"),   # ▶ on a YouTube line (LINE-SOUND)
     "line/video": ("app.services.play", "door_route"),                   # ▷, a line whose video isn't found (VIDEO-FOUND)

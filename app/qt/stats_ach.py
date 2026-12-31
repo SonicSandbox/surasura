@@ -440,8 +440,17 @@ class AchievementsSection(Slab):
         self.folded.connect(lambda opened: opened and self._show_further())
 
     def answer(self):
-        earned = sum(1 for a in self.all if a["earned"])
-        return strings.STATS_ANSWER["achievements"].format(n=earned) if self.all else ""
+        return self._answer(self.all)
+
+    @classmethod
+    def answer_from(cls, figures):
+        from app.services import achievements
+        return cls._answer(achievements.read(figures) if figures else [])
+
+    @staticmethod
+    def _answer(all_):
+        earned = sum(1 for a in all_ if a["earned"])
+        return strings.STATS_ANSWER["achievements"].format(n=earned) if all_ else ""
 
     def show_figures(self, figures):
         from app.services import achievements, stats

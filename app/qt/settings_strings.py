@@ -210,6 +210,7 @@ RESET_SECTION_TIP = ("This chapter's settings back to their defaults\n"
 RESET_NOTHING = "Nothing here differs from its default"
 RESET_DONE = "↺ {section}: back to defaults"
 SAVED = "✓ Saved"
+SAVING = "Saving…"          # (PROVISIONAL) the same toast until its change is in the file
 VALUE_NONE = "none"
 VALUE_COUNT = "{n} added"
 # *Sentences from* (SOURCE-PREF; Sentences' More options; the presets and the tick Sonic's, 2026-12-05 — every other word

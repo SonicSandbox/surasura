@@ -130,8 +130,11 @@ def bird(side, parent=None):
             self.setAccessibleName(strings.STATS_BIRD_NAME)
             self.rest = QTimer(self)
             self.rest.setSingleShot(True)
-            self.rest.timeout.connect(lambda: self.set_running(False))
+            self.rest.timeout.connect(self._rested)     # (a method: a lambda here outlived its page and crashed)
             self.beat()
+
+        def _rested(self):
+            self.set_running(False)
 
         def beat(self):
             self.set_running(True)

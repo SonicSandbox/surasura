@@ -947,7 +947,7 @@
         return { id, w, k, src, btn: () => $(`#stage [data-play="${k}"]`) };
       };
       const x = await lose(E, 0);
-      ok("▷ stands where the ▶ would, and its hover says why and what a click does", x.btn().classList.contains("lost") && /^Can't find this line's video\nClick: show Surasura its folder/.test(x.btn().dataset.tip) && getComputedStyle(x.btn()).visibility === "visible", x.btn().outerHTML.slice(0, 160));
+      ok("▷ stands where the ▶ would, and its hover says why and what a click does", x.btn().classList.contains("lost") && /^Can't find this line's video\nClick: show Surasura the video/.test(x.btn().dataset.tip) && getComputedStyle(x.btn()).visibility === "visible", x.btn().outerHTML.slice(0, 160));
       ok("…a line whose video is found keeps its ▶, and one nothing plays has no mark", !$$("#stage .pl:not(.lost)").some((el) => el.dataset.play === String(x.k)) && $$("#stage .pl.lost").every((el) => { const ln = x.w[9][el.dataset.play]; return J.srcOf(x.id, ln[1])[6] === 1; }));
       if (OFFLINE) {
         x.btn().click(); await settle(6);
@@ -962,7 +962,7 @@
         const sent = LV(n0)[0];
         ok("a press asks for that episode's lines, as the learner's press", sent && sent.ask === true && !sent.ahead && sent.item === J.lineItem(x.src) && sent.lines.includes(x.w[9][x.k][0]), JSON.stringify(sent).slice(0, 200));
         await settle(6);
-        ok("…and says Surasura is asking", /asking for its folder/.test($("#toast").textContent), $("#toast").textContent);
+        ok("…and says Surasura is asking", /asking for its video/.test($("#toast").textContent), $("#toast").textContent);
         n0 = CALLS.length;
         answer = { ok: true, found: ["第18話.mkv", "file:///S:/%E3%82%A2%E3%83%8B%E3%83%A1", null] };
         window.__J_DOOR_HOOK = async (route, body) => (route === "line/video" ? Object.assign({}, answer, { found: [answer.found[0], answer.found[1], body.lines.map((_, i) => [12.5 + i, 14 + i])] }) : null);

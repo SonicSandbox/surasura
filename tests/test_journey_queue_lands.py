@@ -23,6 +23,7 @@ from tests.test_journey_door import FakeServices
 from tests.test_journey_stones import _library
 from tests.test_library_store_support import LANGUAGES, roots
 
+OLD = {"ja": "ハルヒ", "zh": "鲁迅"}                       # names, ignored on the page before v3
 needs_edge = pytest.mark.skipif(not find_edge(), reason="Edge isn't installed")
 
 
@@ -126,6 +127,7 @@ def test_what_was_pressed_with_surasura_closed_is_in_surasura_after_the_next_ope
         j.open()
         assert j.js("window.__J.D.state") == "on"
         j.surasura(on=False)
+        j.js(f"localStorage.setItem('surasura_ignored_words_{language}', {json.dumps(json.dumps([OLD[language]]))}), true")
         known, ignored = j.press(0, "known"), j.press(1, "ignore")
         assert known != ignored and _until(lambda: j.queue().count("words/mark") == 2)
         episode = j.js("window.__J.page.ep(window.__J.S.ep).id")
@@ -143,6 +145,17 @@ def test_what_was_pressed_with_surasura_closed_is_in_surasura_after_the_next_ope
             assert episode in store.prestudied_marks()
             assert store.conn.execute("SELECT COUNT(*) FROM prestudied_words WHERE item_id = ?", (episode,)).fetchone()[0]
         assert not j.js("localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith('surasura_door_queue')))")
+        # the page before v3 kept its ignored words in the browser alone: they come over at the same opening
+        assert _until(lambda: word_marks.marks(language).get(OLD[language]) == "ignore")
+        # Surasura busy with the known words (a sync): the press waits, and goes by itself once it is free
+        held, refused = word_marks.anki_sync.hold_known_words(language, "a sync")
+        assert refused is None
+        busy = j.press(2, "known")
+        try:
+            assert _until(lambda: j.queue() == ["words/mark"], 30)
+        finally:
+            held.release()
+        assert _until(lambda: word_marks.marks(language).get(busy) == "known" and not j.queue(), 30)
         assert e.errors() == []
 
 
@@ -189,7 +202,7 @@ def test_a_queue_left_by_the_page_before_goes_and_a_weeks_old_press_undoes_nothi
         assert learning_since in word_marks.learning(language)
         with ls.open_store(language, *roots(language)) as store:
             assert set(store.prestudied_marks()) == {ids["A1"]}
-        assert len(j.sent("episode/seen")) == 1
+        assert len(j.sent("episode/seen")) == 1 and j.calls[-1][0] == "episode/seen", "a mark never waits behind them"
         assert not j.sent("card/make") and not j.sent("settings/set"), "asked for long ago: never all of a sudden"
         assert "⇄ 1 · ⚙ 1" in j.js("document.getElementById('toast').textContent")
         assert j.js("window.__J.SET.word_size") == "m" and not j.js("window.__J.ASKS.size"), "the page shows what is so"

@@ -757,7 +757,7 @@ async function doorCall(route, body, ms) {
   if (window.__J_FAKE_DOOR) return window.__J_FAKE_DOOR(route, body || {});
   if (!DOOR) return { ok: false, offline: true, why: "unopened" };
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), ms || 8000);
+  const timer = setTimeout(() => ctl.abort(), ms || 12000);   // longer than Surasura itself waits for the known words (10 s): then it says busy, and the press goes again by itself
   try {
     const r = await fetch(`http://127.0.0.1:${DOOR.port}/v1/${route}`, { method: "POST", headers: { "Content-Type": "text/plain" }, signal: ctl.signal,
       body: JSON.stringify(Object.assign({ token: DOOR.token, lang: LANG }, body || {})) });
@@ -915,8 +915,8 @@ async function flushQueue() {
   let sent = false, refused = false, busy = false, asked = false;
   try {
     while (QUEUE.length && live()) {
-      const first = QUEUE[0];
-      if (!built(first.route)) { if (QUEUE.every((q) => !built(q.route))) break; QUEUE.push(QUEUE.shift()); continue; }
+      const go = QUEUE.filter((q) => built(q.route)), first = go.find((q) => q.route !== "episode/seen") || go[0];   // in press order, the words gone through last: weeks of them may wait, and a mark never behind them
+      if (!first) break;
       const seen = first.route === "episode/seen";
       const batch = first.route === "words/mark" ? QUEUE.filter((q) => q.route === "words/mark").slice(0, 150) : seen ? seenBatch(first) : [first];
       for (const q of batch) q.sent = true;          // on its way: an Undo can't take it back from here

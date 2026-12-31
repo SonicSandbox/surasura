@@ -348,7 +348,9 @@ ENSURE_AUDIO_EXAMPLE = False
 #     Also 78 (the same release): a じる verb's row shows the spelling its text writes (信じる, never UniDic's 信ずる) and
 #     that spelling's reading; 私 and 明日 read ワタシ and アシタ (plan_rules.display_orth, word_reading). Orth, Forms and
 #     Kana only: no key, count or order moves by it.
-ENGINE_REVISION = 78
+# 79: a run that lists no word writes the priority list empty (`PRIORITY_HEAD`) where it left the last run's: a pair
+#     signed with an older list beside it is drawn once more. Nothing else moves.
+ENGINE_REVISION = 79
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
 # Load Logic Settings from settings.json
@@ -385,6 +387,10 @@ if library_available():         # an installed library not there (offline, or a 
     os.makedirs(RESULTS_DIR, exist_ok=True)
 
 OUTPUT_CSV = os.path.join(RESULTS_DIR, "priority_learning_list.csv")
+# Its header when no word can be listed (all of them known or ignored, none said often enough): its rows' columns but
+# the sentences', as `PROGRESSIVE_HEAD` below
+PRIORITY_HEAD = ("Word", "Orth", "Forms", "Reading", "Kana", "Tier", "Score", "Occurrences", "Count (High)", "Count (Low)",
+                 "Count (Goal)", "Modality", "Sources")
 OUTPUT_STATS = os.path.join(RESULTS_DIR, "file_statistics.txt")
 OUTPUT_PROGRESSIVE = os.path.join(RESULTS_DIR, "progressive_learning_list.csv")
 # Its header when it lists no word (a target already met, everything known): its rows' columns but the sentences'
@@ -6527,7 +6533,7 @@ def _redraw_from_plan(language, data_dir, found_files, sig_parts, run_sig, libra
         return None
     if not result.priority:
         print("The journey can't be redrawn from the plan (no list): generating.")
-        return None                         # (a run with no list writes none: the Generate says so its own way)
+        return None                         # (a run with no word writes an empty list: the Generate's to write and say)
     _progress("Writing your list")
 
     def _columns_of(path, rows):
@@ -10746,6 +10752,10 @@ def main():
         except UnicodeEncodeError:
             print("Saved priority list to CSV.")
     else:
+        # Written empty (its header alone), never left as it was: an export, New arrivals, Connect and surasura-cli read
+        # this run's list — none — never an earlier Generate's, or the other language's
+        _page_priority = write_list(lambda tmp: write_rows(tmp, [], list(PRIORITY_HEAD), keep=_page_keep(args, True)),
+                                    OUTPUT_CSV)
         print("No unknown words found!")
     if _cover_moved and save_coverage_move(language, *_cover_moved[0]):
         # COVERAGE-SENT: the move kept, once — and the run signed as the run after it (its target the moved one, no

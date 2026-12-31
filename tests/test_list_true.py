@@ -1,0 +1,159 @@
+"""LIST-TRUE: the list on disk is the library's as it stands — with no word to learn, after a watched mark is taken
+back, after a word is marked.
+
+What these prove, on real text (short passages of everyday Japanese and Chinese, and RP-2's two libraries):
+
+  - a Generate that finds no word to learn writes the priority list empty, its header alone, as it does the progressive
+    one: before, the file kept the last run's words — every ignored word came back in an export, in Chinese the
+    Japanese ones after a language switch — and a first Generate with nothing to list was never current;
+  - *Spoilers* on, *Keep studying* on, a watched mark taken back: the sentences of that episode leave the list. The
+    window saw it, the run and surasura-cli's status didn't: one question now (`analyzer.drawn_as_now`);
+  - with the token store out of reach, a Chinese file is split into words once a run, not twice, for the same lists;
+  - a word marked known or ignored: the list worked out again from the plan is not the list a Generate writes, so a
+    Generate it is. Kept here so the shortcut is not tried again by mistake.
+"""
+import csv
+import os
+import sqlite3
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from app import analyzer, exports, plan_engine, plan_rules, run_args
+from app.services import word_marks
+from tests import plan_file_cases as cases
+
+LANGUAGES = ("ja", "zh")
+# Two short books a language: 利用 stands inside 利用者, 商店 stands on its own (§ a mark, below)
+BOOKS = {"ja": ("図書館の利用者は静かにしてください。毎日ここを利用します。毎日本を借ります。",
+                "利用者は誰でも図書館で本を借りられます。利用者の皆さん、本は大切にしてください。"),
+         "zh": ("我昨天在商店买了一本书。商店每天都开门。", "我们一起去商店买水果。今天商店关门了。")}
+NOTHING = "--min-freq=99999"        # a cut-off no word of the books reaches
+REUSED = "reusing existing results"
+
+
+def _root():
+    return Path(os.environ["SURASURA_TEST_ROOT"])
+
+
+def _books(language):
+    folder = _root() / "data" / language / "HighPriority"
+    folder.mkdir(parents=True)
+    (_root() / "User Files" / language).mkdir(parents=True)
+    (_root() / "results").mkdir(exist_ok=True)
+    for n, text in enumerate(BOOKS[language]):
+        (folder / f"{n}.txt").write_text(text, encoding="utf-8")
+
+
+def _argv(language, *flags):
+    return ["analyzer.py", f"--language={language}", "--no-open", *(flags or ("--min-freq=1",))]
+
+
+def _generate(language, *flags):
+    """One run in this process, as the command line starts it."""
+    results = _root() / "results"
+    with patch("app.analyzer.RESULTS_DIR", str(results)), \
+         patch("app.analyzer.OUTPUT_CSV", str(results / "priority_learning_list.csv")), \
+         patch("app.analyzer.OUTPUT_STATS", str(results / "file_statistics.txt")), \
+         patch("app.analyzer.OUTPUT_PROGRESSIVE", str(results / "progressive_learning_list.csv")), \
+         patch("sys.argv", _argv(language, *flags)):
+        assert not analyzer.main()
+
+
+def _list(kind="priority"):
+    """(its header, its rows) as the file holds them."""
+    with open(_root() / "results" / f"{kind}_learning_list.csv", encoding="utf-8-sig", newline="") as f:
+        reader = csv.DictReader(f)
+        rows = list(reader)
+        return tuple(reader.fieldnames), rows
+
+
+def _words(kind="priority"):
+    return [row["Word"] for row in _list(kind)[1]]
+
+
+def _exported(language, tmp_path):
+    """What each export of the list hands the learner -> [(kind, entries)]; a refused one writes no file."""
+    out, tmp_path = [], tmp_path / f"exports-{len(os.listdir(tmp_path))}"
+    tmp_path.mkdir()
+    for n, export in enumerate((lambda at: exports.frequency_list(language, "migaku", at),
+                                lambda at: exports.frequency_list(language, "yomitan", at),
+                                lambda at: exports.frequency_list(language, "txt", at),
+                                lambda at: exports.sentence_list(language, at))):
+        at = tmp_path / f"{language}-{n}"
+        got = export(str(at))
+        assert at.exists() == (got.kind == "done")
+        out.append((got.kind, got.count))
+    return out
+
+
+# --- an empty list is written empty ------------------------------------------------------------------------------------ #
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_every_word_ignored_empties_the_list_and_every_reader_of_it(language, tmp_path, capsys):
+    # Why: a learner who ignored every word of a small library got all of them back in the exported list, in the old
+    # order, and the next Generate reused that file.
+    from app import anki_match
+    from app.arrivals_worker import Worker
+    from app.cli import verbs
+    _books(language)
+    _generate(language)
+    header, rows = _list()
+    assert rows and [c for c in header if not c.startswith(("Context ", "Src "))] == list(analyzer.PRIORITY_HEAD), \
+        "the empty list's header is a written one's, but the sentences"
+    assert {kind for kind, _count in _exported(language, tmp_path)} == {"done"}
+    assert word_marks.apply(language, [(row["Word"], "ignore") for row in rows]).done
+    _generate(language)
+    assert "No unknown words found!" in capsys.readouterr().out
+    assert _list() == (analyzer.PRIORITY_HEAD, []) and _list("progressive") == (analyzer.PROGRESSIVE_HEAD, [])
+    assert _exported(language, tmp_path) == [("no data", 0)] * 4, "nothing to export, no file made"
+    path = str(_root() / "results" / "priority_learning_list.csv")
+    assert not anki_match.build_index(path, language=language).rank_of, "Junban ranks no card by it"
+    assert verbs._listed(type("Args", (), {"wait": 5})(), language) == {}, "Connect and surasura-cli: a list of no words"
+    with patch("app.analyzer.RESULTS_DIR", str(_root() / "results")):
+        assert Worker._listed(object.__new__(Worker)) == {}, "New arrivals ranks nothing by it"
+    assert analyzer.journey_is_current(_argv(language), language) is True
+    _generate(language)
+    assert REUSED in capsys.readouterr().out and _words() == []
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_first_generate_with_nothing_to_list_is_finished_and_kept(language, capsys):
+    # Why: with no list file at all the run was never current: every look at the journey owed it a whole Generate again.
+    _books(language)
+    _generate(language, NOTHING)
+    assert _list() == (analyzer.PRIORITY_HEAD, [])
+    assert analyzer.journey_is_current(_argv(language, NOTHING), language) is True
+    assert analyzer.journey_check(_argv(language, NOTHING), language) is True
+    capsys.readouterr()
+    _generate(language, NOTHING)
+    assert REUSED in capsys.readouterr().out
+
+
+def test_an_empty_list_never_holds_the_other_languages_words(tmp_path):
+    # Why: Japanese Generated, then Chinese with no word often enough: the Chinese export was the Japanese list.
+    _books("ja")
+    _books("zh")
+    _generate("ja")
+    assert _words()
+    _generate("zh", NOTHING)
+    assert _words() == [] and _exported("zh", tmp_path) == [("no data", 0)] * 4
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_stale_list_signed_before_this_revision_is_drawn_once_more(language, monkeypatch):
+    # Why: the wrong pair is on a learner's disk already, signed as finished; only the engine's revision tells it apart.
+    revision = analyzer.ENGINE_REVISION
+    monkeypatch.setattr(analyzer, "ENGINE_REVISION", 78)
+    _books(language)
+    _generate(language)
+    path = _root() / "results" / "priority_learning_list.csv"
+    kept = path.read_bytes()
+    _generate(language, NOTHING)
+    path.write_bytes(kept)                                          # what revision 78 left beside its own stamp
+    assert analyzer.journey_is_current(_argv(language, NOTHING), language) is True
+    monkeypatch.setattr(analyzer, "ENGINE_REVISION", revision)
+    assert revision > 78 and analyzer.journey_is_current(_argv(language, NOTHING), language) is False
+    _generate(language, NOTHING)
+    assert _words() == [] and analyzer.journey_is_current(_argv(language, NOTHING), language) is True

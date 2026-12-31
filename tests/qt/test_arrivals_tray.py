@@ -12,6 +12,8 @@ What a wrong answer would cost a learner (Sonic felt it on his laptop: a finishe
   * an Undo that brings nothing back until the store answers — or brings it back twice, or into the other library;
   * an Undo the store refused, its row shown as if it came back.
 """
+import threading
+
 import pytest
 
 pytest.importorskip("PyQt6")
@@ -327,6 +329,126 @@ def test_an_undo_asked_before_the_save_keeps_the_row_and_never_takes_it_out_agai
     assert tray.keys() == order and not any(seen), seen
 
 
+def _save_view_held(win, ids, monkeypatch):
+    """The reader's view of a move of `ids` held while it is built (its rows read, not shown yet: a big library, a slow
+    PC) until `go` is set; `built` is set once the reader is there. Every view before and after it comes as ever."""
+    reader = win.moves.reader
+    built, go, real = threading.Event(), threading.Event(), reader._build
+
+    def build(*args, **kw):
+        if not go.is_set() and any((reader._items.get(i) or {}).get("tier") != "arrivals" for i in ids):
+            built.set()
+            assert go.wait(20)
+        return real(*args, **kw)
+    monkeypatch.setattr(reader, "_build", build)
+    return built, go
+
+
+def _landed(tray, monkeypatch):
+    """The undos the tray was told landed, from now on."""
+    told, real = [], tray.undo_moved
+
+    def undo_moved(change, how):
+        out = real(change, how)
+        if how == "landed":
+            told.append(change)
+        return out
+    monkeypatch.setattr(tray, "undo_moved", undo_moved)
+    return told
+
+
+def _undone_past_the_saves_view(win, writer, tray, row, pressed, monkeypatch, name="goal"):
+    """The move of `row` undone, the undo landed, and only then the view of the move itself (the order that made the
+    row leave and come back). `pressed`: the Undo before the save, after it, or Ctrl+Z after it. -> the looks' changes
+    from the Undo's press on."""
+    order, ids = tray.keys(), list(row.arrival.item_ids)
+    built, go = _save_view_held(win, ids, monkeypatch)
+    landed = _landed(tray, monkeypatch)
+    try:
+        if pressed == "before":
+            writer.stuck = True
+        tray.act(row.arrival, name)
+        assert row.key not in tray.keys()
+        if pressed == "before":
+            _undo_button(win).click()
+            seen = _changes(tray, monkeypatch)
+            writer.free()                                # (saved here, the window's turn not run: the reader reads it)
+            assert built.wait(10)
+        else:
+            assert built.wait(10)                        # (the move is in the store; the window holds the view before it)
+            assert wait_until(lambda: not win.moves.tickets, 5)
+            win.moves.undo_last() if pressed == "ctrl+z" else _undo_button(win).click()
+            seen = _changes(tray, monkeypatch)
+        assert tray.keys() == order
+        assert wait_until(lambda: landed, 5)
+        assert any(row.key == a.key for g in tray._given for a in g.rows)     # (that view is from before the move)
+    finally:
+        go.set()
+    assert wait_until(lambda: not tray._back and not tray._skips and not win.moves.tickets, 5)
+    settle()
+    assert tray.keys() == order
+    return seen
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+@pytest.mark.parametrize("pressed", ["before", "after", "ctrl+z"])
+def test_an_undo_that_lands_before_the_saves_view_never_lets_that_view_take_the_row_out(world, pressed, language,
+                                                                                       monkeypatch):
+    # why: the undo landed while the reader still built the view of the move. The view the window held was from before
+    # the move, its row still in it, and passed for the store's word: the row was let go, left with the move's view and
+    # came back with the next.
+    seed, win, writer = world(language)
+    tray = tray_of(win)
+    seen = _undone_past_the_saves_view(win, writer, tray, tray_rows(win)[1], pressed, monkeypatch)
+    assert not any(seen), seen
+
+
+def test_views_from_before_the_undo_never_let_its_row_go_however_many_come(world, monkeypatch):
+    # why: views wait in the window's queue while it is busy, so more than one from before the undo can come after it
+    # landed. Counting them let the row go; only the view the reader read after the landing may.
+    seed, win, writer = world()
+    tray = tray_of(win)
+    row = tray_rows(win)[1]
+    order, ids = tray.keys(), list(row.arrival.item_ids)
+    built, go = _save_view_held(win, ids, monkeypatch)
+    landed = _landed(tray, monkeypatch)
+    try:
+        tray.act(row.arrival, "goal")
+        assert built.wait(10) and wait_until(lambda: not win.moves.tickets, 5)
+        _undo_button(win).click()
+        assert wait_until(lambda: landed, 5)
+        view = win.page_widgets["current"].view_model
+        without = lambda: tuple(g._replace(rows=tuple(a for a in g.rows if a.key != row.key),      # noqa: E731
+                                           keys=tuple(a.key for a in g.rows if a.key != row.key))
+                                for g in view.arrival_groups)
+        reader, (entry,) = win.moves.reader, tray._back.values()
+        for _ in range(3):
+            stale = view._replace(arrival_groups=without())
+            reader._answered = (entry[6] - 1, stale)     # (an older ask's answer among them: no word on this undo)
+            win.show_library(stale)
+            assert tray.keys() == order
+    finally:
+        go.set()
+    assert wait_until(lambda: not tray._back, 5)
+    settle()
+    assert tray.keys() == order
+
+
+def test_an_undo_that_leaves_the_row_elsewhere_lets_it_go_at_the_stores_answer(world, monkeypatch):
+    # why: undone, but New arrivals doesn't hold the row (its place changed meanwhile): the reader's answer is the view
+    # already given, nothing changed in it. The row painted back leaves then, never only after BACK_S.
+    seed, win, writer = world()
+    tray = tray_of(win)
+    row = tray_rows(win)[1]
+    tray.act(row.arrival, "goal")
+    assert _settled(win, writer)
+    settle()
+    writer.before.clear()                                # (the undo lands, the store's rows as they are)
+    _undo_button(win).click()
+    assert row.key in tray.keys()
+    assert wait_until(lambda: not tray._back and row.key not in tray.keys(), 5)
+
+
 def test_an_undo_asked_before_the_save_and_refused_at_it_takes_the_row_out_again(world):
     # why: the Undo pressed while the move waited puts the row back at once; the move then saves and the store
     # refuses its undo (`_saved`'s deferred undo) — the move stands, so the row leaves again at once, never only
@@ -502,3 +624,18 @@ def test_real_store_finished_leaves_at_the_press_and_its_undo_comes_back_at_its_
     settle()
     QApplication.processEvents()
     assert tray.keys() == order
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_real_store_an_undo_landed_before_the_saves_view_keeps_the_row_in(real, language, monkeypatch):
+    # why: the same order with the real writer and store: the writer needs a moment for an undo, the reader longer for a
+    # big library's view.
+    store, win, writer = real(language)
+    ids = store.ids("soon")[-2:]
+    store.set_tier(ids, "arrivals")
+    assert wait_until(lambda: win.arrivals_tray.groups, 10)
+    tray = open_tray(win)
+    row = next(r for r in tray_rows(win) if ids[0] in r.arrival.item_ids)
+    seen = _undone_past_the_saves_view(win, writer, tray, row, "after", monkeypatch, "finished")
+    assert not any(seen), seen
+    assert all(store.item(i)["tier"] == "arrivals" for i in row.arrival.item_ids)

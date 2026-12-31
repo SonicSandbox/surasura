@@ -102,7 +102,11 @@ def test_local_storage_holds_only_the_waiting_queue_the_view_and_the_saved_look(
     page = _read(PAGE)
     keys = re.findall(r"localStorage\.setItem\((\w+),", page)
     # OLD_DONE: the carry-over's done-mark (below); SKEY: the ⚙'s settings as Surasura last said them, for a reload with it closed
-    assert set(keys) == {"QKEY", "VIEW_KEY", "OLD_DONE", "SKEY"}, keys
+    assert set(keys) == {"VIEW_KEY", "OLD_DONE", "SKEY"}, keys
+    # the queue: each waiting press under its own name, never one list two tabs would both write
+    assert re.findall(r"localStorage\.setItem\((?!\w+,)([^,]+),", page) == ["slot(q)"]
+    assert 'const slot = (q) => thing(q) + (q.body.at || "");' in page and "const WKEY = `surasura_door_queue_words_${LANG}`;" in page
+    assert "const thing = (q) => `${BY_WORD.includes(q.route) ? WKEY : QKEY} ${q.tag} `;" in page
     assert f"const QKEY = `{QUEUE_KEY}`;" in page and f"const VIEW_KEY = `{VIEW_KEY}`;" in page
     view = re.search(r"localStorage\.setItem\(VIEW_KEY, JSON\.stringify\(\{(.*?)\}\)\)", page).group(1)
     fields = set(re.findall(r"(\w+):", view))
@@ -117,8 +121,9 @@ def test_the_old_pages_ignores_are_the_one_thing_read_from_the_browser_and_go_th
     # dropped on purpose, and nothing of the learner's is deleted (the old key is read, never written or removed)
     page = _read(PAGE)
     assert "const OLD_IGNORES = `surasura_ignored_words_${LANG}`;" in page      # the old page's key, per language
-    assert set(re.findall(r"localStorage\.getItem\((\w+)", page)) == {"QKEY", "VIEW_KEY", "SKEY", "OLD_IGNORES", "OLD_DONE"}
-    assert set(re.findall(r"localStorage\.removeItem\((\w+)", page)) == {"QKEY"}
+    assert set(re.findall(r"localStorage\.getItem\((\w+)", page)) == {"k", "VIEW_KEY", "SKEY", "OLD_IGNORES", "OLD_DONE"}   # `k`: the queue's own
+    assert len(re.findall(r"localStorage\.getItem\(k\)", page)) == 1 and 'const all = [...keptNames(QKEY + " "), ...keptNames(WKEY + " ")].map(read)' in page and "one = read(QKEY)" in page
+    assert set(re.findall(r"localStorage\.removeItem\((\w+)", page)) == {"QKEY", "slot", "k"}
     assert "surasura_completed" not in page                                     # the old ✓ Completed marks: dropped
     carry = re.search(r"async function carryOldIgnores\(\) \{(.*?)\n\}", page, re.S).group(1)
     assert 'doorCall("words/mark"' in carry and 'mark: "ignore"' in carry

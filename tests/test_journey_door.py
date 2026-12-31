@@ -186,8 +186,7 @@ def test_hello_lists_only_the_built_routes_and_the_pages_library(opened, lang, m
     assert {"words/mark", "words/undo"} <= set(answer["routes"]) <= set(journey_door.ROUTES)
     for name in answer["routes"]:
         assert journey_door.resolve(journey_door.ROUTES[name]) is not None
-    from app import library_store
-    assert answer["library"] == library_store.library_key(path_utils.get_data_path(lang))
+    assert answer["library"] is None        # no store here: no name, never the folder's (test_journey_queue_lands.py)
 
 
 def test_hello_without_a_render_reader_answers_no_stamp_and_a_wrong_language_is_refused(opened, monkeypatch):

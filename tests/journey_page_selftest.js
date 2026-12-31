@@ -639,7 +639,7 @@
       const wq = J.wordNow(J.curWordId())[0];
       key(keyName("known")); await settle();
       ok("Surasura closed: Known shows at once and waits ⧗ in the queue", J.MARK.get(wq) === "known" && J.MWAIT.get(wq) === "queued" && J.QUEUE().some((q) => q.tag === "m:" + wq));
-      ok("the queue is kept for this library and language", STORE.some(([, k]) => k === `surasura_door_queue_${H.library}_${H.lang}`));
+      ok("the queue is kept for this language, each press by its own name", STORE.some(([, k]) => k.startsWith(`surasura_door_queue_words_${H.lang} m:${wq} `)));
       J.setSetting("theme", "light"); await settle();
       J.openSettings(); await settle();
       ok("a setting changed while Surasura is closed says so at its row (⧗ not in Surasura yet)", /not in Surasura yet/.test($('#set-sheet .srow[data-set="theme"]').textContent));
@@ -1012,7 +1012,7 @@
       await goWord(E, 0);
       const tip = $('#stage [data-act="known"]').dataset.tip;
       ok(byHand ? "its tip: ⧗ this page only until you open it from Surasura" : "its tip: ⧗ waiting for Surasura", (byHand ? /this page only until you open it from Surasura/ : /waiting for Surasura/).test(tip), tip);
-      ok("the queue is the one thing kept, for this library and language", STORE.length > 0 && STORE.every(([, k]) => k === `surasura_door_queue_${H.library}_${H.lang}` || /^surasura_journey_view/.test(k)), STORE.map(([, k]) => k).join(" "));
+      ok("the queue is the one thing kept, for this library and language", STORE.length > 0 && STORE.every(([, k]) => k.startsWith(`surasura_door_queue_${H.library}_${H.lang} `) || k.startsWith(`surasura_door_queue_words_${H.lang} `) || /^surasura_journey_view/.test(k)), STORE.map(([, k]) => k).join(" "));
       const pq = big.find((i) => i !== E && !page.ep(i).pre.on && page.canPre(i));
       if (pq != null) { J.prestudied(pq, "press"); await settle(); ok("a pre-studied press: on at once, waiting ⧗", page.ep(pq).pre.on && page.ep(pq).pre.wait === "queued"); }
       const sentences = J.SET.sentences;

@@ -66,6 +66,7 @@ NOT_READ = "Surasura couldn't read that."
 NOT_SAVED = "Surasura couldn't keep that ask ({}). Nothing was made."
 NOT_KEPT = "Surasura couldn't keep that sentence ({})."
 HAS_CARD = "「{}」 has its card already: ⇄ gives it this sentence."      # (made since the page's list; PROVISIONAL words)
+TWICE = "「{}」: that press came before, and its ask is over."    # (the page sent it twice: never a second card)
 OLDER = "You chose another sentence for 「{}」 since: that one is kept."
 
 
@@ -316,12 +317,15 @@ def _asked(lang, word, line_id, picked, journey, page_line=None, at=None):
     pending mark. `at`: when it was pressed (`_not_older`)."""
     from app import anki_sync, door
     from app.connect import ledger as ledger_mod, sentences, swap
+    from app.services import journey_door
     try:
         with ledger_mod.Ledger() as ledger:
             swap.ensure(ledger)
             _not_older(swap, ledger, lang, word, at)
             line = _own_text(swap, line_id, picked)
             open_ = swap.open_ask_of(ledger, lang, word)
+            if open_ is None and at is not None and at == swap.pressed_at(ledger, lang, word):
+                raise door.RouteError(TWICE.format(word), journey_door.STALE)
             if open_ is not None:
                 _not_its_own(swap, sentences, ledger, open_["old_note"], picked[1])
                 got = swap.move_ask(ledger, lang, word, line_id, line, page_line, at,

@@ -42,6 +42,7 @@ ENV = "SURASURA_DOOR"           # "1" on, "0" off for one run (a test of the pag
 LANGS = ("ja", "zh")
 NOT_YET = "not_yet"             # a route whose owner isn't built yet: the page hides its control
 STALE = "stale"                 # a waiting press older than its record's last change: skipped
+LATE_MS = 24 * 60 * 60 * 1000   # a press that waited longer is late (the page's LATE_MS too): some do less then
 CLOSED = "closed"               # Surasura is quitting: the page keeps the press in its queue
 
 # The routes (SPEC §3.3; names frozen): route -> (the owner's module, its function `fn(body, app) -> dict`)
@@ -108,6 +109,11 @@ def stale(at, changed_ns):
     if not _ms_time(at) or changed_ns is None:
         return False
     return changed_ns // 1_000_000 > at             # (whole ms: exact for an int or a float `at`)
+
+
+def late(at):
+    """True for a press made more than a day ago (`at`, ms since the epoch); one with no time is never late here."""
+    return _ms_time(at) and time.time() * 1000 - at > LATE_MS
 
 
 def _ms_time(value):
@@ -182,8 +188,8 @@ def _built(spec, app):
 
 
 def hello(body, app):
-    """Once, after the page's first word is drawn: the door's version, the window's language, the page's library (the
-    store's key for that language's data folder: the page sends its queue only to its own library, D31), the newest
+    """Once, after the page's first word is drawn: the door's version, the window's language, the page's library (its
+    name, as the render wrote it in the page's head: the page sends only to its own library, D31), the newest
     render's stamp, and the routes that are built (the page hides the others)."""
     from app import door
     lang = _lang(body)
@@ -209,10 +215,10 @@ def _shown(name, app):
 
 
 def library_id(lang):
-    """The library store's key for `lang`'s data folder (`library_store.library_key`), or None when it can't be told."""
+    """The name of `lang`'s library (`library_store.library_name`), or None when it can't be told."""
     try:
         from app import library_store, path_utils
-        return library_store.library_key(path_utils.get_data_path(lang))
+        return library_store.library_name(lang, path_utils.get_data_path(lang))
     except Exception:
         return None
 

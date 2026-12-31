@@ -43,6 +43,7 @@ import threading
 import time
 import unicodedata
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from app import anki_sync
 from app.services import word_lists
@@ -473,7 +474,8 @@ def door_route(body, app):
     `unless_known: true` (the page's carry-over of the old page's ignores, J-FIX 2; off by default, so a press is as
     before): a mark whose word is known by any source now (this module's Known, or an Anki card's entry the page's
     `state` never sees) is skipped and listed in `skipped` (as sent), never written: an old ignore never undoes what
-    the learner knows; `done` counts only the words written."""
+    the learner knows. So is one with a dated choice since: turned Still learning, or changed by this Surasura (an old
+    ignore is older than either). `done` counts only the words written."""
     from app import door
     from app.services import journey_door
     language, sent, unless_known = body.get("lang"), body.get("marks"), body.get("unless_known")
@@ -487,16 +489,20 @@ def door_route(body, app):
                 or m.get("was") not in ("known", "ignore", "", None)):
             raise door.RouteError(DOOR_UNREAD, "refused")
     pairs, stale, skipped, now = [], [], [], None
-    known = _known_now(language) if unless_known else ()
-    if known is None:                               # fails closed: an unchecked carry could Ignore a known word
+    kept = _known_now(language, turned=True) if unless_known else ()
+    if kept is None:                                # fails closed: an unchecked carry could Ignore a known word
         raise door.RouteError("Surasura couldn't read your known words just now: nothing was changed.", "failed")
+    if unless_known:
+        kept |= changed_here(language)
     for m in sent:
-        if _norm(m["word"]) in known:
+        if _norm(m["word"]) in kept:
             skipped.append(m["word"])
             continue
         if m.get("at") is not None:
             if now is None:
-                now = (marks(language), _door_times(language))
+                file, times = anki_sync.KnownFile(language), _door_times(language)
+                newer = any(journey_door.stale(x.get("at"), times["known"]) for x in sent)   # (not written since any
+                now = (marks(language, file), times, _known_times(language, file) if newer else {})   # press: nothing newer)
             if _door_stale(language, m, *now):
                 stale.append(m["word"])
                 continue
@@ -511,14 +517,15 @@ def door_route(body, app):
     return {"done": len(result.done), "undo_id": undo_id, "stale": stale, **more}
 
 
-def _known_now(language):
-    """Every word known now, by any source (KnownWord.json's known entries, as `apply` keys them); None for a file that
-    can't be read (none at all: an empty set)."""
+def _known_now(language, turned=False):
+    """Every word known now, by any source (KnownWord.json's known entries, as `apply` keys them), with `turned` those
+    turned Still learning too; None for a file that can't be read (none at all: an empty set)."""
     try:
         _data, words = anki_sync._read_known_file(language)
     except anki_sync._KnownFileError:
         return None
-    return anki_sync._known_keys([e for e in words or () if isinstance(e, dict)])
+    words = [e for e in words or () if isinstance(e, dict)]
+    return anki_sync._known_keys(words) | ({_norm(e.get("dictForm")) for e in words if _turned(e)} if turned else set())
 
 
 def door_undo(body, app):
@@ -560,14 +567,41 @@ def _door_times(language):
     return times
 
 
-def _door_stale(language, m, current, times):
+def _known_times(language, known):
+    """{word: (since when it is known, when it was turned not known)}, ns, None each when it isn't or has no date: the
+    dates its KnownWord.json entries keep (Anki's too), so a change made before this start is seen as well."""
+    try:
+        _data, words = known.read()
+    except anki_sync._KnownFileError:
+        return {}
+    out = {}
+    for e in words or ():
+        if not isinstance(e, dict):
+            continue
+        since, turned = out.get(_norm(e.get("dictForm")), (None, None))
+        if _turned(e):
+            ms = e[NOT_KNOWN].get("ms")
+            turned = max(turned or 0, int(ms) * 1_000_000) if isinstance(ms, (int, float)) else turned
+        elif anki_sync._is_known(e):
+            try:
+                ns = int(datetime.fromisoformat(e["created"]).timestamp()) * 1_000_000_000
+                since = max(since or 0, ns)
+            except (KeyError, TypeError, ValueError, OSError, OverflowError):
+                pass                                # (another program's date, or none)
+        out[_norm(e.get("dictForm"))] = (since, turned)
+    return out
+
+
+def _door_stale(language, m, current, times, known):
     """A waiting mark whose word changed after its press: changed by this Surasura since (`_CHANGED`: even back to what
-    the page showed), or its mark now isn't the one the page showed (`was`) and the file that could have changed it
+    the page showed), known since for a mark that isn't Known, turned not known since (Still learning) (`known`:
+    `_known_times`), or its mark now isn't the one the page showed (`was`) and the file that could have changed it
     was written after `at` (the word's file for a mark it has now; either file for one it lost)."""
     from app.services import journey_door
     with _CHANGED_LOCK:
         here = _CHANGED.get(language, {}).get(_norm(m["word"]))
-    if journey_door.stale(m.get("at"), here):
+    since, turned = known.get(_norm(m["word"]), (None, None))
+    if any(journey_door.stale(m.get("at"), t) for t in (here, turned, None if m.get("mark") == "known" else since)):
         return True
     now = current.get(m["word"].strip(), "")
     if now == (m.get("was") or ""):

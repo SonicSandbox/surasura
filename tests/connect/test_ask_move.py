@@ -11,6 +11,8 @@ transaction of the ledger's write; Connect alone touches its own jobs. What each
 What a wrong answer costs: a card from a sentence the learner moved away from, or two cards for one word. Real Japanese
 and Chinese lines (tests/Test Resources); the ledger, the library store and the door are real; Anki is Kantan-SL's fake.
 """
+import time
+
 import pytest
 
 from app import cues, door
@@ -187,6 +189,28 @@ def test_a_press_while_the_card_is_being_made_finishes_it_then_swaps_that_same_c
     assert (made["state"], made["new_note"], made["next_line"]) == (swap.MADE, 950, None)
     assert (after["by"], after["old_note"], after["line_id"]) == (swap.BY_JOURNEY, 950, second)
     assert [(m[0], m[1]) for m in _marks(lang)] == [(first, "made"), (second, "pending")]
+
+
+@LANGS
+@pytest.mark.parametrize("route", ["card/make", "swap/queue"])
+def test_a_press_the_page_sends_twice_makes_no_second_card(ledger, lang, route):
+    # why: a page shut before Surasura's answer keeps its press and sends it again at the next opening
+    word, _old, other = CASES[lang]
+    line = _line(lang, _library(lang), other)[0]
+    body = {"lang": lang, "word": word, "line_id": line, "at": int(time.time() * 1000) - 60_000}
+    send = journey_door.routes(journey_door.App())[route]
+    first = send(dict(body))
+    assert send(dict(body))["already"] and len(_asks(ledger)) == 1              # still asked
+    _look(ledger, lang)
+    assert send(dict(body))["already"] and len(_asks(ledger)) == 1              # Connect has its job
+    _make_the_job(ledger, _row(ledger, first["id"]), note=950)
+    _look(ledger, lang, _with_card(lang, 950, word))
+    assert _row(ledger, first["id"])["state"] == swap.MADE
+    with pytest.raises(door.RouteError) as e:                                   # its card is made
+        send(dict(body))
+    assert e.value.kind == journey_door.STALE and len(_asks(ledger)) == 1
+    again = send(dict(body, at=int(time.time() * 1000)))                        # a new press is a new ask, as ever
+    assert not again["already"] and len(_asks(ledger)) == 2
 
 
 def _with_card(lang, note, word):

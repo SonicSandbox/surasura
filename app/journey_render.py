@@ -2040,9 +2040,12 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
     memo.save()
     if own_memo is not None:
         own_memo.save()
-    if not out.head.get("library"):
-        from app import library_store           # the store's own key (the scrub knows it as the install's)
-        from app.path_utils import get_data_path
+    from app import library_store
+    from app.path_utils import get_data_path
+    # `library` (the store's epoch) only names what the page keeps in the browser: never changed, or what waits there is
+    # lost. Which library this is: `store`, the name the door's `hello` answers too
+    out.head["store"] = library_store.library_name(language, get_data_path(language)) or ""
+    if not out.head.get("library"):             # the store's own key (the scrub knows it as the install's)
         out.head["library"] = library_store.library_key(get_data_path(language))
     return out
 

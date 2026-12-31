@@ -123,9 +123,11 @@ class _Socket:
 
 
 class Edge:
-    """A headless Edge with one page, driven by `call` / `evaluate`."""
+    """A headless Edge with one page, driven by `call` / `evaluate`. `learners`: a file page is as a learner's browser
+    has it (its Origin `null`, the one the journey's door answers)."""
 
-    def __init__(self, width=1280, height=800, scale=1.0):
+    def __init__(self, width=1280, height=800, scale=1.0, learners=False):
+        self.learners = learners
         refused = lock_refusal()
         if refused:
             raise RuntimeError(refused)
@@ -146,7 +148,8 @@ class Edge:
             [self.path, "--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + self.profile,
              f"--window-size={width},{height}", f"--force-device-scale-factor={scale}", "--no-first-run",
              "--disable-extensions", "--disable-background-networking", "--disable-component-update", "--disable-sync",
-             "--enable-precise-memory-info", "--js-flags=--expose-gc", "--allow-file-access-from-files", "about:blank"],
+             "--enable-precise-memory-info", "--js-flags=--expose-gc",
+             *(() if self.learners else ("--allow-file-access-from-files",)), "about:blank"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def _port(self, end):
@@ -262,6 +265,23 @@ class Edge:
             elif m.get("method") == "Runtime.consoleAPICalled" and m["params"].get("type") == "error":
                 out.append(" ".join(str(a.get("value", a.get("description", ""))) for a in m["params"]["args"]))
         return out
+
+    def tab(self, url, until="window.__J && window.__J.TIMES.firstWord"):
+        """`url` in a second tab of the same browser -> an Edge driving that tab alone (`leave` shuts it)."""
+        target = self.call("Target.createTarget", url=url)["targetId"]
+        other = Edge.__new__(Edge)
+        other.learners, other.proc, other.profile, other.target, other.first = self.learners, None, "", target, self
+        port = self._port(time.monotonic() + START_WAIT_S)
+        other.ws, other.n, other.events = _Socket(f"ws://127.0.0.1:{port}/devtools/page/{target}"), 0, []
+        other.call("Page.enable"), other.call("Runtime.enable")
+        if not other.open_wait(until):
+            raise RuntimeError(f"the second tab never came to {until}")
+        return other
+
+    def leave(self):
+        """The tab shut as a learner shuts it (`tab`'s)."""
+        self.first.call("Target.closeTarget", targetId=self.target)
+        self.ws.close()
 
     def screenshot(self, path):
         data = self.call("Page.captureScreenshot", format="png")["data"]

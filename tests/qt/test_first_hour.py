@@ -296,3 +296,18 @@ def test_the_covers_switch_names_each_server_a_picture_comes_from():
     assert covers_online.BILIBILI_IMAGES, "a bilibili.com video's picture is asked from there"
     for line in (S.COVERS_LINE, settings_strings.ROWS["covers_download"][1]):
         assert all(name in line for name in ("AniList", "YouTube", "bilibili.com", "Bilibili")) and "Nothing else." in line
+
+
+# --- 10: *Import a list* names what this language has --------------------------------------------------------------- #
+def test_import_a_list_names_only_the_doors_this_language_has(make):
+    """Chinese has no Jiten import, and the choice named it. Both ways of changing the language."""
+    from PyQt6.QtWidgets import QPushButton
+    wiz, *_ = make(api=HeldApi(), data={"target_language": "zh"})
+    page = wiz.by_id["known"]
+    choice = next(c for c in page.channel.findChildren(type(page.anki)) if c.key == "import")
+    for language, jiten in (("zh", False), ("ja", True), ("zh", False)):
+        if wiz.language != language:
+            wiz._language_changed(language)
+        assert (wiz.door("jiten") is not None) is jiten
+        assert ("Jiten" in choice.line) is jiten and ("Jiten" in choice.toolTip()) is jiten
+        assert "Migaku" in choice.line and "a file" in choice.line

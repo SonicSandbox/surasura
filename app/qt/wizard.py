@@ -1358,7 +1358,8 @@ class KnownPage(_Page):
         self.channel = Channel(S.KNOWN_HOW_NAME, self)
         self.anki = self.channel.add(Choice("anki", S.FROM_ANKI, S.FROM_ANKI_TIP, self.channel, line=S.CHECKING,
                                             dot="off"))
-        self.channel.add(Choice("import", S.IMPORT_LIST, S.IMPORT_LIST_TIP, self.channel, line=S.IMPORT_LIST_LINE))
+        self.imports = self.channel.add(Choice("import", S.IMPORT_LIST, S.IMPORT_LIST_TIP[wiz.language], self.channel,
+                                               line=S.IMPORT_LIST_LINE[wiz.language]))
         if wiz.upgrading:                                 # known words came over: nothing more is the third way
             self.channel.add(Choice("fresh", S.KEEP_CAME_OVER, S.KEEP_CAME_OVER_TIP, self.channel,
                                     line=S.KEEP_CAME_OVER_LINE))
@@ -1445,6 +1446,9 @@ class KnownPage(_Page):
         else:
             self.anki.set_parts(line=look.get("say") or closed_words(look)[2], recommended=False, dot="off")
             _say_closed(self.closed_line, self.closed_steps, look, self.closed_part.watch)
+        self.imports.set_parts(line=S.IMPORT_LIST_LINE[self.wiz.language])      # (only the doors this language has)
+        if self.imports.toolTip() != S.IMPORT_LIST_TIP[self.wiz.language]:
+            self.imports.setToolTip(S.IMPORT_LIST_TIP[self.wiz.language])
         how = self._effective()
         self.channel.choose(how)
         self.sentence.set_language(self.wiz.language)

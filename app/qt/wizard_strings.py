@@ -79,8 +79,9 @@ FROM_ANKI = "From Anki"
 FROM_ANKI_OPEN = "Anki is open · stays in sync"
 FROM_ANKI_TIP = "Read known words from your studied Anki decks.\n• Anki is never changed."
 IMPORT_LIST = "Import a list"
-IMPORT_LIST_LINE = "Migaku · Jiten · a file"
-IMPORT_LIST_TIP = "Bring in known words from Migaku, Jiten or an Anki deck file."
+IMPORT_LIST_LINE = {"ja": "Migaku · Jiten · a file", "zh": "Migaku · a file"}      # Jiten is Japanese only
+IMPORT_LIST_TIP = {"ja": "Bring in known words from Migaku, Jiten or an Anki deck file.",
+                   "zh": "Bring in known words from Migaku or an Anki deck file."}
 START_FRESH = "Start fresh"
 START_FRESH_LINE = "Nothing to bring in"
 START_FRESH_TIP = "Start with no known words. Surasura learns them as you go."

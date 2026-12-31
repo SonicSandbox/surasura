@@ -249,6 +249,117 @@ def test_a_close_that_waits_on_a_batch_gives_way_to_a_new_start(pc, monkeypatch)
     assert _lock_free() and pc.first() == "installed"
 
 
+# --- closed and opened again at once: a start meets the swap a close (or a start) handed over -------------------- #
+class Waiting:
+    """A swapper that runs beside the starts, as Windows shows it: alive until it ends, then its real run's result."""
+
+    def __init__(self, pc, monkeypatch):
+        self.pc, self.alive, self.looks = pc, True, 0
+        monkeypatch.setattr(updater, "_processes_in", lambda folder: (
+            {4321: os.path.join(folder, "updater.exe")} if self.alive and folder == updater.swapper_dir() else {}))
+
+    def blocked(self, moving=False):
+        """It ends as it does with Surasura open again: seen before the first move, or (`moving`) met by the moves."""
+        if moving:
+            real = updater_helper._move
+
+            def held(_names, _src, _dst, _moves, _sleep):
+                raise PermissionError(13, "in use")
+            updater_helper._move = held
+            try:
+                self.pc.swap()
+            finally:
+                updater_helper._move = real
+        else:
+            self.pc.swap(running=[99])
+        self.alive = False
+
+    def ends_after(self, looks, **kw):
+        """-> a `sleep` during which it ends."""
+        def sleep(_s):
+            self.looks += 1
+            if self.looks == looks:
+                self.blocked(**kw)
+        return sleep
+
+
+def _closed_with_a_swap(pc):
+    svc = pc.start()
+    svc._stage_for_close(svc._feed_preview())
+    assert svc.install_on_close(wait=0, poll=0) == "installed" and pc.launched[-1]["window"] is False
+    pc.end(svc)
+
+
+def _untouched(pc):
+    """The preview is no failure: nothing recorded, nothing on the *Needs you* list, still one that goes in by itself."""
+    return updater.failed_version() == "" and pc.start()._feed_preview() is not None
+
+
+@pytest.mark.parametrize("moving", [False, True])
+def test_opened_again_while_the_closes_swap_waits_that_start_puts_the_preview_in(pc, monkeypatch, moving):
+    _closed_with_a_swap(pc)
+    swapper = Waiting(pc, monkeypatch)
+    svc = pc.start()
+    assert pc.first(svc, sleep=swapper.ends_after(3, moving=moving)) == "installed"
+    assert pc.launched[-1]["window"] is True and pc.copied == [kit.NEW] and _untouched(pc)
+    pc.end(svc)
+    assert pc.swap().result["status"] == "success"
+
+
+@pytest.mark.parametrize("ended", ["still waiting", "already"])
+def test_a_start_that_opens_this_version_over_a_waiting_swap_never_marks_the_preview_failed(pc, monkeypatch, ended):
+    """A start with words of its own, or *Not now*: the window is open in the old version, its update thread runs."""
+    _closed_with_a_swap(pc)
+    swapper = Waiting(pc, monkeypatch)
+    if ended == "already":
+        swapper.blocked()
+    svc = pc.start()
+    monkeypatch.setattr(U.time, "sleep", swapper.ends_after(2))
+    assert svc.reconcile() == "none" and not os.path.exists(updater.marker_path())
+    assert _untouched(pc) and not svc.state().needs_you
+    assert svc._stage_for_close(svc._feed_preview()) and pc.copied == [kit.NEW]       # and goes in at its close
+    assert svc.install_on_close(wait=0, poll=0) == "installed"
+
+
+def test_a_start_over_a_starts_own_swap_leaves_and_surasura_opens_in_the_new_version(pc, monkeypatch):
+    svc = pc.start()
+    assert pc.first(svc) == "installed"
+    pc.end(svc)
+    swapper = Waiting(pc, monkeypatch)
+    assert pc.start().steps_aside()
+    monkeypatch.setattr(updater.os, "getppid", lambda: 4321)          # the old version its swapper opens again
+    assert not pc.start().steps_aside()                               # stays: nobody else would open Surasura
+    assert pc.start().preview_for_start() is None
+    monkeypatch.setattr(updater.os, "getppid", lambda: 1)
+    swapper.alive = False
+    assert not pc.start().steps_aside()                               # nor for a swapper that is gone
+
+
+def test_a_swapper_that_never_ends_keeps_nobody_out(pc, monkeypatch):
+    svc = pc.start()
+    assert pc.first(svc) == "installed"
+    pc.end(svc)
+    Waiting(pc, monkeypatch)
+    old = os.path.getmtime(updater.marker_path()) - 3600
+    os.utime(updater.marker_path(), (old, old))
+    assert not pc.start().steps_aside() and pc.start().preview_for_start() is None
+
+
+def test_a_swap_that_really_failed_is_still_a_failure(pc, monkeypatch):
+    """The new version that doesn't start is recorded, whoever is open meanwhile: never tried in place again."""
+    _closed_with_a_swap(pc)
+    pc.swap(version="3.0.0")
+    svc = pc.start()
+    assert svc.reconcile() == "failed" and updater.failed_version() == kit.NEW
+
+
+def test_not_now_while_the_closes_swap_still_waits_opens_this_version(pc, monkeypatch):
+    _closed_with_a_swap(pc)
+    Waiting(pc, monkeypatch)
+    assert pc.first(stop=lambda: "not now") == "stopped" and len(pc.launched) == 1
+    assert _lock_free() and updater.start_tried() == ("", "")
+
+
 # --- seen, and said ------------------------------------------------------------------------------------------------- #
 def test_a_feed_that_becomes_whole_after_the_start_is_copied_in_that_session(pc, monkeypatch):
     data = pc.part().read_bytes()

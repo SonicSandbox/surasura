@@ -3,7 +3,7 @@
 `goes_in(app, settings, asked) -> (went, line)` is called by `shell.main()` after the start gate and before the library
 opens. No preview to put in (every PC without a preview feed; most starts of one with it): at once, no window. Else a
 small window — *Getting Preview .27…*, a hairline, *Not now* — while `UpdateService.install_at_start` works on a thread.
-`went`: the swapper is armed, this process ends now and Surasura opens again in the new version. Else `line` is what the
+`went`: the swapper is armed (by this start, or by one a moment before it: `steps_aside`), this process ends now and Surasura opens again in the new version. Else `line` is what the
 window says in its bar once it is open (why it didn't go in), or "" (nothing to do, or *Not now*). `asked()`: another
 start handed this one words meanwhile (Piyo's *Send report*): this version opens for them, never lost in the swap."""
 import os
@@ -102,6 +102,8 @@ def goes_in(app, settings=None, asked=None):
     from app.services import updates
     from app.services.jobs import JobRegistry
     svc = updates.UpdateService(settings or settings_service.SettingsService(), JobRegistry(), on_quit=lambda: None)
+    if svc.steps_aside():
+        return True, ""
     info = svc.preview_for_start()
     if info is None:
         return False, ""
@@ -137,7 +139,7 @@ def goes_in(app, settings=None, asked=None):
     if result == "installed":
         _KEPT.append(svc)
         return True, ""
-    if result == "stopped":
+    if result in ("stopped", "told"):
         return False, ""
     words = strings.PREVIEW_WAITS_NEXT if result == "busy" else strings.PREVIEW_NOT_IN
     return False, words.format(n=number(info.version), why=why)

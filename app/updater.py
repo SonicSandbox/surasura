@@ -205,6 +205,66 @@ def note_start_try(version, step):
         return False
 
 
+QUIET_WAIT = 10.0           # s a preview's swap waits for Surasura to be gone (the program that armed it is ending)
+QUIET_OLD = 180.0           # s after which a swapper still there has hung: nobody waits for it, nobody leaves for it
+# The swapper's words (updater_helper.apply_folder) for a swap that Surasura, open again, kept from happening
+STILL_RUNNING = "Surasura was still running"
+NOT_MOVED = "a file could not be moved"
+_BEGAN = time.time()        # this process, a moment after it began
+
+
+def arm_quietly(marker):
+    """PREVIEW-FIRST: a preview's swap handed over by a close or a start (`arm_and_launch`), known as such from now on:
+    written down first — opened again before it began, that version has not failed (`forget_blocked`)."""
+    _write_state(quiet_swap=marker.get("target_version"))
+    return arm_and_launch(dict(marker, app_pid=os.getpid(), quiet=True, wait_timeout=QUIET_WAIT))
+
+
+def quiet_swap():
+    """The marker of a preview's swap this version handed over that is still under way — its swapper runs, or the program
+    that armed it hasn't ended —, or {}. Never raises."""
+    m = _read_marker(marker_path())
+    if not m.get("quiet") or m.get("from_version") != __version__:
+        return {}
+    try:
+        if time.time() - os.path.getmtime(marker_path()) > QUIET_OLD:
+            return {}
+        if _processes_in(swapper_dir()):
+            return m
+        pid = m.get("app_pid")
+        return m if isinstance(pid, int) and pid != os.getpid() and pid in _processes_running(_install_images()) else {}
+    except Exception:
+        return {}
+
+
+def opened_by_swapper():
+    """Did a swapper start this process (the old version again, after a swap that failed)?"""
+    try:
+        return os.getppid() in _processes_in(swapper_dir())
+    except Exception:
+        return False
+
+
+def forget_blocked():
+    """The result of a preview's swap that changed nothing because Surasura was open again goes: no failure of that
+    version, tried again. Every other result stays for `consume_result`. -> True when it went. Never raises."""
+    try:
+        with open(result_path(), "r", encoding="utf-8") as f:
+            res = json.load(f)
+        if res.get("status") == "success" or not res.get("to") or res["to"] != _read_state().get("quiet_swap"):
+            return False
+        reason = str(res.get("reason") or "")
+        waited = res.get("touched") is False and reason.startswith(STILL_RUNNING)
+        met = reason.startswith(NOT_MOVED) and "could not be put back" not in reason and \
+            os.path.getmtime(result_path()) > _BEGAN          # (this process, open while it moved, held its files)
+        if not (waited or met):
+            return False
+        os.remove(result_path())
+        return True
+    except Exception:
+        return False
+
+
 def record_failed_version(version):
     """A version whose in-app update failed: never tried in place again (the loop-breaker). Written atomically to
     update_state.json — nothing automatic writes settings.json. -> True when written; never raises."""

@@ -108,6 +108,7 @@ CLOSE_POLL = 0.5
 START_WAIT = 60.0       # s its small window waits for Surasura's other programs (*Not now* ends it; Connect took 41-50 s to
                         # leave with Anki hung). Once a version: a later start puts it in only when nothing runs
 START_LOCK_WAIT = 5.0   # s for the update lock: a close still waiting lets it go once it sees this start
+SWAP_WAIT = 30.0        # s for a swap a close handed over a moment ago to end (it gives up by itself: `updater.QUIET_WAIT`)
 FEED_EVERY = 120.0      # s between two looks at the feed while the window is open (a list of its files, `feed_mark`)
 OFFLINE = ("Couldn't reach GitHub to download the update. Check your connection, then Try again — or download it from "
            "the releases page.")
@@ -275,6 +276,7 @@ class UpdateService:
     def reconcile(self):
         """The outcome of an update applied since the last run (the Tk `reconcile_update_result`): reads and clears its
         files, so a worker's call. -> "none" · "ok" · "failed"."""
+        self._let_swap_end(stop=self._looks_end.is_set)
         try:
             res = updater.consume_result()
         except Exception:
@@ -587,7 +589,27 @@ class UpdateService:
             snap = self._assign(self._state.state, keep=True)
         self._send(snap)
 
+    @staticmethod
+    def _let_swap_end(stop=None, wait=SWAP_WAIT, poll=CLOSE_POLL, clock=time.monotonic, sleep=None):
+        """(A worker's.) Closed and opened again at once: a preview's swap handed over before this start can't go on while
+        this process runs, and gives up by itself. Waited for, and its result, no failure, goes. -> "" once none runs, else
+        why it isn't waited for any longer (`stop()`'s words)."""
+        until = clock() + wait
+        while updater.quiet_swap():
+            why = stop() if stop is not None else ""
+            if why or clock() >= until:
+                return str(why or "the last close's swap hasn't ended")
+            (sleep or time.sleep)(poll)
+        if updater.forget_blocked():
+            path_utils.write_app_log("updates: 🔥 Surasura was opened again before the preview went in: tried again")
+        return ""
+
     # --- PREVIEW-FIRST: a new preview goes in at the start ------------------------------------------------------- #
+    def steps_aside(self):
+        """(A start, before anything opens.) A start's own swap is under way, its splash up: this start leaves, or the
+        swap would wait for it; Surasura opens in the new version — or in this one, by the swapper, should it fail."""
+        return bool(updater.quiet_swap().get("window")) and not updater.opened_by_swapper()
+
     def preview_for_start(self):
         """(Before the library opens; milliseconds.) The preview this start puts in first, or None: previews off, the
         feed not whole or not newer, the last swap's marker or result still there (its outcome is told first), or this
@@ -595,8 +617,11 @@ class UpdateService:
         try:
             if not self._previews_on() or getattr(self.settings, "unread", False) is True:
                 return None
-            if os.path.exists(updater.marker_path()) or os.path.exists(updater.result_path()):
-                return None                           # (the marker first: the swapper writes its result, then removes it)
+            if os.path.exists(updater.marker_path()):     # (first: the swapper writes its result, then removes it)
+                if updater.quiet_swap().get("window") is not False:
+                    return None                       # (else a close's, of a moment ago: `install_at_start` lets it end)
+            elif os.path.exists(updater.result_path()):
+                return None
             info = self._feed_preview()
             if info is None:
                 return None
@@ -640,6 +665,12 @@ class UpdateService:
                 lock = updater.take_update_lock()
             if lock is None:
                 return give_up("another Surasura update holds its lock", "locked"), said[-1]
+            why = self._let_swap_end(stop, poll=poll, clock=clock, sleep=sleep)
+            if why:
+                result = "stopped" if stop is not None and stop() else "locked"
+                return give_up(why, result), said[-1]
+            if os.path.exists(updater.marker_path()) or os.path.exists(updater.result_path()):
+                return give_up("the last close's swap failed: told once this version is open", "told"), said[-1]
             again = updater.start_tried() == (version, updater.START_WAITED)
             kept = updater.kept_marker().get("target_version") == version
             if not updater.note_start_try(version, updater.START_PUT_IN if kept else updater.START_COPY):
@@ -798,7 +829,7 @@ class UpdateService:
             except Exception as e:
                 print(f"Install note: {e}")
             try:
-                updater.arm_and_launch(dict(marker, app_pid=os.getpid()))
+                updater.arm_quietly(marker)
             except Exception as e:
                 updater.write_report("start updater", e, to_version=version)
                 return give_up(f"the updater couldn't start: {e}", "no updater")

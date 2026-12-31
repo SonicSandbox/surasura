@@ -389,6 +389,30 @@ def test_change_folders_lists_the_folders_read_now_and_hands_back_the_changes_wi
     assert wiz._gone and not [c for c in api.calls if c[0] == "read_folders"], "nothing read here"
 
 
+def test_sort_again_waits_for_a_folder_or_a_skip_still_being_checked(make, tmp_path):
+    """FIRST-HOUR: pressed during the check, *Sort again* handed its changes on without the folder just skipped."""
+    wiz_plain, shell, api, _settings, _m = make()
+    wiz_plain._close("later")
+    a = os.path.normpath(str(tmp_path / "Anime"))
+    extras = os.path.join(a, "Extras")
+    os.makedirs(extras)
+    shell.sources = ({"id": 7, "path": a, "on": True},)
+    gate, handed = threading.Event(), []
+    api.skip_refused = lambda _language, _path, _chosen=(): gate.wait(20) and None
+    wiz = W.SetupWizard(shell, parent=shell.centralWidget(), api=api, resort=handed.append)
+    shell.centralWidget().layout().addWidget(wiz)
+    wiz.pick_dialog = lambda _title, _start: extras
+    try:
+        QTest.mouseClick(wiz.page.btn_skip, Qt.MouseButton.LeftButton)
+        wiz.next()
+        assert handed == [] and not wiz._gone and wiz.page.refused_line.text() == WS.FOLDER_STILL_CHECKING
+    finally:
+        gate.set()
+    assert wait_until(lambda: wiz.page.skips == [extras])
+    wiz.next()
+    assert handed == [{"add": [], "stop": [], "skip": [extras]}]
+
+
 def test_change_folders_back_changes_nothing(make):
     wiz_plain, shell, api, _settings, _m = make()
     wiz_plain._close("later")

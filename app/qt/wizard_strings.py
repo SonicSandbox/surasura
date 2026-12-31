@@ -181,6 +181,7 @@ SKIP_FOLDER = "Skip a folder…"
 SKIP_FOLDER_TIP = ("Choose a folder inside one you picked to never read.\n• Nothing in it changes; Settings › Library "
                    "reads it again")
 SKIP_TITLE = "A folder Surasura never reads"
+FOLDER_STILL_CHECKING = "Still checking your folder: try again in a moment."      # (*Next* waits for it; PROVISIONAL)
 SKIPPED_ROW = "Skipped: {folder}"
 SKIP_REMOVE = "Read it after all"
 SKIP_REMOVE_NAME = "Read {folder} after all"

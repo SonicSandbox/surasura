@@ -3582,6 +3582,9 @@ class SetupWizard(QWidget):
         if page.next_skips():
             self.skip()                                    # Kantan-B1: Anki closed on *Card order*: nothing written
             return
+        if page.id == "shows" and (qpress.live(self, "wizard:pick") or qpress.live(self, "wizard:skip")):
+            page.refuse(S.FOLDER_STILL_CHECKING)          # a folder chosen or skipped, its check not back: going on
+            return                                        # now read a folder he said to skip (its answer takes this line)
         if self.resort is not None:
             self._resort_next()
             return
@@ -4251,6 +4254,7 @@ class SetupWizard(QWidget):
 
         def checked(why):
             if language != self.language:
+                page.refuse(None)                         # (the page is the other language's now: no wait said there)
                 return
             if why:
                 page.refuse(S.FOLDER_REFUSED.format(folder=path, why=why))
@@ -4278,6 +4282,7 @@ class SetupWizard(QWidget):
 
         def checked(why):
             if language != self.language:
+                page.refuse(None)
                 return
             if why:
                 page.refuse(S.FOLDER_REFUSED.format(folder=path, why=why))

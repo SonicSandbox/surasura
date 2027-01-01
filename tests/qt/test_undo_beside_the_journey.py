@@ -23,35 +23,45 @@ def _waited(language, word, at):
     return _call("words/mark", {"marks": [{"word": word, "mark": "ignore", "was": "known", "at": at}]}, language)
 
 
+def _later():
+    """The clock in ms, a millisecond on from every write before (a press is older or newer, never the same instant)."""
+    then = int(time.time() * 1000)
+    while int(time.time() * 1000) <= then + 1:
+        time.sleep(0.001)
+    return int(time.time() * 1000)
+
+
 @pytest.mark.parametrize("first", ["the mark", "the undo", "both at once"])
-def test_a_batch_undone_while_the_journeys_queue_marks_one_of_its_words(listed, first):  # noqa: F811
+def test_a_batch_undone_while_the_journeys_queue_marks_one_of_its_words(listed, first, monkeypatch):  # noqa: F811
     win, card, (row, _second), saved, language = listed
     a, b, c = BATCH[language]
     for _round in range(6 if first == "both at once" else 1):
         word_marks._CHANGED.clear()
         _open_on(win, row)
         _batch(win, card)
-        time.sleep(0.02)                                        # (the press is after the batch: another millisecond)
-        at, answer = int(time.time() * 1000), {}
+        at, answer = _later(), {}                               # (the press is after the batch)
         land = threading.Thread(target=lambda: answer.update(_waited(language, b, at)))
         if first == "the mark":
             land.start(), land.join(20)
             card.all_known.click()
         elif first == "the undo":
-            time.sleep(0.02)
+            _later()
             card.all_known.click()
             _settled(win)
             land.start(), land.join(20)
         else:                                                   # a sync holds the known words: both wait for it
             held, refused = anki_sync.hold_known_words(language, "a sync")
             assert refused is None
-            try:
-                card.all_known.click()
-                land.start()
-                time.sleep(0.3)
-                assert land.is_alive() and set(saved()[w] for w in (a, b, c)) == {"known"}
-            finally:
-                held.release()
+            asked, hold = [], anki_sync.hold_known_words
+            with monkeypatch.context() as m:
+                m.setattr(anki_sync, "hold_known_words", lambda *args, **kw: asked.append(args) or hold(*args, **kw))
+                try:
+                    card.all_known.click()
+                    land.start()
+                    assert wait_until(lambda: len(asked) == 2, 10)
+                    assert land.is_alive() and set(saved()[w] for w in (a, b, c)) == {"known"}
+                finally:
+                    held.release()
             land.join(20)
         _settled(win)
         assert wait_until(lambda: card.all_done is None, 5) and _fresh(card)

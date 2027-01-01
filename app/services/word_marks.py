@@ -57,7 +57,8 @@ VERB = "Marking words"
 UNDO_DEPTH = 40
 WORD_MAX = 64                       # a word longer than this is no word of a list
 
-_UNDO = {}                          # language -> [(undo id, [(word, before), …]), …]: each apply's words as they were
+_UNDO = {}                          # language -> [(undo id, [(word, before, as left, the write that marked it before)])]
+_WROTE = {}                         # language -> {word (`_norm`): the id of the write that changed it last}
 _UNDO_LOCK = threading.Lock()
 _IDS = itertools.count(1)
 
@@ -69,6 +70,7 @@ class Marked:
     busy: bool = False                             # another program held the known words' lock
     backups: list = field(default_factory=list)    # the dated copies this write made (the session's first)
     undo_id: "int | None" = None                   # this write on the undo stack (`undo(language, undo_id)`)
+    now: dict = field(default_factory=dict)        # {word: its mark now}, each word asked (no error: else as nothing was)
 
 
 def _norm(word):
@@ -116,15 +118,19 @@ def apply(language, marks, undoable=True, unknow=False, known=None, on_wait=None
         return result
     try:
         _apply_held(language, wanted, result, unknow, known)
+        if result.done and result.error is None:    # (the lock still held: the writes are numbered in their order)
+            with _UNDO_LOCK:
+                write, wrote = next(_IDS), _WROTE.setdefault(language, {})
+                words = [(word, before, result.now[word], wrote.get(_norm(word))) for word, before, _mark in result.done]
+                wrote.update((_norm(word), write) for word, *_was in words)
+                if undoable:
+                    result.undo_id = write
+                    stack = _UNDO.setdefault(language, [])
+                    stack.append((write, words))
+                    del stack[:-UNDO_DEPTH]
     finally:
         if held is not None:
             held.release()
-    if undoable and result.done and result.error is None:
-        with _UNDO_LOCK:
-            stack = _UNDO.setdefault(language, [])
-            result.undo_id = next(_IDS)
-            stack.append((result.undo_id, [(word, before) for word, before, _after in result.done]))
-            del stack[:-UNDO_DEPTH]
     if result.done and result.error is None:
         _door_changed(language, result.done)
     return result
@@ -132,21 +138,46 @@ def apply(language, marks, undoable=True, unknow=False, known=None, on_wait=None
 
 def undo(language, undo_id=None):
     """The write `undo_id` of `language` (else its last) put back — its words' marks as they were before it — and taken
-    off the stack (a review's finding: a batch's Undo after another mark must undo the batch, not that mark). -> a
-    `Marked`; nothing to undo (none, or that write is gone from the stack): an empty `done`. A refused or failed undo
-    stays on the stack (the next asks again)."""
-    with _UNDO_LOCK:
-        stack = _UNDO.get(language) or []
-        at = len(stack) - 1 if undo_id is None else next(
-            (i for i, (uid, _w) in enumerate(stack) if uid == undo_id), None)
-        entry = stack.pop(at) if at is not None and 0 <= at < len(stack) else None
+    off the stack (a review's finding: a batch's Undo after another mark must undo the batch, not that mark). Only the
+    words still that write's: one marked anew since stays as it is, even marked the same again (UNDO-MARKS: a batch's
+    Undo took out a newer Ignore). -> a `Marked`, `now` what each of its words is; nothing to undo (none, or that
+    write is gone from the stack): an empty `done`. A refused or failed undo stays where it was on the stack (the next
+    asks again)."""
+    result = Marked()
+    entry = _undoable(language, undo_id)
     if entry is None:
-        return Marked()
-    result = apply(language, list(reversed(entry[1])), undoable=False)
-    if result.error is not None:
+        return result
+    held, refused = anki_sync.hold_known_words(language, VERB)
+    if refused is not None:
+        result.error, result.busy = refused[0], True
+        return result
+    try:
+        entry = _undoable(language, entry[0])       # (asked again: another Undo of it may have held the lock)
+        if entry is None:
+            return result
         with _UNDO_LOCK:
-            _UNDO.setdefault(language, []).append(entry)
+            wrote = dict(_WROTE.get(language, ()))
+        mine = {word: (after, was) for word, _before, after, was in entry[1] if wrote.get(_norm(word)) == entry[0]}
+        _apply_held(language, [(word, before) for word, before, _after, _was in reversed(entry[1])], result,
+                    only={word: after for word, (after, _was) in mine.items()})
+        if result.error is None:
+            with _UNDO_LOCK:
+                _UNDO[language] = [e for e in _UNDO.get(language, ()) if e[0] != entry[0]]
+                for word, _before, _after in result.done:   # the word is the earlier write's again
+                    _WROTE[language][_norm(word)] = mine[word][1]
+    finally:
+        if held is not None:
+            held.release()
+    if result.done and result.error is None:
+        _door_changed(language, result.done)
     return result
+
+
+def _undoable(language, undo_id=None):
+    """The write `undo_id` on `language`'s undo stack (None: the last) -> (its id, its words), or None."""
+    with _UNDO_LOCK:
+        stack = _UNDO.get(language) or ()
+        return next((e for e in reversed(stack) if undo_id is None or e[0] == undo_id), None)
 
 
 def can_undo(language):
@@ -248,7 +279,9 @@ def left_out(language, since_ns=None):
 
 
 # --- the write, the lock held ------------------------------------------------------------------------------------ #
-def _apply_held(language, wanted, result, unknow=False, known=None):
+def _apply_held(language, wanted, result, unknow=False, known=None, only=None):
+    """`only` (`undo`'s): {word: the mark it must have now}; a word that has another, or isn't in it, is left as it
+    is."""
     try:
         data, words = _read_known(language, known)
     except anki_sync._KnownFileError as e:
@@ -286,6 +319,9 @@ def _apply_held(language, wanted, result, unknow=False, known=None):
     flip, unflip = set(), set()                     # keys whose other sources' entries turn not known / are put back
     for word, mark in last.items():
         before = state(word)
+        result.now[word] = before
+        if only is not None and (word not in only or only[word] != before):
+            continue
         if before == mark:
             continue
         key, term = _norm(word), word_lists._term(word, language)
@@ -318,6 +354,10 @@ def _apply_held(language, wanted, result, unknow=False, known=None):
                 add_ignore.append(word)
                 listed.add(term)
         result.done.append((word, before, mark))
+        result.now[word] = (                        # as the files read then, not always the mark asked (Known on a word
+            "known" if mark == "known" and not known_elsewhere else     # Anki knows writes no entry of ours)
+            "ignore" if term in listed else
+            "learning" if (key in flip or key in turned and key not in unflip) and key not in known_any else None)
     if not result.done:
         return
     known_changed = bool(add_known or drop_known or flip or unflip)

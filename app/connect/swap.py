@@ -604,10 +604,17 @@ TAKEN_BACK = "taken back"               # the page's Undo, before the card was m
 
 def open_ask_of(ledger, language, word):
     """The word's open ask that its card will come from -> its row, or None: the one Connect has a job for, else the
-    first asked, else one that waits. Found by the card's spelling too (Swap renamed it: 塊 -> 固まり)."""
-    rows = _rows(ledger, "language = ? AND (word = ? OR card_word = ?) AND state IN (?, ?, ?)",
-                 (language, word, word, ASKED, QUEUED, WAITS))
+    first asked, else one that waits. Found by the card's spelling too (Swap renamed it: 塊 -> 固まり). One taken back is
+    none (`_taken_back`)."""
+    rows = [r for r in _rows(ledger, "language = ? AND (word = ? OR card_word = ?) AND state IN (?, ?, ?)",
+                             (language, word, word, ASKED, QUEUED, WAITS)) if not _taken_back(r)]
     return min(rows, key=lambda r: ((QUEUED, ASKED, WAITS).index(r["state"]), r["id"]), default=None)
+
+
+def _taken_back(row):
+    """UNDO-ASK: an ask the learner took back whose job Connect hasn't let go yet (`take_back`'s note on it) is over: a
+    sentence chosen since is kept beside it and a press is a new ask, never written over the note."""
+    return bool(row.get("next_line")) and json.loads(row["next_line"])["line_id"] is None
 
 
 def send_again(language, need_id, path=None):
@@ -780,7 +787,8 @@ def asked_words(ledger, language):
 def _open_asks(ledger, language):
     """The asks from a line that hold their word from every job (no old card named: a new word's)."""
     return [r for r in _rows(ledger, "language = ? AND state IN (?, ?, ?) AND line_id IS NOT NULL AND old_note IS NULL",
-                             (language, ASKED, QUEUED, WAITS)) if r["state"] != WAITS or pressed(r)]
+                             (language, ASKED, QUEUED, WAITS))
+            if (r["state"] != WAITS or pressed(r)) and not _taken_back(r)]
 
 
 def has_card(ledger, language, word):
@@ -882,6 +890,12 @@ def take_next(ledger, job):
             #                                                                                 Connect ended)
             ledger.set_state(job["id"], ledger_mod.DROPPED, reason=MOVED_ON)
         return _take_line(ledger, rows[-1]["id"])
+
+
+def undone_before(ledger, job):
+    """UNDO-ASK: Connect, its batch just begun (from here on `take_back` refuses): did an Undo come since `take_next`?"""
+    ensure(ledger)
+    return any(_taken_back(r) for r in _rows(ledger, "job_id = ?", (job["id"],)))
 
 
 def _moved_since(ledger, row):

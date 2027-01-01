@@ -33,8 +33,8 @@ class Window:
     def __init__(self):
         self.followed = []
 
-    def mark_words(self, language, marks):
-        result = word_marks.apply(language, marks)
+    def mark_words(self, language, marks, known=None):
+        result = word_marks.apply(language, marks, known=known)
         if result.done:
             self.followed.append(language)
         return result

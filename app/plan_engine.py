@@ -869,10 +869,25 @@ def only_order(header, language, engine, run_stamp, signature_parts, epoch=None)
     """Whether `check` answers None — the plan is the library's in all but its order and its pins — for the plan whose
     header (`read_header`) this is. `check` reads nothing but the header on its way to None (a signature that moved,
     the one road to the plan's files, never ends in None), so the header alone answers it exactly (Sonic 2026-11-06,
-    A: the one question behind *no Generate after a plain move*). None (no readable header) is False."""
-    if not isinstance(header, dict):
+    A: the one question behind *no Generate after a plain move*). None (no readable header) is False. The small parts
+    first: one that isn't the plan's (a word marked known or ignored) is a no, before every file is sorted and hashed
+    for the same answer. A yes is `check`'s alone, on all it ever asked."""
+    if not isinstance(header, dict) or _small_part_moved(header, signature_parts):
         return False
     return check(Plan(header, [], [], [], [], None), language, engine, run_stamp, signature_parts, epoch) is None
+
+
+def _small_part_moved(header, parts):
+    """Whether a part of the run signature other than its files is surely not the one `header`'s plan was made with
+    (`order_free_parts`): then the whole order-free signature isn't either. False when it can't be told."""
+    kept = header.get("order_free_parts")
+    if not isinstance(kept, dict) or not isinstance(parts, dict):
+        return False
+    try:
+        now = plan_rules.part_digests(dict(parts, files=[]))
+    except Exception:
+        return False
+    return any(kept.get(name) != digest for name, digest in now.items() if name != "files")
 
 
 NUMBERS_EXACT = ("i+1",)          # stand-aside reasons whose *N new* the engine still follows exactly (`Engine`)

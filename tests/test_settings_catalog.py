@@ -870,7 +870,8 @@ def test_download_covers_is_a_connections_toggle_writing_only_its_key_and_remove
     assert catalog.FILLED_BY["remove_downloaded_covers"] == "app.qt.settings_live"
     assert "covers_download" not in catalog.NOT_SHOWN and "covers_download" not in catalog.FILLED_BY
     # what is sent (3.0.1; EZ-12's shorter line: the airing check asks AniList by the same name) — and nothing else
-    assert row.help == "Sends AniList a show's name or id, YouTube a video's id. Nothing else."
+    assert row.help == ("Sends AniList a show's name or id, YouTube a video's id; gets bilibili.com pictures from "
+                        "Bilibili's server. Nothing else.")
 
 
 def test_anki_miner_card_credits_zero_in_sonics_words_on_two_lines():

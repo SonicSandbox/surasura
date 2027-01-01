@@ -62,8 +62,8 @@ class FakeServices:
         self.heard = []
         self.closing = threading.Event()
 
-    def mark_words(self, language, marks):
-        result = word_marks.apply(language, marks)
+    def mark_words(self, language, marks, known=None):
+        result = word_marks.apply(language, marks, known=known)
         if result.done:
             self.heard.append(language)
         return result
@@ -365,10 +365,10 @@ def test_surasura_quitting_mid_call_answers_that_call_then_closes_the_rest(tmp_p
     services = FakeServices()
     real = services.mark_words
 
-    def slow_mark(language, marks):
+    def slow_mark(language, marks, known=None):
         entered.set()
         release.wait(5)
-        return real(language, marks)
+        return real(language, marks, known=known)
     services.mark_words = slow_mark
     d = door.start(journey_door.routes(_app(services)), str(tmp_path / "results"))
     answers = []

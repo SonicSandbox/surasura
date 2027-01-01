@@ -325,6 +325,14 @@ def test_a_library_inside_the_program_folder_is_refused_silently_too():
     assert "MsgBox(Problem" not in code.replace("SuppressibleMsgBox(Problem", "")   # a silent run never hangs on a box
 
 
+def test_the_library_page_says_the_folder_is_for_surasuras_own_copies_not_the_learners_shows():
+    """FIRST-HOUR: *books, subtitles … a folder that already exists is fine* read as *where are your shows?*; the folder
+    picked here is the one setup must then refuse as a source."""
+    code = "\n".join(_sections()["code"])
+    page = code[code.index("LibraryPage := CreateInputDirPage"):code.index("LibraryPage.Add(")]
+    assert "It is for Surasura''s own copies: you choose the folders your shows and books are in later, in Surasura." in page
+
+
 def test_a_folder_holding_a_program_is_never_the_library():
     """IK-1: a 2.x unzipped into <user folder>\\Surasura (Surasura.exe and _internal beside its library; Documents
     before 3.0.1) is exactly the page's default; 3.0 would then work on the 2.x copy in place, and an upgrade skips the

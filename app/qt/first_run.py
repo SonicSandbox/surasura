@@ -10,14 +10,14 @@ The wizard closes onto Current (opened again from Settings: back onto the tab it
 after *Skip* on its last page, or by *Finish later* (which keeps what was saved with *Next* and never writes
 `onboarding_completed`). The shell mounts it with one call in `start_duties`; while it is up the shell's `setup_held(True)` holds the quiet Generates (AD-8), `setup_held(False)` at
 its close asks again. `open_again(shell, page="cards")`: Settings' *Install Anki Miner…* — the wizard at its Anki Miner
-page (the one place the install route, its confirm and its checks live).
+page (the one place the install route, its confirm and its checks live). The wizard's own code (`app.qt.wizard`) is
+loaded only when it opens: a finished setup's start asks the rule alone (SOONER-START-2).
 """
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QObject, QSize, Qt
 
 from app.qt import applog
 from app.qt import press as qpress
-from app.qt import wizard as wizard_module
 
 ATTR = "_setup_wizard"                                  # the open wizard, on its main window
 OWN_MINIMUM, COVER_NEEDS = "_own_minimum", "_cover_needs"     # on the main window: its own minimum; each cover's need
@@ -100,8 +100,10 @@ def host(shell, api=None, miner=None):
     """The first run: the wizard over the window while setup isn't finished. -> the wizard, or None (never raises:
     a wizard that can't open leaves the window as it is, and says why in the log)."""
     try:
-        api = api if api is not None else wizard_module.services_api()
-        if not api.should_open(wizard_module.thaw(shell.services.settings.get())):
+        from app.services import settings as settings_service
+        if api is None:
+            from app.services import setup_wizard as api
+        if not api.should_open(settings_service.thaw(shell.services.settings.get())):
             return None
         return _open(shell, api, miner)
     except Exception as e:
@@ -122,9 +124,10 @@ def open_again(shell, api=None, miner=None, page=None, resort=None):
     except Exception as e:
         applog.log("wizard", f"the setup wizard didn't open again: {e}")
         return None
-    if page is not None and page in wizard_module.PAGES:
+    from app.qt import wizard
+    if page is not None and page in wizard.PAGES:
         try:
-            wiz._go(wizard_module.PAGES.index(page))
+            wiz._go(wizard.PAGES.index(page))
         except Exception as e:                            # the wizard is up: it stays, on the page it shows
             applog.log("wizard", f"the setup wizard's {page} page: {e}")
     return wiz
@@ -135,12 +138,13 @@ def _open(shell, api, miner, back="current", resort=None):
     if wiz is not None:
         wiz.raise_()
         return wiz if resort is None else None            # (setup up: *Change folders…* waits for it)
+    from app.qt import wizard
     area = shell.centralWidget()
     held = _hold(area)
     _say_held(shell, True)
     wiz = None
     try:
-        wiz = wizard_module.SetupWizard(shell, parent=area, api=api, miner=miner, resort=resort)
+        wiz = wizard.SetupWizard(shell, parent=area, api=api, miner=miner, resort=resort)
         wiz.setGeometry(area.rect())
         _Cover(wiz, area)
         wiz.finished.connect(lambda how, w=wiz: _closed(shell, w, held, how, back))

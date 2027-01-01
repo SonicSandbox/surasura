@@ -9,7 +9,11 @@ from app import ankiconnect_addon as _addon
 # --- the frame -------------------------------------------------------------------------------------------------------- #
 NAME = "Setting up Surasura"
 FINISH_LATER = "Finish later"
-FINISH_LATER_TIP = "Close setup, go to your list.\n• Resume: Settings → ▶ Carry on."
+# FIRST-HOUR (PROVISIONAL): a first setup comes back by itself at the next start (`setup_wizard.reopen_at`), never in
+# Settings' own walk; a finished one, or one brought over from Surasura 2 (shown once), doesn't come back
+FINISH_LATER_TIP = ("Close setup, go to your list.\n• It comes back the next time you open Surasura, after the last step "
+                    "you saved.")
+CLOSE_SETUP_TIP = "Close setup. What you saved stays.\n• The rest any time: Settings"
 BACK = "Back"
 BACK_TIP = "The step before. Your choices stay as you left them."
 SKIP = "Skip"
@@ -28,6 +32,8 @@ PUT_BACK_LINK_TIP = ("Bring back your library, settings and known words.\n• Su
 RESORT_BACK_TIP = "Back to Sort again or start over. Nothing is changed."
 GENERATE = "Generate"
 GENERATE_TIP = "Make your list from your shows now, then open it.\n• Enter"
+ADD_TITLE = "Add a title"                   # FIRST-HOUR (PROVISIONAL): the last page's, while the library is empty
+ADD_TITLE_TIP = "Your library is empty: go to Your shows and add one.\n• Enter\n• Skip ends setup"
 KEY_ENTER = "Enter"
 STEPS_NAME = "Setup steps"
 STEP_DONE_NAME = "{name}, done"
@@ -75,8 +81,9 @@ FROM_ANKI = "From Anki"
 FROM_ANKI_OPEN = "Anki is open · stays in sync"
 FROM_ANKI_TIP = "Read known words from your studied Anki decks.\n• Anki is never changed."
 IMPORT_LIST = "Import a list"
-IMPORT_LIST_LINE = "Migaku · Jiten · a file"
-IMPORT_LIST_TIP = "Bring in known words from Migaku, Jiten or an Anki deck file."
+IMPORT_LIST_LINE = {"ja": "Migaku · Jiten · a file", "zh": "Migaku · a file"}      # Jiten is Japanese only
+IMPORT_LIST_TIP = {"ja": "Bring in known words from Migaku, Jiten or an Anki deck file.",
+                   "zh": "Bring in known words from Migaku or an Anki deck file."}
 START_FRESH = "Start fresh"
 START_FRESH_LINE = "Nothing to bring in"
 START_FRESH_TIP = "Start with no known words. Surasura learns them as you go."
@@ -115,8 +122,9 @@ ROW_LINE = "{count} · {folder}"
 ROW_LINE_OURS = "{count} · copied into Surasura"          # a copy in its own data folder: never HighPriority (Hon-SM)
 ROWS_MORE = "and {n:,} more"
 COVERS = "Show covers"
-COVERS_LINE = ("Sends each show's AniList id or name to AniList, and a video's id to YouTube. Near a show's last "
-               "episode, also asks AniList whether it is still airing, so it isn't finished early. Nothing else.")
+COVERS_LINE = ("Sends each show's AniList id or name to AniList, and a video's id to YouTube; gets a bilibili.com "
+               "video's picture from Bilibili's picture server. Near a show's last episode, also asks AniList whether "
+               "it is still airing, so it isn't finished early. Nothing else.")
 COVERS_TIP = "Covers found by show name; checks if it still airs.\n• Turn it off any time: Settings"
 COVERS_PICTURE_NAME = "A plain tile becomes the show's cover"
 UPGRADE_SHOWS_LINE = ("Your known words and settings came over from Surasura 2. "
@@ -181,6 +189,7 @@ SKIP_FOLDER = "Skip a folder…"
 SKIP_FOLDER_TIP = ("Choose a folder inside one you picked to never read.\n• Nothing in it changes; Settings › Library "
                    "reads it again")
 SKIP_TITLE = "A folder Surasura never reads"
+FOLDER_STILL_CHECKING = "Still checking your folder: try again in a moment."      # (*Next* waits for it; PROVISIONAL)
 SKIPPED_ROW = "Skipped: {folder}"
 SKIP_REMOVE = "Read it after all"
 SKIP_REMOVE_NAME = "Read {folder} after all"
@@ -189,6 +198,12 @@ READING = "Found {episodes} in {shows}…"
 # a7 (DIAGNOSIS 2), Mado-O: the first read lands in New arrivals for the sort screen: said where it happens
 READ_DONE = "Found {episodes} in {shows}: any not sorted wait in New arrivals."
 READ_STOPPED = "Stopped: {episodes} in {shows} came in, kept for you to sort."
+# FIRST-HOUR (PROVISIONAL): a read that took nothing in, with the reason where the look knows it (`wizard.read_line`;
+# a short text's is the window's own tail, `strings.sources_short`)
+NOTHING_CAME = "Nothing came in"
+NOTHING_NEW = "Nothing new: everything there is in your library already."
+NOTHING_THERE = "Nothing came in: there is nothing Surasura reads there."
+NOTHING_YET = "Nothing came in yet: the files there are still being saved, or in use."
 READ_UNREACHABLE = "{folder} isn't reachable: nothing was read from it."
 READ_FAILED = "{folder} couldn't be read: {why}"
 READ_BUSY = "Surasura is already reading your folders: try again in a moment."

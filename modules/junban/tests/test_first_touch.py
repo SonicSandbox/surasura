@@ -1670,3 +1670,17 @@ def test_m23_a_reorder_journals_the_frequency_field_it_writes_with_its_old_and_n
     filled = [line for line in first_touch.journal("ja") if line.get("kind") == "reorder" and line.get("fields")]
     assert filled, "the reorder wrote a field and journalled nothing"      # its tag line comes after, from undo.save
     assert filled[0]["fields"][str(FIRST_NOTE)]["Frequency"] == {"before": JPDB, "after": written}
+
+
+@pytest.mark.parametrize("lang, reading", [("ja", "図書館[としょかん]で 借[か]りた。"), ("zh", "我们[wǒmen] 明天[míngtiān]再来。")])
+def test_what_backfill_filled_in_a_note_is_told_by_the_journal_alone(lang, reading):
+    """An in-place swap's Undo asks it: a wrong yes writes over a reading the learner corrected."""
+    assert first_touch.filled(lang, 900, 0) == {}, "no journal yet"
+    change = {"SentenceFurigana": {"before": "", "after": reading}}
+    first_touch.note(lang, "backfill", "User 1", "Mining", fields={900: change, 9001: change})
+    first_touch.note(lang, "restore", "User 1", "Mining", fields={900: {"SentenceFurigana": {"before": "x", "after": "y"}}})
+    path = os.path.join(first_touch.folder(lang), first_touch.JOURNAL)
+    with open(path, "ab") as handle:
+        handle.write(b'{"kind": "backfill", "fields": {"900": \n["900"]\n')         # cut short by a crash; not a line
+    assert first_touch.filled(lang, 900, 0) == {"SentenceFurigana": {reading}}
+    assert first_touch.filled(lang, 90, 0) == {} and first_touch.filled(lang, 900, int(time.time() * 1000) + 60_000) == {}

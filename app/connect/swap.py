@@ -466,10 +466,9 @@ def book_line(steps, language, item_id, text):
     raises `runner.Wait`, as the line's every store read does."""
     from app.connect import library, runner
     with runner._held():
-        with steps._open(language) as store:
-            item = store.item(item_id)
-            if item is None or library.waits_for(item) != "books":
-                return None
+        item = runner.row_of(steps, language, item_id)
+        if item is None or library.waits_for(item) != "books":
+            return None
         path = steps.subtitle(language, {"id": 0, "item_id": item_id})
     try:
         line = _written(path, language, text) if path and os.path.isfile(path) else None
@@ -1023,9 +1022,8 @@ def online_line(steps, language, item_id, text):
     reader of its times (`cues.timeline`). Connect's job finds where the video says it (`online.heard_at`). A busy store
     raises `runner.Wait`."""
     from app import cues, settings_manager, zh_script
-    from app.connect import online
-    with steps._open(language) as store:
-        item = store.item(item_id)
+    from app.connect import online, runner
+    item = runner.row_of(steps, language, item_id)
     if not text or not online.is_online(item) or item["source_type"] in online.BROWSER_SITES:
         return None
     path = steps.subtitle(language, {"id": 0, "item_id": item_id})
@@ -1186,7 +1184,7 @@ def look(steps, ledger, language, store_id=None, anki=None, files=None):
             _finish(ledger, language, row, out, anki=anki)
         except Exception:
             log.warning("Swap: swap %s wasn't finished this look", row["id"], exc_info=True)
-    _put_back(anki, ledger, language)
+    _put_back(anki, ledger, language, out)
     state_of = None
     for entry in waiting:
         try:
@@ -1851,7 +1849,8 @@ def new_fields(info, rendered, mapping):
     """The old card's new sentence side (SCOPE § 1) from `render`'s note (`rendered` {Anki field: value}) -> {field:
     value}: the sentence, its audio and picture (render's; a field render left out is emptied — a book's line has no
     picture); the sentence furigana emptied (Backfill's ふりがな refills it; AJT's colours of the old line never stay
-    under a new sentence); the translation render's when it gives one, else the old one kept behind `MARK`; the source
+    under a new sentence — a blank one too, so what Backfill writes
+    there goes with its Undo); the translation render's when it gives one, else the old one kept behind `MARK`; the source
     field only while it holds what Anki Miner wrote (`MINER_SOURCE`), else a ヒント there kept behind `MARK`
     (Sonic's 54 a: never rewritten, never cleared). Never another field: the word's side, pitch, パターン / 例文,
     `Is*Card` (an allow-list)."""
@@ -1862,7 +1861,7 @@ def new_fields(info, rendered, mapping):
         if name and name in have:
             out[name] = str(rendered.get(name) or "")
     furigana = mapping.fields.get("sentence_furigana") or FURIGANA
-    if furigana in have and have[furigana]:
+    if furigana in have:
         out[furigana] = ""
     for name in {mapping.fields.get(r) for r in TRANSLATIONS} | {HINT}:
         if not name or name not in have:
@@ -1928,18 +1927,30 @@ def _first_in_place(ledger, row, info):
                                    (int(row["old_note"]), IN_PLACE, UNDONE, int(row["id"]))).fetchone()
 
 
+def _refills(language):
+    """`sentence_audio.undo_all`'s `refills`: the readings Backfill is known to have written since a swap, by the
+    first-touch journal (without the module: none known)."""
+    def find(note, since_ms):
+        try:
+            from modules.junban import first_touch
+        except ImportError:
+            return {}
+        return first_touch.filled(language, note, since_ms)
+    return find
+
+
 def written(anki, ledger, row):
     """Did the swap's job rewrite its card already, Connect ended before the batch was on record -> the note's id (only to
     be recorded: never written twice, never a second card), else None. The card still holds all the swap's own record
-    wrote (but its `loose` furigana, as Undo reads it): a sentence no outcome names yet, but no hand edit either."""
+    wrote (but its `loose` furigana: Backfill's, or the learner's own): a sentence no outcome names yet, but no hand edit
+    of it either."""
     from app.connect import sentence_audio
     rec = sentence_audio.record(ledger, row["wrote"]) if row.get("wrote") else None
     if rec is None or rec.get("state") != sentence_audio.DONE:
         return None
     note = int(row["old_note"])
     info = next((n for n in anki.notes([note]) or () if isinstance(n, dict) and n.get("noteId")), None)
-    value, have = (rec.get("notes") or {}).get(str(note)), _values(info or {})
-    return note if value and all(have.get(f) == v for f, v in value.items() if f not in (rec.get("loose") or ())) else None
+    return note if info and sentence_audio.holds_written(info, rec, note) else None
 
 
 def _unrecorded(ledger, language):
@@ -1950,20 +1961,58 @@ def _unrecorded(ledger, language):
             if not r.get("job_id") or not any(o.get("outcome") == "made" for o in ledger.outcomes(r["job_id"]))]
 
 
-def _put_back(anki, ledger, language):
+def _put_back(anki, ledger, language, out):
     """Each card a job left rewritten but never recorded (Connect ended in between, and the job never went on: its video
     gone, the ask moved or dropped) put back as it was, before its ask goes on — else the new sentence, which no outcome
-    names, reads as a hand edit (a second card) and no Undo knows it. A card changed by hand since stays. Anki closed or
+    names, reads as a hand edit (a second card) and no Undo knows it. A card whose reading was corrected by hand since is
+    never put back over it: the swap is made with that card (`_keep_written`). One changed otherwise stays. Anki closed or
     busy, or you reviewing: at a later look, and the ask waits for it (`wrote` stands until then)."""
     from app.connect import sentence_audio
     for row in _unrecorded(ledger, language) if anki is not None else ():
         try:
             writer = anki.field_writer() if hasattr(anki, "field_writer") else anki
-            if not sentence_audio.settle(writer, ledger, row["wrote"], verb=VERB):
-                sentence_audio.undo(writer, ledger, row["wrote"], verb=VERB)
-            _set(ledger, row["id"], wrote=None)
+            got = sentence_audio.settle(writer, ledger, row["wrote"], verb=VERB, refills=_refills(language))
+            if not got:
+                kept = sentence_audio.undo_all(writer, ledger, [row["wrote"]], verb=VERB,
+                                               refills=_refills(language))["kept"]
+                got = sentence_audio.NOT_APPLIED if sentence_audio.NOT_APPLIED in kept.values() else None
+            if got == sentence_audio.NOT_APPLIED:
+                continue                        # the card open in Anki's editor: at a later look
+            if written(anki, ledger, row) is None or not _keep_written(ledger, language, row, out):
+                _set(ledger, row["id"], wrote=None)
         except Exception:
             log.info("Swap: swap %s's card wasn't put back this look", row["id"], exc_info=True)
+
+
+def _keep_written(ledger, language, row, out):
+    """A rewritten card that stays as it is (its reading corrected by hand) put on record under the job that wrote it, so
+    its sentence is known as the swap's -> False when no such job is found. The ask is made with that card; one moved to
+    another line, or dropped, meanwhile goes on from it instead (that line in place, on the same card)."""
+    from app.connect import ledger as ledger_mod
+    from app.connect import sentence_audio
+    note = int(row["old_note"])
+    job = ledger.conn.execute(
+        "SELECT id, item_id FROM jobs WHERE language = ? AND kind = ? AND words = ? AND id NOT IN (SELECT job_id FROM "
+        "outcomes WHERE outcome = 'made') ORDER BY id = ? DESC, item_id IS ? DESC, id DESC LIMIT 1",
+        (language, ledger_mod.SWAP, json.dumps([[row["word"], row.get("reading") or ""]], ensure_ascii=False),
+         row.get("job_id") or 0, row.get("item_id"))).fetchone()
+    if job is None:
+        return False
+    value = sentence_audio.record(ledger, row["wrote"])["notes"][str(note)]
+    made = row["state"] in (ASKED, WAITS) and row.get("item_id") == job[1]
+    with ledger.transaction():
+        made = made and not _moved_since(ledger, row)
+        ledger.record_outcomes(job[0], max([b["attempt"] for b in ledger.batches(job[0])] or [1]), [
+            {"word": row["word"], "reading": row.get("reading") or "", "outcome": "made", "note_id": note,
+             "sentence": row["line"] if made else _sentence_of({"fields": value})}])
+        if made:
+            _update(ledger.conn, row["id"], state=MADE, why=None, new_note=note, job_id=job[0])
+        else:
+            _update(ledger.conn, row["id"], wrote=None)
+    if made:
+        _queue_made(language, row["ref"], note)
+        out["made"] += 1
+    return True
 
 
 def write_in_place(anki, ledger, row, rendered, mapping, keep_dir, learned=None, sentence=None):
@@ -1982,8 +2031,12 @@ def write_in_place(anki, ledger, row, rendered, mapping, keep_dir, learned=None,
     from app.connect import sentence_audio
     note = int(row["old_note"])
     writer = anki.field_writer() if hasattr(anki, "field_writer") else anki
-    if row.get("wrote"):
-        sentence_audio.settle(writer, ledger, row["wrote"])     # a write a kill or an error stopped: put back first
+    settled = sentence_audio.settle(writer, ledger, row["wrote"], refills=_refills(row["language"])) \
+        if row.get("wrote") else None   # a write a kill or an error stopped is put back first
+    if settled == sentence_audio.NOT_APPLIED:
+        return None, NOT_APPLIED        # not kept, tried again
+    if settled == sentence_audio.DONE:
+        return IN_PLACE, note           # its reading corrected by hand since: that write finished, never put back
     info = next((n for n in writer.notes([note]) or () if isinstance(n, dict) and n.get("noteId")), None)
     if info is None:
         return NEW_CARD, CARD_GONE
@@ -2022,8 +2075,8 @@ def write_in_place(anki, ledger, row, rendered, mapping, keep_dir, learned=None,
         _set(ledger, row["id"], wrote=got["id"])    # tagged with its fields; `_tag_waiting` puts it back in reviews
         return IN_PLACE, note
     why = (got.get("skipped") or {}).get(note)
+    _set(ledger, row["id"], wrote=None)         # its record closed undone: nothing of it on the card
     if why == sentence_audio.NOT_APPLIED:
-        _set(ledger, row["id"], wrote=None)     # its record closed undone: nothing of it on the card
         return None, NOT_APPLIED
     return NEW_CARD, {sentence_audio.CHANGED: HAND_EDITED, sentence_audio.GONE: CARD_GONE}.get(why, NO_SENTENCE_FIELD)
 
@@ -2303,7 +2356,7 @@ class AnkiSwap(tidy.AnkiConnectTidy):
 # --------------------------------------------------------------------------- #
 # Undo
 # --------------------------------------------------------------------------- #
-def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN):
+def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN, wrote=lambda: None):
     """One swap undone -> {"undone": True, "word"}: the new card removed with a backup (`tidy.run`, why "swap": a card
     you studied or changed stays — moved to a deck of your own too — `tidy.Refused`, and nothing here changes), then
     the old card as the swap found it (the loop's flagged card and the cards it took unsuspended, never another the
@@ -2312,7 +2365,8 @@ def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN
     swap keeps it out, none: `_old_back`), then
     the swap `undone` in the queue and the ledger together (the queue's write fails: neither changes, and a retry
     finishes it — the new card isn't deleted twice). `ours`: the deck Surasura shows for the language's new cards (`fields.surasura_deck`), handed to
-    Tidy as an ordinary tidy hands it — a card with no home on record is Surasura's only there. Refused (`Refused`)
+    Tidy as an ordinary tidy hands it — a card with no home on record is Surasura's only there. `wrote()`: called once
+    Anki's cards changed, whatever fails after (its sync is owed: `act_undo`). Refused (`Refused`)
     when it isn't made or is undone already (the queue's word first); Anki's Reviewing / Busy / errors, and a queue
     that can't be read or written, raise as Tidy's do."""
     ensure(ledger)
@@ -2333,7 +2387,7 @@ def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN
     if entry is not None and entry.get("state") == swap_queue.WAITING:
         _queue_made(language, row["ref"], row["new_note"])  # the queue's made write had failed: it takes it first
     if row.get("kind") == IN_PLACE:
-        return _undo_in_place(anki, ledger, language, row, entry, open_store)
+        return _undo_in_place(anki, ledger, language, row, entry, open_store, wrote)
     others = _rows(ledger, "language = ? AND new_note = ? AND state = ? AND id != ?",
                    (language, row["new_note"], MADE, row["id"]))
     gone = not any(isinstance(n, dict) and n.get("noteId") for n in anki.notes([int(row["new_note"])]) or ())
@@ -2343,6 +2397,7 @@ def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN
                               ours=ours)
         except tidy.Refused as e:
             raise tidy.Refused(KEPT if e.say == tidy.ALL_KEPT else e.say) from None
+        wrote()
         _set(ledger, row["id"], tidy_id=tidied.get("id"))   # a retry after the old card's write failed skips it
     with anki.writer(VERB):
         if anki.reviewing():
@@ -2356,6 +2411,7 @@ def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN
         back = _old_back(anki, row, keep_tag=bool(still), flag=flag, took=took,   # a card another made swap took
                          hold=bool(journey) if loop else bool(still), unflag=loop, move=loop)  # stays out: its own
         #                                                                         Undo gives it back
+        wrote()
         with ledger.transaction():      # under the lock (a look never tags it again), the queue's write inside the
             _update(ledger.conn, row["id"], state=UNDONE)       # ledger's: either fails, neither changes
             if journey and back:        # a journey ⇄ still holds the old card out: these go back with its Undo
@@ -2366,10 +2422,11 @@ def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN
     return {"undone": True, "word": row["word"]}
 
 
-def _undo_in_place(anki, ledger, language, row, entry, open_store=None):
+def _undo_in_place(anki, ledger, language, row, entry, open_store=None, wrote=lambda: None):
     """An in-place swap undone: the field writer's record put back (`sentence_audio.undo`: every old value, the old
     clip and picture stored again, the tag off — only while every field still holds what the swap wrote, else
-    `CHANGED` and nothing changes); the swap job's made outcome for the card marked `undone` (the card's line is its
+    `CHANGED` and nothing changes; the card read again first — one Anki didn't change, its editor open, is
+    `sentence_audio.NOT_APPLIED` and the swap stays as it was); the swap job's made outcome for the card marked `undone` (the card's line is its
     old one again for the deleted-card look and Swap's own avoid list); the card left in your reviews (decision 8);
     then the queue's entry `undone` with the ledger's row in one step (a retry after the queue's write failed finds the
     record undone already and only finishes); last, the store's made words: the card back under the item its line is
@@ -2380,11 +2437,14 @@ def _undo_in_place(anki, ledger, language, row, entry, open_store=None):
     if rec is None:
         raise tidy.Refused(GONE)
     if rec.get("state") != sentence_audio.UNDONE:
-        got = sentence_audio.undo(writer, ledger, row["wrote"], verb=VERB)
+        got = sentence_audio.undo_all(writer, ledger, [row["wrote"]], verb=VERB, refills=_refills(language))
         if got.get("refused") == sentence_audio.TOO_OLD:
             raise tidy.Refused(TOO_OLD)
+        if sentence_audio.NOT_APPLIED in (got.get("kept") or {}).values():
+            raise tidy.Refused(sentence_audio.NOT_APPLIED)      # open in Anki's editor: nothing closed, press again
         if got.get("kept") or not got.get("emptied"):
             raise tidy.Refused(CHANGED)
+        wrote()
     with ledger.transaction():
         _update(ledger.conn, row["id"], state=UNDONE)
         ledger.conn.execute("UPDATE outcomes SET outcome = 'undone' WHERE job_id = ? AND note_id = ? AND outcome = "
@@ -2474,20 +2534,23 @@ def _old_back(anki, row, keep_tag=False, flag=GREEN, took=None, hold=False, unfl
 
 def act_undo(settings, language, swap_id):
     """*Undo* on a swap (Needs you) -> {"undone": True} or {"why": plain words}; anything else (a disk or ledger error)
-    raises to the window's press, which says it failed."""
+    raises to the window's press, which says it failed. Anki's sync is owed once its cards changed, as after every
+    other Undo — also when the queue's own write failed then (the next press only finishes the record, and owes none)."""
     from app import anki_connect, locks
     from app.connect import fields, library, review_loop
+    from app.connect import undo as undoing
     from app.connect.ledger import Ledger, TooNew, path
     from app.connect.undo import NO_ANKI, NO_LEDGER, Reviewing
     if os.environ.get("SURASURA_NO_ANKI_SYNC"):
         return {"why": NO_ANKI}
     if not os.path.exists(path()):
         return {"why": NO_LEDGER}
+    written = []
     try:
         with Ledger() as ledger:
             return undo(AnkiSwap(anki_connect.address(settings)), ledger, language, swap_id,
                         lambda: library.open_store(language), ours=fields.surasura_deck(settings, language),
-                        flag=review_loop.move_flags(settings)[review_loop.SWAP])
+                        flag=review_loop.move_flags(settings)[review_loop.SWAP], wrote=lambda: written.append(True))
     except tidy.Refused as e:
         return {"why": e.say}
     except Reviewing:
@@ -2498,6 +2561,9 @@ def act_undo(settings, language, swap_id):
         return {"why": f"Anki didn't answer ({e})."}
     except TooNew as e:
         return {"why": str(e)}
+    finally:
+        if written:
+            undoing.owe_sync(settings)
 
 
 # --------------------------------------------------------------------------- #
@@ -2683,8 +2749,9 @@ def mend_answer(ledger, language, answer):
 
 def _with_anki(settings, language, fn):
     """`fn(anki, ledger)` on Swap's Anki and Connect's ledger, the window's way (`act_undo`'s): Anki's refusals and
-    waits -> {"why": plain words}."""
+    waits -> {"why": plain words}. A card changed (`fn`'s count of them): Anki's sync is owed."""
     from app import anki_connect, locks
+    from app.connect import undo as undoing
     from app.connect.ledger import Ledger, TooNew, path
     from app.connect.undo import NO_ANKI, NO_LEDGER, Reviewing
     if os.environ.get("SURASURA_NO_ANKI_SYNC"):
@@ -2693,7 +2760,10 @@ def _with_anki(settings, language, fn):
         return {"why": NO_LEDGER}
     try:
         with Ledger() as ledger:
-            return fn(AnkiSwap(anki_connect.address(settings)), ledger)
+            got = fn(AnkiSwap(anki_connect.address(settings)), ledger)
+        if got["cards"] if isinstance(got, dict) else got:
+            undoing.owe_sync(settings)
+        return got
     except tidy.Refused as e:
         return {"why": e.say}
     except Reviewing:

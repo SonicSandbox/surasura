@@ -539,17 +539,20 @@ class Services:
             chores.index(force=True)
 
     # --- Kotoba-K: Known / Ignore marked by hand (the word card, Settings' lists: app/services/word_marks.py) ---- #
-    def mark_words(self, language, marks):
+    def mark_words(self, language, marks, known=None):
         """(A worker: it blocks on the files.) `marks` [(word, mark)] written
         (`word_marks.apply`), then the window follows (`_words_marked`). -> the `Marked`. None once the quit
-        handed over, nor one still waiting for the known words then (`hand_marks.over`): the next start's may be later."""
+        handed over, nor one still waiting for the known words then (`hand_marks.over`): the next start's may be later.
+        `known`: the caller's `anki_sync.KnownFile` (the journey's door): the press's one parse of the known words."""
+        from app import anki_sync
         from app.services import word_marks
         if self.hand_marks.over.is_set():
             return word_marks.Marked(error="Surasura closed.", busy=True)
-        result = word_marks.apply(language, marks, on_wait=lambda _holder: self.hand_marks.keep(),
+        known = known if known is not None else anki_sync.KnownFile(language)
+        result = word_marks.apply(language, marks, known=known, on_wait=lambda _holder: self.hand_marks.keep(),
                                   cancel=self.hand_marks.over)
         if result.done:
-            self._words_marked(language)
+            self._words_marked(language, known)
         return result
 
     def mark_asked(self, asked, language, marks):
@@ -566,33 +569,42 @@ class Services:
     def undo_marks(self, language, undo_id=None):
         """(A worker.) The marks of one write put back (`word_marks.undo`: `undo_id`'s, else the last), followed as a
         mark is."""
+        from app import anki_sync
         from app.services import word_marks
-        result = word_marks.undo(language, undo_id)
+        known = anki_sync.KnownFile(language)
+        result = word_marks.undo(language, undo_id, known=known)
         if result.done:
-            self._words_marked(language)
+            self._words_marked(language, known)
         return result
 
     def words_marked(self, language):
         """(A worker.) Settings' word lists wrote a Known or Ignore word: followed as a mark is."""
         self._words_marked(language)
 
-    def _words_marked(self, language):
+    def _words_marked(self, language, known=None):
         """A mark landed: the numbers leave every marked word out at once (*N new*, Up next, the word card: no
         Generate first), the known-words count is read again and the journey keeper's quiet time starts (one quiet
-        Generate after a burst brings the journey and the lists along). Nothing once the quit began."""
+        Generate after a burst brings the journey and the lists along). Nothing once the quit began. `known`: the
+        press's `anki_sync.KnownFile`: the numbers and the count read its parse, or the file again if it moved since."""
         if self.closing.is_set():
             return
         from app.services import word_marks
         numbers = getattr(self.writer, "numbers", None)
         if numbers is not None and getattr(numbers, "language", None) == language and hasattr(numbers, "leave_out"):
             try:
-                numbers.leave_out(word_marks.left_out(language))
+                numbers.leave_out(word_marks.left_out(language, known=known))
                 numbers.idle(NUMBERS_WAIT_S)        # (a worker: the card asked again after this sees them out)
             except Exception as e:
                 applog.log("shell", f"the numbers after a mark: {e!r}")
         if language == self.language:               # (another language's lists: its next Generate reads them)
             automation = self.automation
             if automation is not None and hasattr(automation, "known_changed"):
+                if known is not None:
+                    try:
+                        from app import anki_sync
+                        anki_sync.count_known(language, known=known)    # (kept: the count asked below finds it)
+                    except Exception as e:
+                        applog.log("shell", f"the count after a mark: {e!r}")
                 automation.known_changed()
             words_marked = getattr(self.replan, "words_marked", None)
             if words_marked is not None:
@@ -2533,6 +2545,9 @@ class ShellWindow(QMainWindow):
             self._guide_view_moved(view)            # ... and its path follows a Done, a title, an arrival
         moves = getattr(self, "moves", None)
         if moves is not None:
+            tray = getattr(self, "arrivals_tray", None)
+            if tray is not None:
+                tray.view_came(view)                # (an Undo's rows wait for it, held by the drag or not)
             view = moves.view_in(view)
             if view is None:
                 return

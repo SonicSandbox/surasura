@@ -491,6 +491,27 @@ def journal(language):
     return lines
 
 
+def filled(language, note_id, since_ms):
+    """What Backfill wrote in a note's fields since `since_ms`, by this journal -> {field: {each value it filled}}. An
+    in-place swap's Undo asks it whether a reading is Backfill's or the learner's (`swap._refills`). Reads only; never
+    raises: a journal that can't be read names nothing."""
+    out, mark = {}, f'"{int(note_id)}"'
+    try:
+        with open(os.path.join(folder(language), JOURNAL), "r", encoding="utf-8", errors="replace") as handle:
+            lines = [raw for raw in handle if mark in raw]      # (never purged, so it grows: only its note's lines read)
+    except OSError:
+        return out
+    for raw in lines:
+        try:
+            line = json.loads(raw)
+            if line.get("kind") == "backfill" and _whole(line.get("ms")) and line["ms"] >= since_ms:
+                for field, change in ((line.get("fields") or {}).get(str(int(note_id))) or {}).items():
+                    out.setdefault(field, set()).add(change["after"])
+        except (ValueError, TypeError, KeyError, AttributeError):
+            continue
+    return out
+
+
 def parked(language):
     """P4.2.2 (P2.2 adversary #9; the intent keeper's S5 on P4.1): the cards Junban parked, by its lasting record — this
     journal, never purged (a run snapshot keeps only the last 20 runs) — the one set MR-R3's returning word and *Study

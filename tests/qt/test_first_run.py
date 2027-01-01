@@ -131,3 +131,57 @@ def test_set_up_again_that_cant_build_the_wizard_leaves_the_window_as_it_is(wind
     assert first_run.open_again(window, api=FakeApi(), miner=FakeMiner(miner_look("missing"))) is None
     assert first_run.opened(window) is None
     assert window.header.isEnabled() and window.pages.isEnabled() and window.footer.isEnabled()
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+@pytest.mark.parametrize("profile, opens", [({"onboarding_completed": True, "setup_seen": "3.0"}, False),
+                                            ({"onboarding_completed": True}, True), ({}, True)],
+                         ids=["finished", "from 2.x", "never finished"])
+def test_the_wizards_code_is_loaded_only_when_setup_opens(language, profile, opens):
+    # SOONER-START-2: 50 ms of the window's thread at every start, before the reader, to ask two settings. A fresh
+    # process each: here the wizard is imported already
+    import os
+    import subprocess
+    import sys
+    code = (
+        "import sys\n"
+        "from types import SimpleNamespace as NS\n"
+        "from app.qt import first_run\n"
+        "opened = []\n"
+        "first_run._open = lambda *a, **k: opened.append(True)\n"
+        f"settings = dict({profile!r}, target_language={language!r})\n"
+        "first_run.host(NS(services=NS(settings=NS(get=lambda: settings))))\n"
+        "print('opened', bool(opened), 'wizard', 'app.qt.wizard' in sys.modules)\n")
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=root)
+    out = subprocess.run([sys.executable, "-c", code], cwd=root, env=env, capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert f"opened {opens} wizard False" in out.stdout, out.stdout      # (the opening itself loads it: `_open`)
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_setup_new_resumed_and_finished_with_its_code_loaded_as_it_opens(window, language):
+    # why: the start no longer loads Setup's code, and Setup now says itself whether it comes back: each must hold for a
+    # new profile, one left half way and a finished one, by the real rules
+    from app.qt import wizard_strings as S
+    from app.services import setup_wizard
+    class Real(FakeApi):                                             # (Anki stood in for; what a start goes by real)
+        should_open, reopen_at, save, finish = (staticmethod(getattr(setup_wizard, name)) for name in
+                                                ("should_open", "reopen_at", "save", "finish"))
+    api, miner, saved = Real(), FakeMiner(miner_look("missing")), window.services.settings
+    wiz = first_run.host(window, api=api, miner=miner)               # new
+    assert wiz is not None and wiz.page.id == "language" and wiz.btn_later.toolTip() == S.FINISH_LATER_TIP
+    wiz.page.channel.choose(language)
+    wiz.next()
+    assert wait_until(lambda: wiz.page.id == "known") and wait_until(lambda: saved.get().get("target_language") == language)
+    wiz.finish_later()
+    assert wait_until(lambda: first_run.opened(window) is None) and setup_wizard.should_open(dict(saved.get()))
+    wiz = first_run.host(window, api=api, miner=miner)               # left half way: it comes back, where it was
+    assert wiz is not None and wiz.language == language and wiz.page.id == "known"
+    assert wiz.btn_later.toolTip() == S.FINISH_LATER_TIP
+    wiz._finish()                                                    # finished
+    wiz.finish_later()
+    assert wait_until(lambda: first_run.opened(window) is None)
+    assert first_run.host(window, api=api, miner=miner) is None, "a finished setup never opens at a start"
+    wiz = first_run.open_again(window, api=api, miner=miner, page="shows")   # asked for in Settings
+    assert wiz is not None and wiz.page.id == "shows" and wiz.btn_later.toolTip() == S.CLOSE_SETUP_TIP

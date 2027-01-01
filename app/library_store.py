@@ -12309,9 +12309,7 @@ def read_only_view(language, data_dir, user_files_dir):
             return "unknown", None, None, False                # read-only on a newer store's copy (G2.2-7)
         if version < STORE_SCHEMA or conn.execute("SELECT value FROM meta WHERE key = 'migrated_at'").fetchone() is None:
             return "json", None, None, False
-        store = Store.__new__(Store)            # a reader on this connection: no write lock, nothing opened for writing
-        store.db_path, store.language, store.data_dir, store.user_files_dir = db_path, language, data_dir, user_files_dir
-        store.role, store.conn, store._depth, store._cmd, store._repairing = "reader", conn, 0, None, False
+        store = _reader_on(conn, db_path, language, data_dir, user_files_dir)
         walk = walk_library(data_dir)
         with store._reading():
             schedule, versions = store.schedule(with_versions=True, with_aside=True)
@@ -12323,6 +12321,30 @@ def read_only_view(language, data_dir, user_files_dir):
     except sqlite3.Error as exc:
         doubt(db_path, exc)
         return "unknown", None, None, False
+    finally:
+        conn.close()
+
+
+def _reader_on(conn, db_path, language, data_dir, user_files_dir):
+    """A `Store` that only reads, on a `mode=ro` connection: no write lock, nothing opened for writing."""
+    store = Store.__new__(Store)
+    store.db_path, store.language, store.data_dir, store.user_files_dir = db_path, language, data_dir, user_files_dir
+    store.role, store.conn, store._depth, store._cmd, store._repairing = "reader", conn, 0, None, False
+    return store
+
+
+@contextmanager
+def read_only_store(language, data_dir, user_files_dir):
+    """The language's ready store, opened `mode=ro` for a caller that must write nothing (`read_only_view`'s own open),
+    closed at the block's end; None when there is none to read."""
+    db_path = library_db_path(language, data_dir)
+    if not os.path.exists(db_path) or os.path.exists(damaged_marker(db_path)):
+        yield None
+        return
+    conn = _read_only(db_path, 1000)
+    try:
+        conn.execute("PRAGMA query_only=1")
+        yield _reader_on(conn, db_path, language, data_dir, user_files_dir) if _mode_on(conn)[0] == "store" else None
     finally:
         conn.close()
 

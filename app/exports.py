@@ -111,15 +111,9 @@ def source(export):
 
 
 def ready(export):
-    """None when `export` has something to export, else its "no data" Outcome (2.4's check before any dialog).
-    The sentence list asks only for a non-empty file, as 2.4 did: a header-only list passes, and the exporter
-    refuses it ("failed")."""
-    path = source(export)
-    if export == "sentence_list":
-        has = os.path.exists(path) and os.path.getsize(path) > 0
-    else:
-        has = csv_has_data_rows(path)
-    return None if has else Outcome("no data", None, 0, EMPTY[export])
+    """None when `export` has something to export, else its "no data" Outcome (2.4's check before any dialog): a list
+    of its header alone — a Generate that found no word to learn — holds nothing to export, whichever export asks."""
+    return None if csv_has_data_rows(source(export)) else Outcome("no data", None, 0, EMPTY[export])
 
 
 def save_as(fmt, initial_name=INITIAL_NAMES["frequency_list"]):

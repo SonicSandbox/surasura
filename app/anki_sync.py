@@ -254,6 +254,33 @@ def _known_parts(data):
                           f"nothing was changed ({KNOWN_FILE}).")
 
 
+_PLAIN = frozenset((str, int, float, bool, type(None)))
+_ROWS = json.JSONEncoder(ensure_ascii=False, separators=(",\n      ", ": "))
+
+
+def _known_bytes(data):
+    """KnownWord.json's `data` as `json.dumps(data, ensure_ascii=False, indent=2)` writes it, byte for byte. With an
+    indent, json writes in Python (~130 ms at 12,000 words); here its C encoder writes the word rows, 256 at a time
+    (no call keeps Python's lock long), each row's own line breaks in the separator. A row that holds more than plain
+    values (Still learning's), and any other shape of file, is json's own."""
+    words = data.get("words") if isinstance(data, dict) else None
+    if not isinstance(words, list) or not words or not all(type(key) is str for key in data):
+        return json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
+    rows = []
+    for at in range(0, len(words), 256):
+        some = words[at:at + 256]
+        if all(type(e) is dict and e and _PLAIN.issuperset(map(type, e.values())) for e in some):
+            # (a line break inside a word is written \\n, so this one is always between two rows)
+            rows.append("{\n      " + _ROWS.encode(some)[2:-2].replace("},\n      {", "\n    },\n    {\n      ")
+                        + "\n    }")
+        else:
+            rows += [json.dumps(e, ensure_ascii=False, indent=2).replace("\n", "\n    ") for e in some]
+    parts = [json.dumps(key, ensure_ascii=False) + ": "
+             + ("[\n    " + ",\n    ".join(rows) + "\n  ]" if value is words else
+                json.dumps(value, ensure_ascii=False, indent=2).replace("\n", "\n  ")) for key, value in data.items()]
+    return ("{\n  " + ",\n  ".join(parts) + "\n}").encode("utf-8")
+
+
 class KnownFile:
     """KnownWord.json parsed once and handed down (DSA-SYNC, the DSA audit's G10): a known-words sync's every reader
     and writer — the sync itself, Known from Anki, the review loop's lists, its read-back and total, its Undo — read
@@ -289,7 +316,7 @@ class KnownFile:
     def write(self, data):
         """`data` written whole (atomic, as `_atomic_write_json` writes it) and kept as the parse of what's there."""
         parts = _known_parts(data)                      # a shape it can't keep is refused before any write
-        raw = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
+        raw = _known_bytes(data)
         _atomic_write_bytes(self.path, raw)
         self._parts, self._raw, self._keys = parts, raw, None
 
@@ -325,12 +352,13 @@ def _known_keys(words):
     return {key for key in (_norm(w.get("dictForm")) for w in words if _is_known(w)) if key}
 
 
-def count_known(language, path=None):
+def count_known(language, path=None, known=None):
     """The known WORDS of KnownWord.json (or the one at `path`): every figure's one count (the footer, Settings › Known
     words, Stats, the Anki window, Your words; a sync's end: `SyncResult.total_known`) — `known_figure`'s total, the
     one owner: never `len` of the known keys, which counts sentence rows. 0 when the file is missing or unreadable.
     The answer is kept while the file's bytes and the record are the ones it was made from (`_COUNTED`): every
-    Generate's end asks again, and parsing 9,000 words is one call that keeps Python's lock ~40 ms, the window with it."""
+    Generate's end asks again, and parsing 9,000 words is one call that keeps Python's lock ~40 ms, the window with it.
+    `known`: a caller's `KnownFile` of the file: its parse is the one counted while the file's bytes are still its."""
     file = path or _known_path(language)
     try:
         with open(file, "rb") as f:
@@ -345,7 +373,8 @@ def count_known(language, path=None):
     if kept is not None and kept[0] == made_from:
         return kept[1]
     try:
-        _data, words = _known_parts(json.loads(decode_text(raw, language, "strict", name=os.path.basename(file))))
+        _data, words = (known._parts if known is not None and known.path == file and known._raw == raw else
+                        _known_parts(json.loads(decode_text(raw, language, "strict", name=os.path.basename(file)))))
     except (_KnownFileError, ValueError):               # (UnicodeDecodeError is a ValueError)
         return 0
     total = known_figure(language, words, path, record).total
@@ -708,11 +737,33 @@ def moved_since_sync(language, total=None, state=None):
     the Anki window's *Last synced*): the count now (`total`, else read) less the count before that sync, so the words
     of a new sentence are in it once they are read. None when something else wrote KnownWord.json since (a word marked
     by hand is no sync's), or the state is from before this was kept."""
-    state = load_state(language) if state is None else state
-    before = state.get("moved_from")
-    if not isinstance(before, int) or state.get("moved_sig") != known_signature(_known_path(language)):
+    before, signed = _moved(language) if state is None else (state.get("moved_from"), state.get("moved_sig"))
+    if not isinstance(before, int) or signed != known_signature(_known_path(language)):
         return None
     return (count_known(language) if total is None else total) - before
+
+
+_MOVED = {}                     # the state's path -> (its bytes' digest, its moved_from, its moved_sig)
+
+
+def _moved(language):
+    """(moved_from, moved_sig) of the state on disk, parsed only when its bytes aren't the ones last saved or read here
+    (what each card holds makes it megabytes; asked after every mark): a sync by another program is always read."""
+    path = _state_path(language)
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError:
+        return None, None
+    digest, kept = hashlib.blake2b(raw).digest(), _MOVED.get(path)
+    if kept is None or kept[0] != digest:
+        try:
+            state = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            state = None
+        state = state if isinstance(state, dict) else {}
+        kept = _MOVED[path] = (digest, state.get("moved_from"), state.get("moved_sig"))
+    return kept[1:]
 
 
 def _sign_moved(language, signed):
@@ -737,7 +788,9 @@ def _sign_moved(language, signed):
 def _save_state(language, state):
     state = dict(state)
     state["version"] = STATE_VERSION
-    _atomic_write_json(_state_path(language), state, indent=None)     # compact: it holds what each card holds
+    path, raw = _state_path(language), json.dumps(state, ensure_ascii=False).encode("utf-8")
+    _atomic_write_bytes(path, raw)                      # compact: it holds what each card holds
+    _MOVED[path] = (hashlib.blake2b(raw).digest(), state.get("moved_from"), state.get("moved_sig"))
 
 
 # --------------------------------------------------------------------------- #

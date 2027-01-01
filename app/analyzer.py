@@ -348,7 +348,9 @@ ENSURE_AUDIO_EXAMPLE = False
 #     Also 78 (the same release): a じる verb's row shows the spelling its text writes (信じる, never UniDic's 信ずる) and
 #     that spelling's reading; 私 and 明日 read ワタシ and アシタ (plan_rules.display_orth, word_reading). Orth, Forms and
 #     Kana only: no key, count or order moves by it.
-ENGINE_REVISION = 78
+# 79: a run that lists no word writes the priority list empty (`PRIORITY_HEAD`) where it left the last run's: a pair
+#     signed with an older list beside it is drawn once more. Nothing else moves.
+ENGINE_REVISION = 79
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
 # Load Logic Settings from settings.json
@@ -385,6 +387,10 @@ if library_available():         # an installed library not there (offline, or a 
     os.makedirs(RESULTS_DIR, exist_ok=True)
 
 OUTPUT_CSV = os.path.join(RESULTS_DIR, "priority_learning_list.csv")
+# Its header when no word can be listed (all of them known or ignored, none said often enough): its rows' columns but
+# the sentences', as `PROGRESSIVE_HEAD` below
+PRIORITY_HEAD = ("Word", "Orth", "Forms", "Reading", "Kana", "Tier", "Score", "Occurrences", "Count (High)", "Count (Low)",
+                 "Count (Goal)", "Modality", "Sources")
 OUTPUT_STATS = os.path.join(RESULTS_DIR, "file_statistics.txt")
 OUTPUT_PROGRESSIVE = os.path.join(RESULTS_DIR, "progressive_learning_list.csv")
 # Its header when it lists no word (a target already met, everything known): its rows' columns but the sentences'
@@ -6527,7 +6533,7 @@ def _redraw_from_plan(language, data_dir, found_files, sig_parts, run_sig, libra
         return None
     if not result.priority:
         print("The journey can't be redrawn from the plan (no list): generating.")
-        return None                         # (a run with no list writes none: the Generate says so its own way)
+        return None                         # (a run with no word writes an empty list: the Generate's to write and say)
     _progress("Writing your list")
 
     def _columns_of(path, rows):
@@ -7412,10 +7418,8 @@ def journey_is_current(args, language):
             store.close()
         stamp = read_run_stamp(results_dir)
         # (F7: outputs redrawn from the plan for this very order are current too — the stamp and the plan the Generate's)
-        current = (stored == stamp and drawn_for(results_dir) == sig and bool(stamp)
+        current = (stored == stamp and bool(stamp) and drawn_as_now(language, results_dir, sig)
                    and _plan_kept(language, stamp, results_dir))
-        if current and plan_rules.SENTENCE_TABLE >= 2 and not spoil_drawn(language, redrawn_for(results_dir)):
-            current = False                 # *Spoilers*: drawn with other files let in (a watched mark since)
         if current:
             record_analysed(language, library)
         return current
@@ -7464,7 +7468,8 @@ def journey_check(args, language):
             return False
         stamp = read_run_stamp(results_dir)
         return (bool(stamp) and _token_store_meta(language, "last_run_signature") == stamp
-                and drawn_for(results_dir) == sig and _plan_kept(language, stamp, results_dir))
+                and drawn_as_now(language, results_dir, sig, read_only=True)
+                and _plan_kept(language, stamp, results_dir))
     except Exception:
         return None
 
@@ -8020,6 +8025,16 @@ def drawn_for(results_dir):
     return marker.get("run") if stamp and marker.get("plan") == stamp else None
 
 
+def drawn_as_now(language, results_dir, run_signature, settings=None, read_only=False):
+    """Are the outputs in `results_dir` what `run_signature` would draw now — its own, or redrawn from the plan for its
+    order, today (`drawn_for`), and with the files *Spoilers* lets in now (`spoil_drawn`: a watched mark taken back moves
+    no signature)? The one question of the window (`journey_is_current`), surasura-cli's status (`journey_check`) and
+    the run's own reuse (`main`): they can't answer apart. `read_only`: as `spoil_drawn`'s. Never raises."""
+    if not run_signature or drawn_for(results_dir) != run_signature:
+        return False
+    return plan_rules.SENTENCE_TABLE < 2 or spoil_drawn(language, redrawn_for(results_dir), settings, read_only)
+
+
 def _drawn_another_day(results_dir, run_signature, language=None, settings=None):
     """Release 2: the outputs are this very run's (the stamp's, nothing moved) but drawn on an earlier day, or with no
     marker (ruling 4) — so a Generate with nothing changed redraws the journey from the plan (seconds) rather than
@@ -8074,15 +8089,24 @@ def spoil_stamp(allowed):
 _SPOIL_LAST = (None, None)          # (the set `spoil_stamp` stamped last, its stamp): every journey ask reads it
 
 
-def spoil_drawn(language, marker, settings=None):
+def spoil_drawn(language, marker, settings=None, read_only=False):
     """Was the journey (the redraw marker `marker`, or None) drawn with the files *Spoilers* lets in now? True at
-    Allowed with no stamp in the marker (as before the setting); a failure to tell: False (a redraw, never a spoiler)."""
+    Allowed with no stamp in the marker (as before the setting); a failure to tell: False (a redraw, never a spoiler).
+    `read_only`: the library store read `mode=ro` (`journey_check`: it opens none any other way)."""
     try:
         from app.connect import sentences as connect_sentences
         settings = settings_manager.loaded(settings)
         mode = connect_sentences.spoilers_of(settings)
-        want = None if mode == connect_sentences.ALLOWED else spoil_stamp(
-            connect_sentences.spoiler_files(language, connect_sentences.ai_voice(settings, language), mode))
+        if mode == connect_sentences.ALLOWED:
+            want = None
+        elif read_only:
+            from app import library_store
+            with library_store.read_only_store(language, get_data_path(language), get_user_files_path(language)) as store:
+                want = spoil_stamp(frozenset() if store is None else connect_sentences.spoiler_files(
+                    language, connect_sentences.ai_voice(settings, language), mode, store))
+        else:
+            want = spoil_stamp(connect_sentences.spoiler_files(
+                language, connect_sentences.ai_voice(settings, language), mode))
         return (marker or {}).get("spoil") == want
     except Exception:
         return False
@@ -8770,7 +8794,7 @@ def main():
                                  and os.path.exists(os.path.join(RESULTS_DIR, "word_stats.json")))
     if (_store is not None and _run_sig and _analysis_outputs_present
             and not os.environ.get("SURASURA_FORCE_RUN")         # surasura-cli generate --force
-            and drawn_for(RESULTS_DIR) == _run_sig          # ...and results/ is THIS run's (above; F7: or redrawn for it)
+            and drawn_as_now(language, RESULTS_DIR, _run_sig, _settings)    # ...and results/ is THIS run's (above)
             and _store.get_meta("last_run_signature") == read_run_stamp(RESULTS_DIR)
             and (not _plan_on or _plan_is_this_runs(read_run_stamp(RESULTS_DIR)))    # its plan too (E1.2-1)
             and (plan_rules.SENTENCE_TABLE < 1 or _table_is_this_runs(RESULTS_DIR, language, read_run_stamp(RESULTS_DIR)))):
@@ -9299,12 +9323,12 @@ def main():
     # A word's candidate sentences are ranked by the whole library's counts, never the counts so far (which made the
     # shortlist depend on the order): the store's — less a one-kanji word's uses as a piece, plus the uses of the rare
     # compounds that count toward it — and a phrase's, as its first pass found them (`_phrase_uses`). Without the
-    # store, one quick count of the same sentences first. Only the ranking reads them: every count the list shows is
-    # still the walk's own.
+    # store, one quick count of the same sentences first — for the shortlists alone: release 2 keeps none, so it splits
+    # no file twice. Only the ranking reads them: every count the list shows is still the walk's own.
     _whole = _counts
     if _whole is None:
         _whole = Counter()
-        for file_path, _label, _weight, _type in found_files:
+        for file_path, _label, _weight, _type in found_files if plan_rules.SENTENCE_TABLE < 2 else ():
             for _s_text, s_tokens in _sentences_of(file_path):     # as the store counts: the songs left out
                 for lemma, reading, surface, _orth in s_tokens:
                     if has_target_language(lemma, language) or has_target_language(surface, language):
@@ -10746,6 +10770,10 @@ def main():
         except UnicodeEncodeError:
             print("Saved priority list to CSV.")
     else:
+        # Written empty (its header alone), never left as it was: an export, New arrivals, Connect and surasura-cli read
+        # this run's list — none — never an earlier Generate's, or the other language's
+        _page_priority = write_list(lambda tmp: write_rows(tmp, [], list(PRIORITY_HEAD), keep=_page_keep(args, True)),
+                                    OUTPUT_CSV)
         print("No unknown words found!")
     if _cover_moved and save_coverage_move(language, *_cover_moved[0]):
         # COVERAGE-SENT: the move kept, once — and the run signed as the run after it (its target the moved one, no

@@ -27,6 +27,8 @@ TIER_NAMES = ("T0", "T1", "T2", "x")
 
 # The declared T1 starts (file, function, kind, call, target|tier) -> (count, why it is what the learner looks at).
 TIER1 = {
+    ('app/qt/needs.py', 'sound_added.offer', 'pool', 'run_in_worker', '<lambda>|T1'): (1, "the toast's Undo: they wait for "
+                                                                                   "the answer it shows"),
     ('app/qt/stones.py', '_start', 'pool', 'run_in_worker', '<lambda>|T1'): (
         1, "the stones beside the rows in view: they stand without them until it lands"),
     ('app/services/settings.py', 'SettingsService._start_unread', 'thread', 'window_idle.thread', 'self._read_late|T1'): (

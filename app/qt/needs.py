@@ -719,7 +719,8 @@ def sound_added(win, got, say, undo, lang, read_settings, failed=None, back=None
 
     def offer(message):
         win.toasts.show(message, undo=lambda: bridge.run_in_worker(lambda: undo(lang, rid, read_settings() or {}),
-                                                                   then=undone, failed=failed))
+                                                                   then=undone, failed=failed,
+                                                                   tier=window_idle.T1))
     offer(text)
 
 

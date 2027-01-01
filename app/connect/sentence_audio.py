@@ -572,15 +572,17 @@ def _close_back(anki, ledger, owed):
     """The `replace` records an Undo has just put back (`owed`: [(id, record, `_put_back`'s answer)], no note twice),
     their notes read again in one question -> (emptied, kept, deleted). Only what Anki holds now counts: its tags off,
     each new file no note names deleted, its record closed `undone`. A note Anki didn't change (open in its editor):
-    `NOT_APPLIED`, its record left open for another try, nothing of it closed or taken off."""
+    `NOT_APPLIED`, its record left open for another try, nothing of it closed or taken off. The tags are read again
+    too (`_tags_stay`)."""
     held = _held(anki, {n: v for _rid, _rec, (back, *_) in owed for n, v in back.items()})
-    emptied, kept, deleted = [], {}, []
+    emptied, kept, deleted, tagged = [], {}, [], []
     for rid, rec, (back, already, why, stored) in owed:
         kept.update(why)
         lost = [n for n in back if n not in held]
         done = sorted(already | (set(back) - set(lost)))
         for n in done:
             _tags_off(anki, n, rec)
+        tagged += [(n, rec) for n in done if _tags_on(rec) or rec.get("dropped")]
         emptied += done
         if lost:
             kept.update({n: NOT_APPLIED for n in lost})
@@ -588,18 +590,37 @@ def _close_back(anki, ledger, owed):
         elif done:
             deleted += _unused(anki, rec.get("media") or ())
             _write_record(ledger, rid, dict(rec, state=UNDONE, undone_at=_utc_now()))
+    _tags_stay(anki, tagged)
     return emptied, kept, deleted
 
 
+def _tags_on(rec):
+    """The tags a `replace` record put on its note: `tag` unless the note had it, and each `extra`."""
+    return ([rec["tag"]] if rec.get("tag") and not rec.get("had_tag") else []) + list(rec.get("extra") or ())
+
+
 def _tags_off(anki, n, rec):
-    """A `replace` record's tags off its note on Undo: `tag` unless the note had it, and each `extra` it put on; each
-    tag it took off (`dropped`, TAGS-118) back on."""
-    if rec.get("tag") and not rec.get("had_tag"):
-        anki.tag([n], rec["tag"], on=False)
-    for t in rec.get("extra") or ():
+    """A `replace` record's tags off its note on Undo (`_tags_on`); each tag it took off (`dropped`, TAGS-118) back on."""
+    for t in _tags_on(rec):
         anki.tag([n], t, on=False)
     for t in rec.get("dropped") or ():
         anki.tag([n], t)
+
+
+def _tags_stay(anki, tagged):
+    """UNDO-AGAIN: the tags of an Undo's notes (`tagged`: [(note id, record)], `_tags_off` done) as the Undo left them
+    though one is open in Anki's Browser. Its editor reads the note at the start of each write and saves it again a
+    moment later, with the tags it read: those from before the last write. So the last write is asked once more: what
+    it reads then is how the tags stay. Then they are read back in one question, and a note that isn't so is written
+    once more, never again."""
+    if not tagged:
+        return
+    _tags_off(anki, *tagged[-1])
+    now = _by_id(anki.notes(sorted({n for n, _rec in tagged})))
+    for n, rec in tagged:
+        has = {str(t).lower() for t in (now.get(n) or {}).get("tags") or ()}
+        if n in now and (has & {t.lower() for t in _tags_on(rec)} or {t.lower() for t in rec.get("dropped") or ()} - has):
+            _tags_off(anki, n, rec)
 
 
 def undo(anki, ledger, rid, verb=VERB):

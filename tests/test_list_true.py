@@ -335,3 +335,53 @@ def test_a_marked_words_list_is_the_generates_and_the_plan_alone_gives_another(l
     else:
         assert [(r["Word"], r["Score"]) for r in truth.priority] == [(r["Word"], r["Score"]) for r in quick.priority]
         assert (truth.progressive[0]["Baseline %"], quick.progressive[0]["Baseline %"]) == (16.67, 0.0)
+
+
+# --- the window's one-read press beside the empty list, and the first runs after an update ------------------------------- #
+
+def test_the_last_word_marked_empties_the_list_and_its_undo_brings_it_back_with_spoilers_on(studied, tmp_path):
+    # Why: the press hands its own parse of the known words on, and the list is written empty now: an Undo the
+    # Generate didn't see would leave a learner with no list at all.
+    from tests.test_mark_fast import Window
+    language, root, store = studied
+    store.set_watched(store.ids("now"))
+    window = Window(language)
+    _run(root, language)
+    last = next(row["Word"] for row in _list()[1] if row.get("Context 1"))      # (a watched episode's sentence on it)
+    for _ in range(4):                                              # (words the list held back come up as it empties)
+        others = [w for w in _words() if w != last]
+        if not others:
+            break
+        assert window.mark_words(language, [(w, "known") for w in others]).error is None
+        _run(root, language)
+    assert _words() == [last] and _shown() == 1 and {kind for kind, _n in _exported(language, tmp_path)} == {"done"}
+    pressed = window.mark_words(language, [(last, "known")])
+    assert _answers(language) == (False, False, None), "a mark is no move: a Generate is owed"
+    _run(root, language)
+    assert _words() == [] and _exported(language, tmp_path) == [("no data", 0)] * 4
+    assert _answers(language) == (True, True, None) and REUSED in _run(root, language), "empty, and finished"
+    assert window.undo_marks(language, pressed.undo_id).done == [(last, "known", None)]
+    assert _answers(language) == (False, False, None)
+    _run(root, language)
+    assert _words() == [last] and _shown() == 1
+    assert {kind for kind, _n in _exported(language, tmp_path)} == {"done"} and _answers(language) == (True, True, None)
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_an_update_to_this_revision_costs_one_generate_and_splits_no_file_again(language, monkeypatch, capsys):
+    # Why: a second Generate, or the whole library read anew, would hold every learner up at the update.
+    revision, split = analyzer.ENGINE_REVISION, []
+    monkeypatch.setattr(analyzer, "ENGINE_REVISION", 78)
+    _books(language)
+    _generate(language)
+    before = _words()
+    monkeypatch.setattr(analyzer, "ENGINE_REVISION", revision)
+    for cls in (analyzer.JapaneseTokenizer, analyzer.ChineseTokenizer):
+        monkeypatch.setattr(cls, "tokenize_sentences", lambda *a, _was=cls.tokenize_sentences, **k: (split.append(a), _was(*a, **k))[1])
+    assert analyzer.journey_is_current(_argv(language), language) is False
+    capsys.readouterr()
+    _generate(language)
+    assert REUSED not in capsys.readouterr().out and split == [] and _words() == before
+    assert analyzer.journey_is_current(_argv(language), language) is True
+    _generate(language)
+    assert REUSED in capsys.readouterr().out

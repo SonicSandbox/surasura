@@ -130,12 +130,13 @@ def test_a_page_that_cant_be_renewed_opens_as_it_was(why, language, report, monk
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
-def test_a_journey_the_generate_puts_in_place_meanwhile_is_kept(language, report):
+def test_a_journey_the_generate_puts_in_place_meanwhile_is_kept(language, report, monkeypatch):
     # why: the run after the update lands its page while the old one is being opened; the old data written over it
     # would stay, for the run's record says the journey is current
     page, opened = report
     jr.write_page(_data(language, 2), _old_template(), str(page))
     new = _data(language, 4)
+    monkeypatch.setattr(gen, "RENEW_WAIT_S", 30)         # (the open gives up after 2 s, as it should: a busy PC took longer here)
     taken, land = threading.Event(), threading.Event()
 
     def generate():

@@ -157,3 +157,31 @@ def test_the_wizards_code_is_loaded_only_when_setup_opens(language, profile, ope
     out = subprocess.run([sys.executable, "-c", code], cwd=root, env=env, capture_output=True, text=True, timeout=120)
     assert out.returncode == 0, out.stderr[-2000:]
     assert f"opened {opens} wizard False" in out.stdout, out.stdout      # (the opening itself loads it: `_open`)
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_setup_new_resumed_and_finished_with_its_code_loaded_as_it_opens(window, language):
+    # why: the start no longer loads Setup's code, and Setup now says itself whether it comes back: each must hold for a
+    # new profile, one left half way and a finished one, by the real rules
+    from app.qt import wizard_strings as S
+    from app.services import setup_wizard
+    class Real(FakeApi):                                             # (Anki stood in for; what a start goes by real)
+        should_open, reopen_at, save, finish = (staticmethod(getattr(setup_wizard, name)) for name in
+                                                ("should_open", "reopen_at", "save", "finish"))
+    api, miner, saved = Real(), FakeMiner(miner_look("missing")), window.services.settings
+    wiz = first_run.host(window, api=api, miner=miner)               # new
+    assert wiz is not None and wiz.page.id == "language" and wiz.btn_later.toolTip() == S.FINISH_LATER_TIP
+    wiz.page.channel.choose(language)
+    wiz.next()
+    assert wait_until(lambda: wiz.page.id == "known") and wait_until(lambda: saved.get().get("target_language") == language)
+    wiz.finish_later()
+    assert wait_until(lambda: first_run.opened(window) is None) and setup_wizard.should_open(dict(saved.get()))
+    wiz = first_run.host(window, api=api, miner=miner)               # left half way: it comes back, where it was
+    assert wiz is not None and wiz.language == language and wiz.page.id == "known"
+    assert wiz.btn_later.toolTip() == S.FINISH_LATER_TIP
+    wiz._finish()                                                    # finished
+    wiz.finish_later()
+    assert wait_until(lambda: first_run.opened(window) is None)
+    assert first_run.host(window, api=api, miner=miner) is None, "a finished setup never opens at a start"
+    wiz = first_run.open_again(window, api=api, miner=miner, page="shows")   # asked for in Settings
+    assert wiz is not None and wiz.page.id == "shows" and wiz.btn_later.toolTip() == S.CLOSE_SETUP_TIP

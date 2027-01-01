@@ -12,16 +12,27 @@ import time
 
 import pytest
 
+from app import anki_sync, settings_manager
 from app import static_html_generator as gen
-from app.connect import swap
+from app.connect import door_routes, runner, swap, tidy
 from app.services import word_lists, word_marks
+from tests.connect import test_full_swap as full
 from tests.connect.test_ask_move import LANGS, _look, _marks, _quiet, _third, _undo  # noqa: F401 (a fixture)
-from tests.connect.test_j_swap_door import _asks, _library, _line, _press
+from tests.connect.test_card_undo_true import BY_HAND
+from tests.connect.test_j_swap_door import _asks, _connects_card, _library, _line, _press
 from tests.connect.test_kantan_sl_swap import CASES, _row, ledger  # noqa: F401 (a fixture)
 from tests.journey_page_edge import Edge
+from tests.test_journey_door import FakeServices
 from tests.test_journey_old_page import HEAD, _old_template
 from tests.test_journey_queue_lands import Journey, _call, _drawn, _fresh, _mark, _until, needs_edge  # noqa: F401
 from tests.test_library_store_support import LANGUAGES
+from tests.test_mark_fast import Window
+
+
+def _known_count(language):
+    """The known words counted from the file alone, nothing kept."""
+    with open(anki_sync._known_path(language), encoding="utf-8-sig") as f:
+        return anki_sync.known_figure(language, json.load(f)["words"]).total
 
 
 def _as_the_version_before_drew_it(page):
@@ -115,3 +126,83 @@ def test_an_ask_taken_back_then_its_word_ignored_gives_no_card_and_neither_undo_
     again = _press("card/make", lang, word, line)               # a new press is a new ask, made like any
     _look(ledger, lang)
     assert not again["already"] and _row(ledger, again["id"])["state"] == swap.QUEUED
+
+
+@needs_edge
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_word_marked_on_the_journey_undone_in_the_window_and_marked_again_reads_the_same_everywhere(language, monkeypatch):
+    # why: the press reads the known words once and hands that parse on, and List keeps its cards between presses: a
+    # parse or a card from before the window's Undo would show a count or a ✓ that isn't in the file
+    _drawn(language, monkeypatch)
+    window = Window(language)
+    monkeypatch.setattr(FakeServices, "mark_words", lambda self, *a, **k: window.mark_words(*a, **k))
+    monkeypatch.setattr(FakeServices, "undo_marks", lambda self, *a, **k: window.undo_marks(*a, **k))
+    with Edge(learners=True) as e:
+        j = Journey(e, language)
+        j.surasura(on=True)
+        j.open()
+        j.js("window.__J.toggleList(), true")
+        other = j.js("window.__J.wordNow(window.__J.seq(window.__J.S.ep)[1])[0]")
+        window.mark_words(language, [(other, "known")])
+        start = _known_count(language) - 1
+        window.undo_marks(language)
+
+        def agree(word, mark, count):
+            """The file, the footer, and the page's own mark and its card's button, after a look and a press elsewhere."""
+            assert _until(lambda: not j.queue() and word_marks.states(language, [word])[word] == mark)
+            assert _until(lambda: j.js("window.__J.hello().then(() => true)") and            # (looked at again)
+                          (j.js(f"window.__J.MARK.get({json.dumps(word)}) || null") == mark))
+            j.js("window.__J.go(window.__J.S.ep, 2), window.__J.go(window.__J.S.ep, 0), true")
+            lit = j.js("!!document.querySelector('#stage .lc[data-k=\"0\"] [data-act=\"known\"].lit')")
+            assert (lit, window.footer[0], _known_count(language)) == (mark == "known", count, count)
+        word = j.js("window.__J.go(window.__J.S.ep, 0), window.__J.wordNow(window.__J.curWordId())[0]")
+        known = "document.querySelector('#stage .lc[data-k=\"0\"] [data-act=\"known\"]').click(), true"
+        j.js(known)
+        agree(word, "known", start + 1)
+        assert window.undo_marks(language).done == [(word, "known", None)]
+        agree(word, None, start)
+        j.js(known)
+        agree(word, "known", start + 1)
+        assert window.undo_marks(language).done and word_marks.states(language, [word]) == {word: None}
+        agree(word, None, start)
+        assert e.errors() == []
+
+
+@LANGS
+def test_a_swap_from_the_journey_keeps_a_reading_corrected_by_hand_and_its_undo_then_puts_the_old_card_back(
+        ledger, lang, tmp_path, monkeypatch):  # noqa: F811
+    # why: the press reads its episode once for everything it asks; the Undo must still know the very card and line,
+    # and stop at what the learner typed
+    monkeypatch.setattr(swap, "in_place_on", lambda settings=None: True)
+    monkeypatch.setattr(swap, "kept_folder", lambda: str(tmp_path / "kept"))
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    _connects_card(ledger, lang, item)
+    line, text = _line(lang, item, other)
+    path = runner.Steps(settings_manager.load_settings()).subtitle(lang, {"id": 0, "item_id": item})
+    with open(os.path.splitext(path)[0] + ".mkv", "wb") as f:
+        f.write(b"mkv")
+    opens, real = [], runner.Steps._open
+    monkeypatch.setattr(runner.Steps, "_open", lambda self, language: (opens.append(language), real(self, language))[1])
+    got = door_routes.swap_route({"lang": lang, "word": word, "line_id": line, "item": item, "line": text,
+                                  "at": int(time.time() * 1000)}, None)
+    assert opens == [lang], "the episode is read once for the press"
+    anki = full._card(full.Anki(), lang)
+    anki.cards_[9000].update(queue=2, flags=0)                       # in reviews, no flag: the page's ⇄
+    before = {f: v["value"] for f, v in anki.notes_[900]["fields"].items()}
+    _look(ledger, lang, anki)
+    row = _row(ledger, got["id"])
+    assert (row["state"], row["line_id"], row["line"]) == (swap.QUEUED, line, text)
+    assert swap.write_in_place(anki, ledger, row, full._rendered(tmp_path, lang), full.MAPPING,
+                               swap.kept_folder())[0] == swap.IN_PLACE
+    full._job_made(ledger, _row(ledger, got["id"]), 900)
+    _look(ledger, lang, anki)
+    assert _row(ledger, got["id"])["state"] == swap.MADE
+    anki.notes_[900]["fields"]["SentenceFurigana"]["value"] = BY_HAND[lang]
+    with pytest.raises(tidy.Refused) as refused:
+        swap.undo(anki, ledger, lang, got["id"])
+    assert refused.value.say == swap.CHANGED and full._value(anki, "SentenceFurigana") == BY_HAND[lang]
+    assert _row(ledger, got["id"])["state"] == swap.MADE
+    anki.notes_[900]["fields"]["SentenceFurigana"]["value"] = ""
+    assert swap.undo(anki, ledger, lang, got["id"])["undone"]
+    assert {f: v["value"] for f, v in anki.notes_[900]["fields"].items()} == before

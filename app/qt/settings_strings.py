@@ -833,7 +833,7 @@ ROWS = {
     # 3.0.1 item 5 (AA-1, PROVISIONAL): the same switch asks AniList whether a show near its end is still airing
     "covers_download": ("Download covers", "Sends AniList a show's name or id, YouTube a video's id; gets a bilibili.com "
                                             "video's picture from Bilibili's picture server. Nothing else.",
-    "Fetch covers from AniList, YouTube or Bilibili; checks if a "
+    "Covers from AniList, YouTube or Bilibili; checks if a "
                                                                "show still airs.",
                         "covers download pictures anilist thumbnails posters"),
     "remove_downloaded_covers": ("Remove downloaded covers", "The pictures you chose and those beside your files stay",

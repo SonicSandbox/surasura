@@ -57,7 +57,7 @@ VERB = "Marking words"
 UNDO_DEPTH = 40
 WORD_MAX = 64                       # a word longer than this is no word of a list
 
-_UNDO = {}                          # language -> [(undo id, [(word, before, after, the write that marked it before)])]
+_UNDO = {}                          # language -> [(undo id, [(word, before, as left, the write that marked it before)])]
 _WROTE = {}                         # language -> {word (`_norm`): the id of the write that changed it last}
 _UNDO_LOCK = threading.Lock()
 _IDS = itertools.count(1)
@@ -121,7 +121,7 @@ def apply(language, marks, undoable=True, unknow=False, known=None, on_wait=None
         if result.done and result.error is None:    # (the lock still held: the writes are numbered in their order)
             with _UNDO_LOCK:
                 write, wrote = next(_IDS), _WROTE.setdefault(language, {})
-                words = [(word, before, after, wrote.get(_norm(word))) for word, before, after in result.done]
+                words = [(word, before, result.now[word], wrote.get(_norm(word))) for word, before, _mark in result.done]
                 wrote.update((_norm(word), write) for word, *_was in words)
                 if undoable:
                     result.undo_id = write
@@ -354,7 +354,10 @@ def _apply_held(language, wanted, result, unknow=False, known=None, only=None):
                 add_ignore.append(word)
                 listed.add(term)
         result.done.append((word, before, mark))
-        result.now[word] = mark
+        result.now[word] = (                        # as the files read then, not always the mark asked (Known on a word
+            "known" if mark == "known" and not known_elsewhere else     # Anki knows writes no entry of ours)
+            "ignore" if term in listed else
+            "learning" if (key in flip or key in turned and key not in unflip) and key not in known_any else None)
     if not result.done:
         return
     known_changed = bool(add_known or drop_known or flip or unflip)

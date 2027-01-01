@@ -218,6 +218,37 @@ def test_a_list_changed_by_another_program_since_is_left_as_it_is(lang):
     assert [w for w, _b, _a in u.done] == [a] and word_marks.states(lang, [a, b]) == {a: None, b: None}
 
 
+def test_an_undo_goes_by_what_the_write_left_in_the_files_not_by_the_mark_asked(lang):
+    """Still learning on a word only Surasura knew just takes its entry out, and Known on a word Anki knows writes no
+    entry: neither word has the mark asked for in the files, and each Undo still brings the mark before it back."""
+    word = NEW[lang][0]
+    anki = next(e["dictForm"] for e in _entries(lang) if anki_sync._is_known(e) and e.get("source") != "Surasura")
+    word_marks.apply(lang, [(word, "known")])
+    word_marks.apply(lang, [(anki, "ignore")])
+    learning = word_marks.apply(lang, [(word, "learning")])
+    known = word_marks.apply(lang, [(anki, "known")])
+    assert learning.now == {word: None} and known.now == {anki: None}
+    assert word_marks.states(lang, [word, anki]) == {word: None, anki: None}
+    assert word_marks.undo(lang, learning.undo_id).now == {word: "known"}
+    assert word_marks.undo(lang, known.undo_id).now == {anki: "ignore"}
+    assert word_marks.states(lang, [word, anki]) == {word: "known", anki: "ignore"}
+
+
+@pytest.mark.parametrize("before", word_marks.MARKS + (None,))
+@pytest.mark.parametrize("mark", word_marks.MARKS + (None,))
+def test_what_a_write_says_it_left_is_what_the_files_say_and_its_undo_gives_the_mark_before(lang, before, mark):
+    """Every mark after every mark, on a word Surasura alone knows of and on one from Anki."""
+    anki = next(e["dictForm"] for e in _entries(lang) if anki_sync._is_known(e) and e.get("source") != "Surasura")
+    words = [NEW[lang][0], anki]
+    word_marks.apply(lang, [(w, before) for w in words])
+    was = word_marks.states(lang, words)
+    r = word_marks.apply(lang, [(w, mark) for w in words])
+    assert r.now == word_marks.states(lang, words)
+    if r.undo_id is not None:
+        now = word_marks.undo(lang, r.undo_id).now                          # (the words that write changed)
+        assert now == {w: was[w] for w, _b, _a in r.done} and word_marks.states(lang, words) == was
+
+
 def test_the_last_undo_again_and_again_walks_back_through_one_words_marks(lang):
     """The plain Undo, press after press: each write undone hands the word back to the write before it."""
     word = NEW[lang][0]

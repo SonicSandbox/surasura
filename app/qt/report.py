@@ -342,8 +342,10 @@ class PictureMode:
                     self.standins.append(stand)
             elif isinstance(w, (QLabel, QAbstractButton)):
                 text = w.text()
-                new = scrub_text(text) if text else text
-                if new != text:
+                plain = text.replace(style.BREAK, "")              # (a break mark inside a name would hide it)
+                new = scrub_text(plain) if plain else plain
+                if new != plain:
+                    new = style.breakable(new) if plain != text else new
                     with QSignalBlocker(w):
                         w.setText(new)
                     self.swapped.append((w, text))

@@ -796,6 +796,7 @@ class OneLine(QLabel):
         return QSize(width, self.heightForWidth(width))
 
 
+BREAK = "\u200b"                                     # a place a line may break, drawn as nothing
 _UNBROKEN = re.compile(r"[!-\u024f]{25,}")           # (kanji and kana break anywhere by themselves)
 
 
@@ -803,7 +804,7 @@ def breakable(text):
     """`text` as drawn: a line may break after a path's backslash, and inside a long name with no space in it (a
     zero-width space there), so a long path wraps instead of widening the window. Only in labels nobody selects (the
     breaks would be copied); a label's accessible name keeps the words as they are."""
-    return _UNBROKEN.sub(lambda m: "\u200b".join(re.findall(".{1,8}", m.group())), text.replace("\\", "\\\u200b"))
+    return _UNBROKEN.sub(lambda m: BREAK.join(re.findall(".{1,8}", m.group())), text.replace("\\", "\\" + BREAK))
 
 
 class GlyphButton(QPushButton):

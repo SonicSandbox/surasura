@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (QComboBox, QLabel, QLineEdit, QListWidget, QPlainTe
 from app import scrub
 from app.qt import report as report_ui
 from app.qt import settings_controls as sc
-from app.qt import settings_rules, shell, windows
+from app.qt import settings_rules, shell, style, windows
 from tests import scrub_probe as probe_person
 from tests.flake_lints import ROOT, _parse, _text
 
@@ -270,6 +270,21 @@ def test_a_shortened_label_scrubs_its_whole_text_before_it_cuts(main, person, mo
         assert [x.text() for x in labels] == own                        # back to the whole path's own cut
     finally:
         other.close()
+
+
+def test_a_name_with_break_marks_inside_it_is_scrubbed_all_the_same(main, person, monkeypatch):
+    """A long path wraps at marks drawn as nothing, also inside a name: the home folder must still be found in it."""
+    other = windows.SecondaryWindow(main, "Setup")
+    words = f"{person.home}_old_copy_of_every_show_I_am_watching\\Videos couldn't be read · {person.home}\\Videos"
+    label = QLabel(style.breakable(words), other)
+    assert label.text().replace(style.BREAK, "") == words != label.text()
+    other.body.addWidget(label)
+    other.show()
+    seen = _during_grab(monkeypatch, other, label.text)
+    report_ui.take_pictures(main)
+    assert seen and all(person.home not in t.replace(style.BREAK, "") for t in seen)
+    assert seen[0].replace(style.BREAK, "") == scrub.identity().scrub(words)
+    assert label.text() == style.breakable(words)                    # put back
 
 
 def test_the_report_window_itself_is_never_pictured(main, person):

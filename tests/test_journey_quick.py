@@ -1,0 +1,98 @@
+"""The journey page's presses that did more than they were asked: each does its own work only, and shows what it did before.
+
+What a wrong answer costs: the light on one word while the keys act on another, a place that slips after the press, or an
+end card only passed by counted as read. The real page in headless Edge on the fixture's real words, ja and zh.
+"""
+import json
+import os
+import sys
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import journey_page_fixture as fx  # noqa: E402
+from journey_page_edge import find_edge  # noqa: E402
+
+pytestmark = pytest.mark.skipif(find_edge() is None, reason="Edge isn't installed here")
+
+EP, WORDS = 3, 100                                       # an episode of a hundred words
+DOOR = """window.__calls = []; window.__said = { swaps: [], chosen: [] }; window.__J_FAKE_DOOR = async (route, b) => {
+  window.__calls.push([route, JSON.parse(JSON.stringify(b))]);
+  if (route === "hello") return { ok: true, v: 1, library: null, routes: ["words/mark", "words/undo", "swap/queue", "card/make", "line/choose", "episode/prestudied"] };
+  if (route === "state") return Object.assign({ ok: true, at: Date.now() }, JSON.parse(JSON.stringify(window.__said)));
+  if (route === "words/mark") return { ok: true, done: b.marks.length, undo_id: "s." + window.__calls.length, stale: [] };
+  return { ok: true, asked: true, on: true, id: window.__calls.length }; };
+window.nap = (ms) => new Promise((r) => setTimeout(r, ms));
+window.rested = async () => { for (let n = 0, was = ""; n < 3;) { await nap(60); const st = document.getElementById("stage"), now = st.scrollTop + " " + st.scrollHeight + " " + st.querySelectorAll(".lc.far").length; n = now === was ? n + 1 : 0; was = now; } };
+window.at = () => { const st = document.getElementById("stage"), c = st.querySelectorAll(".lc.cur"), J = window.__J;
+  return { lit: c.length === 1 ? Number(c[0].dataset.k) : -c.length - 1, wi: J.S.wi, rail: Number(document.querySelector("#rail .rw.cur").dataset.k), word: J.wordNow(J.curWordId())[0],
+    shown: c.length ? c[0].querySelector(".wrow .w").textContent : "", top: c.length ? Math.round(c[0].getBoundingClientRect().top - st.getBoundingClientRect().top) : null, end: st.scrollHeight - st.clientHeight - st.scrollTop < 2 }; };
+window.side = (k) => document.querySelector(`#rail .rw[data-k="${k}"]`).click();"""
+
+
+@pytest.fixture(scope="module")
+def edge():
+    from journey_page_edge import Edge
+    with Edge(1280, 900) as e:
+        yield e
+
+
+@pytest.fixture(params=["ja", "zh"])
+def page(request, tmp_path, edge):
+    """-> run(js): a fresh page on the long episode, Surasura open; `js`'s own answer."""
+    path = os.path.join(str(tmp_path), f"quick-{request.param}.html")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(fx.assemble(fx.build(request.param, 6, words_per_ep=WORDS), extra_js=DOOR))
+    url = "file:///" + path.replace("\\", "/")
+
+    def run(js, lst=True):
+        for _ in range(2):                                  # (opened once to clear what the page kept, then afresh)
+            assert edge.open(url, seconds=30), edge.errors()
+            edge.evaluate("localStorage.clear(), sessionStorage.clear(), true")
+        return edge.evaluate(f"""(async () => {{ const J = window.__J, st = document.getElementById("stage"), $$ = (q) => [...document.querySelectorAll(q)];
+            await J.hello(); await J.loadEp({EP}); J.go({EP}, 0); if (J.S.list !== {json.dumps(lst)}) J.toggleList(); await rested(); window.__calls.length = 0; {js} }})()""")
+    run.lang = request.param
+    yield run
+    assert not edge.errors(), edge.errors()
+
+
+# ---- List: a word pressed in the side list ------------------------------------------------------------------------------
+
+def test_a_word_pressed_in_the_side_list_moves_the_light_and_keeps_every_card(page):
+    got = page("""const cards = $$("#stage .lc"), out = [];
+      for (const k of [80, 1, 55, 55, 4, 98, 32]) { side(k); const now = at(); await rested(); out.push([k, now, at(), $$("#stage .lc").every((c, n) => c === cards[n])]); }
+      return out;""")
+    for k, now, rested, same in got:
+        assert same, f"{k}: the cards were drawn anew"
+        for x in (now, rested):
+            assert (x["lit"], x["wi"], x["rail"]) == (k, k, k) and x["shown"], (k, x)
+            assert abs(x["top"]) <= 1 or x["end"] and x["top"] > 0, (k, x)                   # its card at the top, then too
+
+
+def test_the_keys_act_on_the_word_just_pressed(page):
+    got = page("""side(80); await rested(); const word = at().word; J.doAction("known"); await nap(80);
+      return { word, marked: __calls.filter(([r]) => r === "words/mark").map(([, b]) => b.marks[0].word), seen: __calls.filter(([r]) => r === "episode/prestudied").length };""")
+    assert got["marked"] == [got["word"]] and got["seen"] == 0
+
+
+def test_a_press_near_the_end_never_counts_the_episode_as_read(page):
+    """Its end card comes on screen with the last word: brought there by the press, not read to."""
+    got = page(f"""side({WORDS - 1}); await nap(1700); return __calls.filter(([r]) => r === "episode/prestudied").length;""")
+    assert got == 0
+
+
+def test_what_changed_since_the_list_was_drawn_shows_at_the_press(page):
+    """Another order, a mark, and the end card's count: a card kept from before would show the old one."""
+    got = page("""const id = J.seq(J.S.ep)[40]; J.setOrder("freq"); await rested(); const k = J.seq(J.S.ep).indexOf(id); side(k); await rested(); const other = at();
+      J.markWord("known", id); await nap(80); side(k ? 0 : 1); await rested();
+      return { other, k, word: J.wordNow(id)[1] || J.wordNow(id)[0], left: document.querySelector("#stage .lend [data-left]").textContent, want: J.page.left(J.S.ep), on: $$(`#stage .lc[data-k="${k}"] .btn.lit`).length };""")
+    assert got["other"]["lit"] == got["k"] and got["other"]["shown"] == got["word"]
+    assert got["on"] == 1 and f"{got['want']} still to learn" in got["left"]
+
+
+def test_scrolling_back_up_after_a_press_meets_real_heights(page):
+    """A card above with a guessed height would turn real under him and move the page."""
+    got = page("""side(90); await rested(); const left = $$("#stage .lc.far").filter((c) => Number(c.dataset.k) < 90).length, h = st.scrollHeight;
+      for (let n = 0; n < 12; n++) { st.scrollTop -= 300; await nap(30); } await rested(); return { left, h, now: st.scrollHeight, at: at() };""")
+    assert got["left"] == 0 and abs(got["now"] - got["h"]) <= 1 and got["at"]["lit"] == got["at"]["wi"], got

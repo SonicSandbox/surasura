@@ -2066,7 +2066,7 @@ function reachEnd(i, told) {
 }
 
 /* ---- List view (§1.1): the episode's words as cards; the card under the top edge is the one the keys act on ---- */
-let LIST_EP = -1, listObs = null;
+let LIST_EP = -1, listObs = null, LIST_AS = [], LIST_EC, LIST_END = "";   // (the list drawn: its episode, what its cards were drawn with, its end card)
 const D14_MS = 1000;
 /* A long episode's List (100 words and up) laid out every card before it showed one. Only the cards more than LIST_NEAR past
    his word wait (`far`) until they come near the screen: every card above his word has its real height, so the page
@@ -2082,14 +2082,61 @@ function drawList() {
   SINCE = { id: null, t: 0 };
   let h = `<div class="lv"><div class="meta"><span class="ml" data-tip="${esc(epTitle(i))}">${kindIcon(EPS[i][5], gemOf(i))} ${esc(epTitle(i))}</span> · ${s.length} words</div>`;
   s.forEach((id, k) => { h += `<div class="lc ${k === S.wi ? "cur" : ""}${k > S.wi + LIST_NEAR ? "far" : ""}" data-k="${k}">${wordHtml(id, wordNow(id), true)}</div>`; });
-  h += `<div class="lend" data-ep="${i}">${EPS[i][7] ? endHtml(i) : nothingHtml(i)}</div></div>`;
+  LIST_END = EPS[i][7] ? endHtml(i) : nothingHtml(i);
+  h += `<div class="lend" data-ep="${i}">${LIST_END}</div></div>`;
   setHtml(st, h);
   if (was != null) { const now = off(); if (now != null && Math.abs(now - was) >= 1) { st.scrollTop += now - was; KEPT_TOP = st.scrollTop; } }
-  LIST_EP = i;
+  LIST_EP = i; LIST_AS = listAs(i); LIST_EC = (EC.get(i) || {}).a;
   if (own) toWord(BROUGHT);                            // drawn again (the door's first answer), its cards' heights changed: still at his word
   watchListEnd();
   wantCards(i, true);
   drawDesk();
+}
+/* A word of the open episode pressed in the side list (`go`): its cards stand, the light moves (100 cards drawn anew took
+   200 ms). Only while they are what a drawing now would give: a mark, an ask or a setting draws its own part at once;
+   what doesn't is here, and any change in it draws the List whole. */
+const listAs = (i) => [seq(i), (D.routes || []).join(), D.state, D.other, preOf(i).on, HEAD.dirs.length];
+function listStands(i, k) {
+  const as = listAs(i);
+  return S.list && LIST_EP === i && k < (as[0] || []).length && !!$("stage").querySelector(".lv") && as.every((x, n) => x === LIST_AS[n]);
+}
+function listLight(k) {
+  const st = $("stage"), end = endHtml(S.ep), ec = (EC.get(S.ep) || {}).a;
+  SINCE = { id: null, t: 0 };
+  if (k === S.wi) drawDesk(); else listAt(k);
+  if (end !== LIST_END) { st.querySelector(".lend").innerHTML = LIST_END = end; st.__h = null; }
+  if (ec !== LIST_EC) { LIST_EC = ec; drawHeld(); }     // (what became of its cards came since: the marks' hovers, as the page rests)
+  watchListEnd();
+  wantCards(S.ep, true);
+}
+/* Before the page goes to a card: the cards two screens above it and one below stand at their real height, so it goes to the
+   very card and no guess near it turns real and moves it after. The rest above, as the page rests (`listAbove`). */
+function listNear(el) {
+  const st = $("stage"), y = (c) => c.getBoundingClientRect().top;
+  if (!st.querySelector(".lc.far")) return;
+  for (const [on, room] of [["previousElementSibling", 2], ["nextElementSibling", 1]])
+    for (let c = el; c && Math.abs(y(c) - y(el)) < room * st.clientHeight;) for (let n = 0; c && n < 4; n++, c = c[on]) c.classList.remove("far");
+  listAbove();
+}
+let ABOVE = false, WHEELED = 0;                         // (one at a time; when he last scrolled)
+function listAbove(held) {                             // a few at a time, his place held: scrolling back up meets no guess
+  if (ABOVE) return;
+  ABOVE = true;
+  idle(() => {
+    ABOVE = false;
+    const st = $("stage"), at = S.list && (st.querySelector(".lc.cur") || st.querySelector(".lend")), far = at ? [...st.querySelectorAll(".lc.far")].filter((c) => Number(c.dataset.k) < S.wi).slice(-8) : [];
+    if (!far.length) return;
+    if (performance.now() - WHEELED > 200) {
+      // (`held`: the place as it was at the first few, so their fractions of a pixel never add up)
+      const same = held && held[0] === S.wi && held[1] === st.scrollTop, y = same ? held[2] : at.getBoundingClientRect().top, own = ownTop();
+      st.style.overflowAnchor = "none";                // (the browser's own hold would answer too, a pixel off, as a scroll of his)
+      for (const c of far) c.classList.remove("far");
+      const by = at.getBoundingClientRect().top - y;
+      if (Math.abs(by) >= .5) { st.scrollTop += by; SEEN_TOP = st.scrollTop; if (own) OWN_TOP = SEEN_TOP; else KEPT_TOP = SEEN_TOP; }
+      held = [S.wi, st.scrollTop, y];
+    }
+    requestAnimationFrame(() => setTimeout(() => { st.style.overflowAnchor = ""; listAbove(held); }));
+  });
 }
 function watchListEnd() {                              // D14: its end on screen one full second marks it
   if (listObs) listObs.disconnect();
@@ -2124,6 +2171,7 @@ function moved() {                                    // he goes on in List hims
 function toWord(brought) {
   if (!brought) moved();
   const st = $("stage"), el = S.list && S.wi > 0 ? st.querySelector(`.lc[data-k="${S.wi}"]`) || st.querySelector(".lend") : null;
+  if (el) listNear(el);
   if (el) st.scrollTop += el.getBoundingClientRect().top - st.getBoundingClientRect().top; else st.scrollTop = 0;   // (this box alone: scrollIntoView moved a low window's whole page too)
   OWN_TOP = SEEN_TOP = st.scrollTop; OWN_WI = S.wi;
   if (brought) BROUGHT = brought === "look" ? brought : OWN_TOP > 0 || S.filter > 0;   // (a list that fits whole is all on screen: nothing was brought, unless a filter made it short: J-PLACE; or the search brought him: J-FIND)
@@ -2132,6 +2180,7 @@ const ownTop = () => $("stage").scrollTop === OWN_TOP && S.wi === OWN_WI;   // s
 function listScrolled() {
   const st = $("stage"), to = st.scrollTop, down = to > SEEN_TOP;
   if (!S.list || ownTop() || to === KEPT_TOP) return;
+  WHEELED = performance.now();
   KEPT_TOP = -1;
   OWN_TOP = -1; SEEN_TOP = to; if (down) moved();
   const top = st.getBoundingClientRect().top + 8;
@@ -2149,10 +2198,13 @@ function go(i, wi, look) {                             // `look`: brought there 
   if (i == null || i < 0 || i >= EPS.length) return;
   const changed = i !== S.ep;
   if (changed && !(S.back && S.back.jump)) S.back = placeNow();   // (the ↩'s place stays until you are back: J-FIND)
-  S.ep = i; S.wi = wi == null ? 0 : wi; S.pitchShown = false; endOff();
-  if (S.wi < 0) { const s = seq(i); S.wi = s ? s.length : 0; }
-  drawWord();
-  rail.update("where");
+  if (!changed && !look && wi >= 0 && listStands(i, wi)) { if (S.pitchShown) { S.pitchShown = false; drawPart("reading"); } endOff(); listLight(wi); }
+  else {
+    S.ep = i; S.wi = wi == null ? 0 : wi; S.pitchShown = false; endOff();
+    if (S.wi < 0) { const s = seq(i); S.wi = s ? s.length : 0; }
+    drawWord();
+    rail.update("where");
+  }
   toWord(look || true);
   if (!S.list) loadEp(i).then(() => { if (S.ep === i && !S.list) stepOn(i, curWordId()); });   // the word shown: a step onto it (List: a press on its card)
   saveSoon();

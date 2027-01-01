@@ -381,7 +381,8 @@ class GoalSheet(motion.Overlay):
         ones made, gone ones dropped; laid out again only when the order changed."""
         works = self.goal.works if self.goal is not None else ()
         keys = [w.key for w in works]
-        for key in [k for k in self.tiles if k not in set(keys)]:
+        present = set(keys)
+        for key in [k for k in self.tiles if k not in present]:
             tile = self.tiles.pop(key)
             tile.hide()
             tile.deleteLater()

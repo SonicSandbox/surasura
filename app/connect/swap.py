@@ -2344,7 +2344,7 @@ class AnkiSwap(tidy.AnkiConnectTidy):
 # --------------------------------------------------------------------------- #
 # Undo
 # --------------------------------------------------------------------------- #
-def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN):
+def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN, wrote=lambda: None):
     """One swap undone -> {"undone": True, "word"}: the new card removed with a backup (`tidy.run`, why "swap": a card
     you studied or changed stays — moved to a deck of your own too — `tidy.Refused`, and nothing here changes), then
     the old card as the swap found it (the loop's flagged card and the cards it took unsuspended, never another the
@@ -2353,7 +2353,8 @@ def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN
     swap keeps it out, none: `_old_back`), then
     the swap `undone` in the queue and the ledger together (the queue's write fails: neither changes, and a retry
     finishes it — the new card isn't deleted twice). `ours`: the deck Surasura shows for the language's new cards (`fields.surasura_deck`), handed to
-    Tidy as an ordinary tidy hands it — a card with no home on record is Surasura's only there. Refused (`Refused`)
+    Tidy as an ordinary tidy hands it — a card with no home on record is Surasura's only there. `wrote()`: called once
+    Anki's cards changed, whatever fails after (its sync is owed: `act_undo`). Refused (`Refused`)
     when it isn't made or is undone already (the queue's word first); Anki's Reviewing / Busy / errors, and a queue
     that can't be read or written, raise as Tidy's do."""
     ensure(ledger)
@@ -2374,7 +2375,7 @@ def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN
     if entry is not None and entry.get("state") == swap_queue.WAITING:
         _queue_made(language, row["ref"], row["new_note"])  # the queue's made write had failed: it takes it first
     if row.get("kind") == IN_PLACE:
-        return _undo_in_place(anki, ledger, language, row, entry, open_store)
+        return _undo_in_place(anki, ledger, language, row, entry, open_store, wrote)
     others = _rows(ledger, "language = ? AND new_note = ? AND state = ? AND id != ?",
                    (language, row["new_note"], MADE, row["id"]))
     gone = not any(isinstance(n, dict) and n.get("noteId") for n in anki.notes([int(row["new_note"])]) or ())
@@ -2384,6 +2385,7 @@ def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN
                               ours=ours)
         except tidy.Refused as e:
             raise tidy.Refused(KEPT if e.say == tidy.ALL_KEPT else e.say) from None
+        wrote()
         _set(ledger, row["id"], tidy_id=tidied.get("id"))   # a retry after the old card's write failed skips it
     with anki.writer(VERB):
         if anki.reviewing():
@@ -2397,6 +2399,7 @@ def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN
         back = _old_back(anki, row, keep_tag=bool(still), flag=flag, took=took,   # a card another made swap took
                          hold=bool(journey) if loop else bool(still), unflag=loop, move=loop)  # stays out: its own
         #                                                                         Undo gives it back
+        wrote()
         with ledger.transaction():      # under the lock (a look never tags it again), the queue's write inside the
             _update(ledger.conn, row["id"], state=UNDONE)       # ledger's: either fails, neither changes
             if journey and back:        # a journey ⇄ still holds the old card out: these go back with its Undo
@@ -2407,7 +2410,7 @@ def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN
     return {"undone": True, "word": row["word"]}
 
 
-def _undo_in_place(anki, ledger, language, row, entry, open_store=None):
+def _undo_in_place(anki, ledger, language, row, entry, open_store=None, wrote=lambda: None):
     """An in-place swap undone: the field writer's record put back (`sentence_audio.undo`: every old value, the old
     clip and picture stored again, the tag off — only while every field still holds what the swap wrote, else
     `CHANGED` and nothing changes; the card read again first — one Anki didn't change, its editor open, is
@@ -2429,6 +2432,7 @@ def _undo_in_place(anki, ledger, language, row, entry, open_store=None):
             raise tidy.Refused(sentence_audio.NOT_APPLIED)      # open in Anki's editor: nothing closed, press again
         if got.get("kept") or not got.get("emptied"):
             raise tidy.Refused(CHANGED)
+        wrote()
     with ledger.transaction():
         _update(ledger.conn, row["id"], state=UNDONE)
         ledger.conn.execute("UPDATE outcomes SET outcome = 'undone' WHERE job_id = ? AND note_id = ? AND outcome = "
@@ -2518,20 +2522,23 @@ def _old_back(anki, row, keep_tag=False, flag=GREEN, took=None, hold=False, unfl
 
 def act_undo(settings, language, swap_id):
     """*Undo* on a swap (Needs you) -> {"undone": True} or {"why": plain words}; anything else (a disk or ledger error)
-    raises to the window's press, which says it failed."""
+    raises to the window's press, which says it failed. Anki's sync is owed once its cards changed, as after every
+    other Undo — also when the queue's own write failed then (the next press only finishes the record, and owes none)."""
     from app import anki_connect, locks
     from app.connect import fields, library, review_loop
+    from app.connect import undo as undoing
     from app.connect.ledger import Ledger, TooNew, path
     from app.connect.undo import NO_ANKI, NO_LEDGER, Reviewing
     if os.environ.get("SURASURA_NO_ANKI_SYNC"):
         return {"why": NO_ANKI}
     if not os.path.exists(path()):
         return {"why": NO_LEDGER}
+    written = []
     try:
         with Ledger() as ledger:
             return undo(AnkiSwap(anki_connect.address(settings)), ledger, language, swap_id,
                         lambda: library.open_store(language), ours=fields.surasura_deck(settings, language),
-                        flag=review_loop.move_flags(settings)[review_loop.SWAP])
+                        flag=review_loop.move_flags(settings)[review_loop.SWAP], wrote=lambda: written.append(True))
     except tidy.Refused as e:
         return {"why": e.say}
     except Reviewing:
@@ -2542,6 +2549,9 @@ def act_undo(settings, language, swap_id):
         return {"why": f"Anki didn't answer ({e})."}
     except TooNew as e:
         return {"why": str(e)}
+    finally:
+        if written:
+            undoing.owe_sync(settings)
 
 
 # --------------------------------------------------------------------------- #

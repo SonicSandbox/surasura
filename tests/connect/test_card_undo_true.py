@@ -539,3 +539,58 @@ def test_the_look_before_a_write_costs_one_question_a_chunk(door, notes, ledger,
     got = sa.replace(notes, ledger, FIRST, {"Hint": "x"}, {"Hint": ""}, tag="t")
     assert got["filled"] == [FIRST] and door.asked == ["guiReviewActive", "guiReviewActive", "notesInfo", "multi",
                                                        "updateNoteFields", "notesInfo", "addTags"]
+
+
+# --------------------------------------------------------------------------- #
+# 4 · An Undo of a finished swap tells the sync
+# --------------------------------------------------------------------------- #
+@pytest.fixture
+def owed(monkeypatch):
+    """The syncs owed, by *Undo* as *Needs you* presses it."""
+    from app.connect import undo as undoing
+    out = []
+    monkeypatch.setattr(undoing, "owe_sync", out.append)
+    monkeypatch.delenv("SURASURA_NO_ANKI_SYNC", raising=False)
+    return out
+
+
+def _press(anki, lang, row, monkeypatch):
+    monkeypatch.setattr(swap, "AnkiSwap", lambda url: anki)
+    return swap.act_undo({"junban_deck": "Mining"}, lang, row["id"])
+
+
+@LANGS
+def test_an_undo_of_a_swap_owes_ankis_sync_once_and_a_refused_one_none(ledger, lang, tmp_path, monkeypatch, owed):
+    """Before: the old sentence was back on this computer alone until some other write synced."""
+    _kept_in(tmp_path, monkeypatch)
+    anki, _first, row = _swapped(ledger, lang, tmp_path, monkeypatch)
+    anki.editor_open.add(900)
+    assert _press(anki, lang, row, monkeypatch) == {"why": sa.NOT_APPLIED} and owed == []
+    anki.editor_open.clear()
+    anki.notes_[900]["fields"]["SentenceFurigana"]["value"] = BY_HAND[lang]
+    assert _press(anki, lang, row, monkeypatch) == {"why": swap.CHANGED} and owed == []
+    anki.notes_[900]["fields"]["SentenceFurigana"]["value"] = ""
+    assert _press(anki, lang, row, monkeypatch)["undone"] and owed == [{"junban_deck": "Mining"}]
+    assert _press(anki, lang, row, monkeypatch) == {"why": swap.ALREADY} and len(owed) == 1
+
+
+@LANGS
+def test_an_undo_whose_own_record_failed_still_owes_the_sync_and_its_second_press_none(ledger, lang, tmp_path,
+                                                                                       monkeypatch, owed):
+    _kept_in(tmp_path, monkeypatch)
+    anki, _first, row = _swapped(ledger, lang, tmp_path, monkeypatch)
+    with monkeypatch.context() as m, pytest.raises(OSError):
+        m.setattr(swap.swap_queue, "undone", lambda *a: (_ for _ in ()).throw(OSError("the disk is full")))
+        _press(anki, lang, row, monkeypatch)
+    assert len(owed) == 1, "Anki's card is back already: that is to be synced"
+    assert _press(anki, lang, row, monkeypatch)["undone"] and len(owed) == 1
+
+
+@LANGS
+def test_an_undo_of_a_swaps_new_card_owes_the_sync_too(ledger, lang, monkeypatch, owed):
+    from tests.connect.test_kantan_sl_swap import SHOWN, _made_swap
+    anki, swap_id = _made_swap(ledger, monkeypatch, lang, home=None, deck=SHOWN)
+    monkeypatch.setattr(swap, "AnkiSwap", lambda url: anki)
+    assert swap.act_undo({}, lang, swap_id) == {"why": swap.KEPT} and owed == []
+    shown = {"junban_deck": SHOWN, "junban_scope": "deck"}
+    assert swap.act_undo(shown, lang, swap_id)["undone"] and owed == [shown]

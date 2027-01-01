@@ -169,7 +169,7 @@ def test_page_three_lists_two_folders_refuses_the_data_folder_and_one_is_removed
     reason = store._not_a_source(path_utils.get_data_path("ja"))
     assert store.sources(all=True) == []                           # picking writes nothing
     store.close()
-    assert reason and page.refused_line.text() == S.FOLDER_REFUSED.format(
+    assert reason and page.refused_line.accessibleName() == S.FOLDER_REFUSED.format(
         folder=os.path.normpath(path_utils.get_data_path("ja")), why=reason)
     assert not page.refused_line.isHidden()
     for b in page.folders_part.findChildren(QPushButton):           # every control says what it does

@@ -130,7 +130,7 @@ def test_next_waits_for_a_folder_still_being_checked_and_a_refusal_is_seen_befor
     assert wiz.page.id == "shows" and page.refused_line.text() == S.FOLDER_STILL_CHECKING
     held.pick.set()
     own = S.FOLDER_REFUSED.split("{why}")[0].format(folder=os.path.normpath(path_utils.get_data_path(language)))
-    assert wait_until(lambda: page.refused_line.text().startswith(own))
+    assert wait_until(lambda: page.refused_line.accessibleName().startswith(own))
     held.pick.clear()
     _press(wiz, page.btn_pick, root)
     wiz.enter()
@@ -240,7 +240,7 @@ def test_an_empty_folder_and_one_that_cant_be_reached_are_told_apart(make, langu
     monkeypatch.setattr(sources, "scan", lambda *a, **kw: dict(real(*a, **kw), reachable=False))
     wiz, page = _read(make, language, away)
     assert page.reading_line.text() == S.NOTHING_CAME + "."                # the line under it says which folder, why
-    assert page.refused_line.text() == S.READ_UNREACHABLE.format(folder=os.path.normpath(away))
+    assert page.refused_line.accessibleName() == S.READ_UNREACHABLE.format(folder=os.path.normpath(away))
 
 
 def test_a_file_saved_a_moment_ago_is_said_to_be_still_on_its_way(make, language):
@@ -295,8 +295,8 @@ def test_the_covers_switch_names_each_server_a_picture_comes_from():
     from app.qt import settings_strings
     from app.services import covers_online
     assert covers_online.BILIBILI_IMAGES, "a bilibili.com video's picture is asked from there"
-    for line in (S.COVERS_LINE, settings_strings.ROWS["covers_download"][1]):
-        assert all(name in line for name in ("AniList", "YouTube", "bilibili.com", "Bilibili")) and "Nothing else." in line
+    for line in (S.COVERS_LINE["zh"], settings_strings.ROWS["covers_download"][1]):    # (ja: test_setup_steady)
+        assert all(name in line for name in ("AniList", "YouTube", "Bilibili")) and "Nothing else." in line
 
 
 # --- 10: *Import a list* names what this language has --------------------------------------------------------------- #

@@ -705,8 +705,8 @@ def test_a_youtube_fetch_that_brings_nothing_says_why_on_the_page_and_setup_goes
                      "your internet connection"])
     line = S.YOUTUBE_FAILED.format(why="could not read https://www.youtube.com/watch?v=eFwn9e8IYsI: YouTube couldn't "
                                        "be reached: check your internet connection")
-    assert wiz.waiting is None and wiz._read_done and wiz.fetching is None and wiz.say_line.text() == line
-    assert wiz.page.id == "order" and page.links.toPlainText() == "" and page.refused_line.text() == line
+    assert wiz.waiting is None and wiz._read_done and wiz.fetching is None and wiz.say_line.accessibleName() == line
+    assert wiz.page.id == "order" and page.links.toPlainText() == "" and page.refused_line.accessibleName() == line
     assert "shows" in wiz.steps.warned
 
 

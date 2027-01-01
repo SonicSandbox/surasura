@@ -422,6 +422,8 @@ def test_a_swap_whose_job_ended_keeps_the_card_with_its_typed_reading(ledger, la
     ledger.end_batch(other, 1, "done", [{"word": row["word"], "reading": row["reading"] or "", "outcome": "made",
                                          "note_id": 901, "sentence": "x"}])
     ledger.set_state(other, "done")
+    gone = ledger.queue_swap(lang, 78, row["word"], row["reading"] or "", row["at"])    # ... and one taken back: no card
+    ledger.set_state(gone, "dropped", reason="taken back")
     for _look in range(2):
         swap.look(Steps(), ledger, lang, store_id="s1", anki=anki, files=5)
     now = _row(ledger, row["id"])

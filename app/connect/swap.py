@@ -1981,9 +1981,9 @@ def _keep_written(ledger, language, row, out):
     note = int(row["old_note"])
     job = ledger.conn.execute(
         "SELECT id, item_id FROM jobs WHERE language = ? AND kind = ? AND words = ? AND id NOT IN (SELECT job_id FROM "
-        "outcomes WHERE outcome = 'made') ORDER BY id = ? DESC, id DESC LIMIT 1",
+        "outcomes WHERE outcome = 'made') ORDER BY id = ? DESC, item_id IS ? DESC, id DESC LIMIT 1",
         (language, ledger_mod.SWAP, json.dumps([[row["word"], row.get("reading") or ""]], ensure_ascii=False),
-         row.get("job_id") or 0)).fetchone()
+         row.get("job_id") or 0, row.get("item_id"))).fetchone()
     if job is None:
         return False
     value = sentence_audio.record(ledger, row["wrote"])["notes"][str(note)]

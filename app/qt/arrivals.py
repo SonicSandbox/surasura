@@ -1805,7 +1805,8 @@ class ArrivalsTray(motion.Overlay):
         self.leaving = frozenset()          # the rows of `leaving`: item ids a skip takes, gone from its press —
         self._skips = {}                    # the union of each skip's own: {its token: [ids, saved]})
         self._back = {}                     # HIER-P1: an Undo's rows painted back ahead of the store's view — {its
-        #                                     token: [rows, its change, its undo landed, views since, at, language]}
+        #                                     token: [rows, its change, its undo landed, views since, at, language,
+        #                                     the reader's ask made at the landing (0: its answer came; None: none)]}
         self._moved_rows = collections.OrderedDict()    # ... the rows of the newest saved moves, by change (Ctrl+Z's, `undo_moved`)
         self._back_timer = QTimer(self)
         self._back_timer.setSingleShot(True)
@@ -1869,7 +1870,10 @@ class ArrivalsTray(motion.Overlay):
         object are repainted; an unchanged view (the same tuple, S1's cache) touches nothing (S19). While the tray is
         closed the groups are only kept (no row work): `open` brings the rows up to date."""
         if groups is self._given:
-            return False
+            n = len(self._back)
+            if n:
+                self._settle_back(groups)                # (the answer an Undo waited for, nothing changed in it)
+            return len(self._back) != n and self._leaving(force=True)
         self._given = groups
         if any(s[1] for s in self._skips.values()):
             self._settled(groups, view=True)             # (a saved skip's ids the store's view no longer holds)
@@ -1990,7 +1994,7 @@ class ArrivalsTray(motion.Overlay):
     def _back_now(self, token, rows, change, language):
         """HIER-P1: `rows` painted back now, for the undo of `change` (None: not saved yet — the save names it);
         `language`: the library they were taken from (another's view never shows them)."""
-        self._back[token] = [rows, change, False, 0, time.monotonic(), language]
+        self._back[token] = [rows, change, False, 0, time.monotonic(), language, None]
         self._arm_back()
 
     def _arm_back(self):
@@ -2020,10 +2024,11 @@ class ArrivalsTray(motion.Overlay):
                 if len(s) > 3 and s[3].change is change:
                     del self._skips[token]
                     changed = True
-            for e in self._back.values():
-                if e[1] is change:
-                    e[2], e[4] = True, time.monotonic()     # (its BACK_S runs again from the landing)
-            if self._back:                       # (the reader's view of it may have come first: let go of what it holds)
+            mine = [e for e in self._back.values() if e[1] is change]
+            ask = self._ask_view() if mine else None
+            for e in mine:
+                e[2], e[4], e[6] = True, time.monotonic(), ask      # (its BACK_S runs again from the landing)
+            if self._back:                       # (no answer to wait for: let go of what the view given holds)
                 n = len(self._back)
                 self._settle_back(self._given)
                 changed = changed or len(self._back) != n
@@ -2036,16 +2041,37 @@ class ArrivalsTray(motion.Overlay):
             self._leaving(force=True)
         return changed
 
+    def _ask_view(self):
+        """The reader asked, as an undo lands, for a view read after it (`republish`). -> the ask's number, or None (a
+        reader that can't answer). The view given may be from before the move, its row still in it, and the one of the
+        move still being built: rows let go for it left again with that one and came back with the next."""
+        reader = getattr(self._moves(), "reader", None)
+        if getattr(reader, "answered", None) is None or getattr(reader, "republish", None) is None:
+            return None
+        return reader.republish()
+
+    def view_came(self, view):
+        """(`shell.show_library`, every view of the reader's, a held one too.) The answer to an undo's ask came: its rows
+        are the store's to show from the next groups given."""
+        waiting = [e for e in self._back.values() if e[6]]
+        if waiting:
+            n, answer = self._moves().reader.answered()
+            for e in waiting:
+                if answer is view and n >= e[6]:
+                    e[6] = 0
+
     def _settle_back(self, groups, view=False):
-        """HIER-P1: an Undo's rows let go — once its undo landed and the store's view holds them (or SETTLE_VIEWS of
-        its views went by), or `BACK_S` after its press (or its landing) with neither, or on another language's view."""
+        """HIER-P1: an Undo's rows let go — once its undo landed and the reader's view read after it came (`_ask_view`; a
+        reader that can't be asked: a view that holds them, or SETTLE_VIEWS of its views), or `BACK_S` after its press
+        (or its landing) without it, or on another language's view."""
         held = {i for g in groups for a in g.rows for i in a.item_ids}
         language, now = getattr(self.win, "language", None), time.monotonic()
         for token, e in list(self._back.items()):
-            rows, _change, landed, _views, at, lang = e
+            rows, _change, landed, _views, at, lang, ask = e
             if lang != language:
                 del self._back[token]
-            elif landed and (all(held.issuperset(r[3].item_ids) for r in rows) or e[3] + bool(view) >= SETTLE_VIEWS):
+            elif landed and (ask == 0 if ask is not None else all(held.issuperset(r[3].item_ids) for r in rows)
+                             or e[3] + bool(view) >= SETTLE_VIEWS):
                 del self._back[token]
             elif now - at > BACK_S:
                 del self._back[token]

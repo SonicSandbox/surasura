@@ -2533,6 +2533,9 @@ class ShellWindow(QMainWindow):
             self._guide_view_moved(view)            # ... and its path follows a Done, a title, an arrival
         moves = getattr(self, "moves", None)
         if moves is not None:
+            tray = getattr(self, "arrivals_tray", None)
+            if tray is not None:
+                tray.view_came(view)                # (an Undo's rows wait for it, held by the drag or not)
             view = moves.view_in(view)
             if view is None:
                 return

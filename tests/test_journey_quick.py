@@ -104,6 +104,18 @@ def test_what_changed_since_the_list_was_drawn_shows_at_the_press(page):
     assert got["on"] == 1 and f"{got['want']} still to learn" in got["left"]
 
 
+@pytest.mark.parametrize("change", [
+    "J.prestudied(EP);", "J.prestudied(EP + 1);", "J.markWord('known', J.seq(EP + 1)[0]);",
+    "J.D.routes = J.D.routes.filter((r) => r !== 'card/make' && r !== 'swap/queue');"],       # (the door said it has none of it)
+    ids=["this-episode-pre-studied", "the-next-pre-studied", "a-word-of-the-next-known", "no-more-cards-asked"])
+def test_after_a_press_every_card_is_as_a_list_drawn_anew_shows_it(page, change):
+    """Whatever came between the drawing and the press: a card, or the end card, kept from before would show the old state."""
+    got = page("const EP = J.S.ep; await J.loadEp(EP + 1); side(30); await rested();" + change + """ await nap(300); side(60); await rested();
+      const all = () => $$("#stage .lc, #stage .lend").map((c) => c.innerHTML), kept = all(); J.drawWord(); await rested(); const anew = all();
+      return [kept.length, anew.length, kept.flatMap((h, k) => h === anew[k] ? [] : [k])];""")
+    assert got == [WORDS + 1, WORDS + 1, []]
+
+
 def test_scrolling_back_up_after_a_press_meets_real_heights(page):
     """A card above with a guessed height would turn real under him and move the page."""
     got = page("""side(90); await rested(); const left = $$("#stage .lc.far").filter((c) => Number(c.dataset.k) < 90).length, h = st.scrollHeight;

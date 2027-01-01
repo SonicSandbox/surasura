@@ -3413,9 +3413,9 @@ class SetupWizard(QWidget):
         return target
 
     def _comes_back(self):
-        """Closed now, setup opens again at the next start (`setup_wizard.should_open`): never finished, and not a 2.x
-        profile's (its pages are shown once: `_seen`)."""
-        return not (self._finished or self.upgrading or self._settings().get("onboarding_completed") is True)
+        """Closed now, setup opens again at the next start (`setup_wizard.should_open`): never finished (a 2.x
+        profile's is: its pages are shown once, `_seen`)."""
+        return not (self._finished or self._settings().get("onboarding_completed") is True)
 
     def _seen(self):
         """A 2.x profile's wizard closing unfinished: its pages seen, so it opens once (*Skip* / close keep the rest)."""

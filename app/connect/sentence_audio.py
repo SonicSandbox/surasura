@@ -455,8 +455,7 @@ def replace(anki, ledger, note_id, new, was, media=None, keep_dir=None, tag=None
             why = _not_as(_look(anki, [n]).get(n), {f: was[f] for f in new})     # its media stored: as it was read still?
             if not why:
                 anki.update(n, value)
-                now = (_by_id(anki.notes([n])).get(n) or {}).get("fields") or {}
-                if any(str((now.get(f) or {}).get("value") or "") != v for f, v in value.items()):
+                if not _holds(_by_id(anki.notes([n])).get(n), value):
                     why = NOT_APPLIED
             if why:
                 _unused(anki, rec["media"])                   # stored for a write that isn't there: none left behind
@@ -486,7 +485,7 @@ def holds_written(note, rec, n):
     """Does the note still hold all a `replace` record wrote in it — its `loose` fields aside, which another fill or the
     learner may have written since?"""
     wrote = (rec.get("notes") or {}).get(str(n))
-    return bool(wrote) and all(_value_of(note, f) == v for f, v in wrote.items() if f not in (rec.get("loose") or ()))
+    return bool(wrote) and _holds(note, {f: v for f, v in wrote.items() if f not in (rec.get("loose") or ())})
 
 
 def settle(anki, ledger, rid, verb=VERB, refills=None):
@@ -674,9 +673,8 @@ def _undo_fill(anki, ledger, rid, rec):
         if note is None:
             kept[n] = GONE
             continue
-        now = ((note.get("fields") or {}).get(field) or {}).get("value")
-        if now != value:
-            kept[n] = "never written" if not now else "changed since"
+        if not _holds(note, {field: value}):
+            kept[n] = "changed since" if _value_of(note, field) else "never written"
             continue
         back[n] = {field: (rec.get("prior") or {}).get(str(n), "")}
         anki.update(n, back[n])

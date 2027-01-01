@@ -11,6 +11,7 @@ SentenceAudio / Picture), their sentences the real 杜子春 line-up's (`Test Re
 real files on disk; Anki is a fake answering as AnkiConnect does (notesInfo's shape).
 """
 import contextlib
+import unicodedata
 import os
 
 import pytest
@@ -73,7 +74,7 @@ class FakeAnki:
             raise RuntimeError("Anki stopped answering")
         self.calls.append(("update", nid, tuple(fields)))
         for k, v in fields.items():
-            self.notes_[nid]["fields"][k]["value"] = v
+            self.notes_[nid]["fields"][k]["value"] = unicodedata.normalize("NFC", v)     # as Anki keeps a text
 
     def tag(self, ids, tag, on=True):
         assert self.locked

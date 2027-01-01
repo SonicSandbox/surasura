@@ -11,6 +11,7 @@ the swap's tests keep the full Swap's fake. A note open in Anki's editor is a no
 """
 import base64
 import contextlib
+import unicodedata
 
 import pytest
 
@@ -57,7 +58,7 @@ class Door:
 
     def _updateNoteFields(self, note):
         if note["id"] not in self.open_:
-            self.notes[note["id"]]["fields"].update(note["fields"])
+            self.notes[note["id"]]["fields"].update({k: unicodedata.normalize("NFC", v) for k, v in note["fields"].items()})
 
     def _addTags(self, notes, tags):
         for n in notes:
@@ -565,6 +566,44 @@ def test_the_look_before_a_write_costs_one_question_a_chunk(door, notes, ledger,
     got = sa.replace(notes, ledger, FIRST, {"Hint": "x"}, {"Hint": ""}, tag="t")
     assert got["filled"] == [FIRST] and door.asked == ["guiReviewActive", "guiReviewActive", "notesInfo", "multi",
                                                        "updateNoteFields", "notesInfo", "addTags"]
+
+
+# か + U+3099; a compatibility 隣. Anki keeps a text composed (26.9.2, DevTest: both). An AI's translation reaches `fill`
+# as given; Anki Miner 3.15's render composes its lines itself, so a swap's are only so by an older one.
+LOOSE_TEXT = {"ja": "か\u3099っこうの本を借りてもいいですか。", "zh": "我们\uf9b5子上再来吧。"}
+
+
+@LANGS
+def test_a_line_anki_composes_is_written_found_again_and_undone(door, notes, ledger, lang):
+    """Before: read back raw, such a write was *not applied*: its record closed while the card had changed."""
+    new, old = LOOSE_TEXT[lang], CASES[lang][1]
+    door.add(FIRST, Sentence=old, Hint="")
+    got = sa.replace(notes, ledger, FIRST, {"Sentence": new}, {"Sentence": old}, tag="t")
+    assert got["filled"] == [FIRST] and door.notes[FIRST]["tags"] == ["t"]
+    now = door.notes[FIRST]["fields"]["Sentence"]
+    assert now == unicodedata.normalize("NFC", new) != new
+    assert sa.holds_written(notes.notes([FIRST])[0], sa.record(ledger, got["id"]), FIRST)
+    assert swap.sentences.same_line(new, [now]), "the ledger's line and the card's are one line"
+    assert sa.undo(notes, ledger, got["id"])["emptied"] == [FIRST] and door.notes[FIRST]["fields"]["Sentence"] == old
+    filled = sa.fill(notes, ledger, None, field="Hint", tag="t", texts={FIRST: new})
+    assert filled["filled"] == [FIRST] and sa.undo(notes, ledger, filled["id"])["emptied"] == [FIRST]
+    assert door.notes[FIRST]["fields"]["Hint"] == ""
+
+
+@LANGS
+def test_a_swap_to_such_a_line_is_made_on_that_card_and_undone(ledger, lang, tmp_path, monkeypatch):
+    _kept_in(tmp_path, monkeypatch)
+    anki = _card(SwapAnki(), lang)
+    _made_by_connect(ledger, lang)
+    _entry, row = _to_job(ledger, lang, anki, monkeypatch)
+    rendered = _rendered(tmp_path, lang)
+    rendered["fields"]["Sentence"] = LOOSE_TEXT[lang]
+    update = anki.update
+    monkeypatch.setattr(anki, "update", lambda n, f: update(n, {k: unicodedata.normalize("NFC", v) for k, v in f.items()}))
+    assert swap.write_in_place(anki, ledger, row, rendered, MAPPING, swap.kept_folder()) == (swap.IN_PLACE, 900)
+    row = _row(ledger, row["id"])
+    assert swap.written(anki, ledger, row) == 900
+    assert sa.undo(anki, ledger, row["wrote"])["emptied"] == [900]
 
 
 # --------------------------------------------------------------------------- #

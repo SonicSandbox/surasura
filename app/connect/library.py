@@ -503,8 +503,6 @@ def edited_away(store):
     (none without a store)."""
     if store is None:
         return set()
-    if not store.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'made_words'").fetchone():
-        return set()
     from app.connect import deleted
     return deleted.edited_away(store)
 

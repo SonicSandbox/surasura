@@ -417,6 +417,8 @@ def edited_away(store):
 
 def _edited_away(store):
     from app import anki_sync
+    if not store.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'made_words'").fetchone():
+        return set()
     language = store.language
     notes = {}
     for word, raw in store.conn.execute("SELECT word, note_ids FROM made_words"):

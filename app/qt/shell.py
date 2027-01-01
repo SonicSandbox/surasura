@@ -2069,6 +2069,8 @@ class ShellWindow(QMainWindow):
         root.addWidget(self._build_footer())
         self.setCentralWidget(central)
         self._apply_sizes()
+        self._next_card = None
+        self._last_next_card(settings)
 
         # the services, through the bridge
         self.bridge = bridge.Bridge(services.settings, services.registry, services.status, parent=self)
@@ -4020,10 +4022,7 @@ class ShellWindow(QMainWindow):
         # the path's Next card (PR 2), above Up Next on Current: in the page's own strip, one place (Kantan-X §6)
         page = self.page_widgets.get("current")
         if page is not None and getattr(page, "state_bar", None) is not None:
-            from app.qt import next_card as next_card_ui
-            d.next_card = next_card_ui.NextCard(page)
-            box = page.layout().itemAt(0).layout()
-            box.insertWidget(box.indexOf(page.state_bar) + 1, d.next_card)
+            d.next_card = self._next_card or self._mount_next_card(page)
             d.next_card.act.connect(self.path_press)
             d.next_card.show_me.connect(self.path_show_me)
             d.next_card.not_now.connect(self._path_not_now)
@@ -4033,6 +4032,7 @@ class ShellWindow(QMainWindow):
             QWidget.setTabOrder(d.next_card.primary2, d.next_card.show_button)
             QWidget.setTabOrder(d.next_card.show_button, d.next_card.secondary)
             QWidget.setTabOrder(d.next_card.secondary, d.next_card.later)
+            self._path_repaint()                            # (the last run's card: Up Next may be there by now)
         # --- end the feature guide
         self._paint_level()
         # the bar (W3.1a): the known corner and the emerald are the footer's (statuses: W3.3 makes them open
@@ -4091,8 +4091,8 @@ class ShellWindow(QMainWindow):
         asks again, on a worker."""
         if up:
             self.services.setup_open.set()
-            if self.duties is not None and self.duties.next_card is not None:
-                self.duties.next_card.set_card(None)       # the path's card waits for setup to end
+            if self._next_card is not None:
+                self._next_card.set_card(None)             # the path's card waits for setup to end
         elif self.services.setup_open.is_set():
             guided = self.duties is not None and self.duties.guide_panel is not None
             bridge.run_in_worker(self.services.setup_ended,       # the path's look once setup has truly ended
@@ -4113,6 +4113,31 @@ class ShellWindow(QMainWindow):
         QTimer.singleShot(guide_ui.FIRST_LOOK_MS, self._guide_look)
 
     # --- the feature guide (Hoshi-S, 2026-11-12; app/services/guide.py, app/qt/guide.py) ------------------------- #
+    def _mount_next_card(self, page):
+        """The path's Next card in Current's own strip, under its state bar, hidden. -> it."""
+        from app.qt import next_card as next_card_ui
+        self._next_card = next_card_ui.NextCard(page)
+        box = page.layout().itemAt(0).layout()
+        box.insertWidget(box.indexOf(page.state_bar) + 1, self._next_card)
+        return self._next_card
+
+    def _last_next_card(self, settings):
+        """(Before the first paint.) The Next card the path's last look kept for this language, in the first frame: the
+        list stands under it from the start, never 137 px lower when the look answers. It takes no press until then."""
+        page = self.page_widgets.get("current")
+        if self.services.library is None or settings.get("onboarding_completed") is not True or \
+                getattr(page, "state_bar", None) is None:
+            return
+        try:
+            from app.services import guide as guide_service
+            from app.services import path as path_service
+            card = path_service.remembered(self.language, guide_service.read_state())
+            if card is not None:
+                self._mount_next_card(page).set_sure(False)
+                self._next_card.set_card(card, self._path_presses(card))
+        except Exception as e:                              # a card that can't be drawn never keeps the window shut
+            applog.log("guide", f"the last card: {e!r}")
+
     def _guide_look(self, seen=False, notes=True):
         """What the ✦'s panel shows and whether it glows, read on a worker (`guide.look`: the notes, this PC's state,
         each check a stat or one small read). `seen`: the panel opened — this version's notes are marked seen first.
@@ -4121,8 +4146,6 @@ class ShellWindow(QMainWindow):
         d = self.duties
         if d is None or d.guide_panel is None or sip.isdeleted(d.guide_panel):
             return
-        from app.services import guide as guide_service
-        from app.services import path as path_service
         language, settings, view = self.language, self.services.settings, getattr(self, "_guide_view", None)
         fresh = self.services.setup_open.is_set()
         later = tuple(self._path_later)
@@ -4131,6 +4154,8 @@ class ShellWindow(QMainWindow):
         asked = self._guide_asked
 
         def job():
+            from app.services import guide as guide_service
+            from app.services import path as path_service
             lines = []
             if seen:
                 guide_service.mark_seen()
@@ -4138,8 +4163,13 @@ class ShellWindow(QMainWindow):
             look = guide_service.look(language, got, view, log=lines.append, fresh=fresh) if (notes or seen) else None
             way = path_service.look(language, got, view, fresh=fresh, later=later, seen=seen, journey_ready=journey)
             return asked, look, way, lines
-        bridge.run_in_worker(job, then=self._guide_got,
-                             failed=lambda info: applog.log("guide", f"look: {type(info[0]).__name__}"))
+        bridge.run_in_worker(job, then=self._guide_got, failed=self._guide_failed)
+
+    def _guide_failed(self, info):
+        applog.log("guide", f"look: {type(info[0]).__name__}")
+        card = self.duties.next_card if self.duties is not None else None
+        if card is not None and not sip.isdeleted(card) and not card.sure:
+            card.set_card(None)                             # the last run's card, never confirmed: as with no answer
 
     def _guide_answer(self, what, step_id=None):
         """The learner answered the path (*I make my own cards*, *OK* on the first cards, *Not now* on a later step, or
@@ -4212,6 +4242,7 @@ class ShellWindow(QMainWindow):
                 self._guide_soon.start()                    # never mid-drag or under a help card: the rows would jump
             else:                                           # (Kantan-X §7, the hints' wait rule)
                 d.next_card.set_card(card, self._path_presses(card))
+                d.next_card.set_sure(True)
 
     def _guide_opened(self):
         """The panel opened: the glow ends at once; the seen mark and a fresh look go to a worker."""

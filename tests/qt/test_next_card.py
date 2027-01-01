@@ -176,6 +176,97 @@ def test_the_card_sits_just_above_up_next_hidden_until_the_path_answers(lib_worl
     assert c.card == ("step", "words", EP2) and c.isVisible()
 
 
+@pytest.fixture
+def start(qapp):
+    """`start(language, kept, **settings)`: a window as a start makes it, not yet shown, with `kept` the cards the last
+    look left ({language: card}); its duties are attached by the test."""
+    from app.qt import shell
+    from app.services import library_reader
+    from app.services.jobs import JobRegistry
+    from app.services.status import StatusService
+    from tests.fixtures import window_seed
+    made = []
+
+    def make(language, kept, **settings):
+        guide.write_state({"next": kept})
+        seed = window_seed.build(language=language)
+        log, registry = [], JobRegistry()
+        reader = library_reader.LibraryReader(seed.opener, language=language, numbers=seed.numbers, mining=seed.mining,
+                                              poll=0.02)
+        services = shell.Services(library=reader, registry=registry,
+                                  status=StatusService(registry, reader=QuietReader()),
+                                  controller=FakeController(log), updates=FakeUpdates(log),
+                                  automation=FakeAutomation(log), chores=FakeChores(log))
+        set_up(services)
+        services.settings.set(dict({"target_language": language}, **settings))
+        win = shell.ShellWindow(services)
+        made.append((win, services))
+        win.resize(1280, 800)
+        return win
+    yield make
+    for win, services in made:
+        win.close()
+        services.shutdown(0.5)
+
+
+def _buttons(c):
+    return [b for b in (c.primary, c.primary2, c.show_button, c.secondary, c.later) if b.isVisible()]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_last_runs_card_stands_in_the_first_frame_and_the_look_moves_nothing(start, language):
+    # SOONER-START-2 (SMOOTH 2a): the card came seconds after the list, which dropped 137 px under the pointer
+    win = start(language, {language: ["step", "words", list(EP2)]})
+    lst = win.page_widgets["current"].list
+    tops = []
+    win.first_frame.connect(lambda: tops.append(lst.mapTo(win, lst.rect().topLeft()).y()))
+    win.show()
+    assert wait_until(lambda: tops and win._up_next() is not None, 10)
+    c = win._next_card
+    assert c.isVisible() and c.card == ("step", "words", EP2)
+    assert _buttons(c) and not any(b.isEnabled() for b in _buttons(c))           # its step may be done since
+    win._attach_duties()
+    assert win.duties.next_card is c and c.primary.text() == \
+        strings.PATH_PRESS["words"][0].format(ep=win._up_next()[1].label)
+    assert not c.primary.isEnabled()
+    _shown(win, facts())
+    QApplication.processEvents()
+    assert all(b.isEnabled() for b in _buttons(c)) and lst.mapTo(win, lst.rect().topLeft()).y() == tops[0]
+
+
+def test_the_looks_answer_stands_over_the_last_runs_card(start):
+    win = start("ja", {"ja": ["step", "words", list(EP2)]})
+    win.show()
+    win._attach_duties()
+    c = win._next_card
+    _shown(win, facts(journey_opened=True, episodes_done=1))                     # both steps done since
+    assert c.card == ("step", "cards", EP3) and c.primary.isEnabled()
+
+
+@pytest.mark.parametrize("how", ["failed", "setup"])
+def test_a_last_card_never_confirmed_goes(start, how):
+    win = start("ja", {"ja": ["step", "words", list(EP2)]})
+    win.show()
+    assert win._next_card.isVisible()
+    if how == "setup":                                                           # setup opens before the duties are there
+        win.setup_held(True)
+        win.services.setup_open.clear()
+    else:
+        win._attach_duties()
+        win._guide_failed((OSError("held"),))
+    assert not win._next_card.isVisible()
+
+
+@pytest.mark.parametrize("kept, settings", [({}, {}), ({"zh": ["step", "words", list(EP2)]}, {}),
+                                            ({"ja": ["step", "words", list(EP2)]}, {"onboarding_completed": False})],
+                         ids=["none kept", "the other language's", "setup not finished"])
+def test_no_card_of_the_last_run_no_card_before_the_look(start, kept, settings):
+    win = start("ja", kept, **settings)
+    win.show()
+    QApplication.processEvents()
+    assert win._next_card.sure and not win._next_card.isVisible()                # (the duties', given here: hidden)
+
+
 def test_not_now_goes_at_once_and_setup_hides_the_card(lib_world):
     win = lib_world
     c = _shown(win, facts())

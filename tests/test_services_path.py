@@ -544,3 +544,47 @@ def test_the_loop_is_done_from_its_record_and_an_unreadable_or_missing_one_is_no
     record.write_text("{not json", encoding="utf-8")
     assert P.facts(language, {}, None, {}).loop_read is False
     assert P.facts(language, {}, None, {"done": {"loop": "2026-11-22"}}).loop_read is True   # ticked: never read again
+
+
+# --- the next start's card (SOONER-START-2) ---------------------------------------------------------------------- #
+def test_each_look_keeps_the_card_the_next_start_shows_a_language_each(monkeypatch):
+    cards = {language: P.look(language, {}, SHOWS).card for language in ("ja", "zh")}
+    state = guide.read_state()
+    assert cards["ja"] == cards["zh"] == ("step", "words", EP2)
+    assert {language: P.remembered(language, state) for language in cards} == cards
+    writes = []
+    real = guide.write_state
+    monkeypatch.setattr(guide, "write_state", lambda *a, **k: writes.append(a) or real(*a, **k))
+    P.look("ja", {}, SHOWS)
+    assert writes == []                                                          # the same card: nothing written (S19)
+    assert P.look("ja", {}, EMPTY) is None
+    assert P.remembered("ja", guide.read_state()) is None                        # the library went: no card
+    assert P.remembered("zh", guide.read_state()) is not None                    # ... the other language's stays
+
+
+def test_a_look_before_the_library_is_read_or_during_setup_keeps_the_card_as_it_was():
+    P.look("ja", {}, SHOWS, fresh=True)
+    assert "next" not in guide.read_state()                                      # setup: nothing to show next
+    card = P.look("ja", {}, SHOWS).card
+    assert P.look("ja", {}, None) is None
+    assert P.remembered("ja", guide.read_state()) == card
+
+
+def test_not_now_on_a_first_step_comes_back_with_the_next_start_a_later_steps_never():
+    assert P.look("ja", {}, SHOWS, later=("words",)).card is None                # set aside this run
+    assert P.remembered("ja", guide.read_state())[1] == "words"                  # the next start's rule: back
+    states = (P.DONE, P.DONE, P.DONE, P.NOW)
+    kept = {"next": {"ja": ["step", "hato", []]}}
+    assert P.remembered("ja", kept) == ("step", "hato", ())
+    assert P.remembered("ja", dict(kept, not_now=["hato"])) is None              # answered, no look since
+    assert P.remembered("ja", dict(kept, done={"hato": "2026-12-31"})) is None
+    assert P.remembered("ja", {"next": {"ja": ["step", "cards", list(states)]}, "own_cards": True}) is None
+    assert P.remembered("ja", {"next": {"ja": ["made"]}}) == ("made",)
+    assert P.remembered("ja", {"next": {"ja": ["made"]}, "first_ack": True}) is None
+
+
+@pytest.mark.parametrize("kept", [None, [], "x", {"ja": None}, {"ja": "made"}, {"ja": ["step", "gone", []]},
+                                  {"ja": ["step", "words", ["done"]]}, {"ja": ["step", "words", 3]},
+                                  {"ja": ["step", ["words"], []]}, {"ja": ["step", "words", ["odd"] * 4]}])
+def test_a_kept_card_of_another_shape_shows_nothing(kept):
+    assert P.remembered("ja", {"next": kept}) is None

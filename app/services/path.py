@@ -39,8 +39,11 @@ answers may change it). Qt-free: the Next card on Current (`app/qt/next_card.py`
   get cards (`YOURS_PRESS`); `has_press` gives it a press only while it opens there, never the retired choice.
 - **The glow** (`newly_useful`): a chapter-2 step useful and not yet seen in the panel lights the ✦ (with unseen news);
   never the first chapter's (the card carries those), never on a first run.
+- **The next start's card** (`remembered`, SOONER-START-2): each look keeps, a language each, the card a start would
+  show (`next_card` with nothing set aside this run), so the window draws it in its first frame and the list never drops
+  under the pointer when the look answers seconds later. The look still decides; until it has, the card takes no press.
 - **State** in the guide's `guide.json` (per PC, never settings.json, never sent): `done`, `not_now`, `own_cards`,
-  `moments`, `first_ack`, `useful_seen`, `yours_card` — through `guide.update_state` (one writer's lock, atomic, only on
+  `moments`, `first_ack`, `useful_seen`, `yours_card`, `next` — through `guide.update_state` (one writer's lock, atomic, only on
   change).
 """
 import os
@@ -407,8 +410,41 @@ def look(language, settings, view, fresh=False, later=(), seen=False, journey_re
             guide.update_state(lambda s: dict(s, useful_seen=sorted(set(s.get("useful_seen") or ()) | set(useful))))
             state = guide.read_state()
     if not f.has_library:
+        if view is not None:
+            _remember(language, None)
         return None
+    if not fresh:
+        _remember(language, next_card(sts, state))
     return path(f, state, later)
+
+
+def _remember(language, card):
+    """`card` is what the next start of `language` shows first (None: none). Written only when it changed (S19)."""
+    from app.services import guide
+
+    def keep(s):
+        cards = {k: v for k, v in (s.get("next") or {}).items() if k != language}
+        if card is not None:
+            cards[language] = [list(part) if isinstance(part, tuple) else part for part in card]
+        return dict(s, next=cards) if cards != (s.get("next") or {}) else s
+    guide.update_state(keep)
+
+
+def remembered(language, state):
+    """The card the last look kept for `language`, as `next_card` gives it, or None: never one answered since (a step
+    done or set aside, the first cards' *OK*), nor one this version doesn't know."""
+    try:
+        card = (state.get("next") or {}).get(language)
+        if card == ["made"]:
+            return None if state.get("first_ack") else ("made",)
+        kind, step_id, states = card
+        if kind != "step" or step_id not in BY_ID or step_id in (state.get("done") or {}) or \
+                step_id in (state.get("not_now") or ()) or (step_id == "cards" and state.get("own_cards")) or \
+                len(states) not in (0, len(STAGES)) or not set(states) <= {DONE, NOW, LATER}:
+            return None
+        return ("step", step_id, tuple(states))
+    except (AttributeError, TypeError, ValueError):       # none kept, or a file of another shape
+        return None
 
 
 def _first_look(f):

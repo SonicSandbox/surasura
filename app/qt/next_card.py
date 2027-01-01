@@ -107,6 +107,7 @@ class NextCard(QWidget):
         self.setAccessibleName(strings.NEXT_NAME)
         self.card = None
         self.presses = ()
+        self.sure = True
         self.paints = 0
         f = theme.text_factor(style.current()[1])
         row = QHBoxLayout(self)
@@ -214,6 +215,15 @@ class NextCard(QWidget):
         self.show()
         self.update()
         return True
+
+    def set_sure(self, sure):
+        """Whether the path has looked this run: the last run's card, drawn in the first frame, takes no press until
+        then (its step may be done since)."""
+        if sure == self.sure:
+            return
+        self.sure = sure
+        for b in (self.primary, self.primary2, self.show_button, self.secondary, self.later):
+            b.setEnabled(sure)
 
     def _press(self, n, button):
         card = self.card

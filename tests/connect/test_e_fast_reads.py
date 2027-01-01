@@ -294,7 +294,7 @@ def test_the_words_marked_since_are_read_once_while_neither_file_changes(monkeyp
     from app import anki_sync
     monkeypatch.setattr(anki_sync, "_known_path", lambda language: known)
     parsed = []
-    monkeypatch.setattr(word_marks, "marks", lambda language: parsed.append(language) or {"文化祭": "known"})
+    monkeypatch.setattr(word_marks, "marks", lambda language, known=None: parsed.append(language) or {"文化祭": "known"})
     for _pick in range(3):
         assert sentences.known_since("ja") == {("文化祭", "")}
     assert parsed == ["ja"]

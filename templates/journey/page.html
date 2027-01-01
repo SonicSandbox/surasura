@@ -2130,11 +2130,12 @@ function listAbove(held) {                             // a few at a time, his p
     if (!far.length) return;
     if (performance.now() - WHEELED > 200) {
       // (`held`: the place as it was at the first few, so their fractions of a pixel never add up)
-      const same = held && held[0] === S.wi && held[1] === st.scrollTop, y = same ? held[2] : at.getBoundingClientRect().top, own = ownTop();
+      const same = held && held[0] === S.wi && held[1] === st.scrollTop, y = same ? held[2] : at.getBoundingClientRect().top, own = ownTop(), top = st.scrollTop;
       st.style.overflowAnchor = "none";                // (the browser's own hold would answer too, a pixel off, as a scroll of his)
       for (const c of far) c.classList.remove("far");
       const by = at.getBoundingClientRect().top - y;
-      if (Math.abs(by) >= .5) { st.scrollTop += by; SEEN_TOP = st.scrollTop; if (own) OWN_TOP = SEEN_TOP; else KEPT_TOP = SEEN_TOP; }
+      if (Math.abs(by) >= .5) st.scrollTop += by;
+      if (st.scrollTop !== top) { SEEN_TOP = st.scrollTop; if (own) OWN_TOP = SEEN_TOP; else KEPT_TOP = SEEN_TOP; }   // (at the end the browser itself moves it, the list shorter)
       held = [S.wi, st.scrollTop, y];
     }
     requestAnimationFrame(() => setTimeout(() => { st.style.overflowAnchor = ""; listAbove(held); }));

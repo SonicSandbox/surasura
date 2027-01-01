@@ -67,7 +67,7 @@ def page(request, tmp_path, edge):
 
 def test_a_word_pressed_in_the_side_list_moves_the_light_and_keeps_every_card(page):
     got = page("""const cards = $$("#stage .lc"), out = [];
-      for (const k of [80, 1, 55, 55, 4, 98, 32]) { side(k); const now = at(); await rested(); out.push([k, now, at(), $$("#stage .lc").every((c, n) => c === cards[n])]); }
+      for (const k of [80, 1, 99, 55, 55, 4, 98, 32]) { side(k); const now = at(); await rested(); out.push([k, now, at(), $$("#stage .lc").every((c, n) => c === cards[n])]); }
       return out;""")
     for k, now, rested, same in got:
         assert same, f"{k}: the cards were drawn anew"
@@ -86,6 +86,13 @@ def test_a_press_near_the_end_never_counts_the_episode_as_read(page):
     """Its end card comes on screen with the last word: brought there by the press, not read to."""
     got = page(f"""side({WORDS - 1}); await nap(1700); return __calls.filter(([r]) => r === "episode/prestudied").length;""")
     assert got == 0
+
+
+def test_the_end_card_reached_right_after_a_press_stays_where_the_keys_are(page):
+    """While the cards above still get their real heights the list grows shorter under him: no scroll of his."""
+    got = page("""side(99); await nap(40); document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); const out = [];
+      for (let n = 0; n < 12; n++) { out.push(J.S.wi); await nap(60); } await rested(); return [...out, J.S.wi, $$("#stage .lc.cur").length];""")
+    assert got == [100] * 13 + [0]
 
 
 def test_what_changed_since_the_list_was_drawn_shows_at_the_press(page):

@@ -2117,7 +2117,7 @@ function listNear(el) {
   const st = $("stage"), y = (c) => c.getBoundingClientRect().top;
   if (!st.querySelector(".lc.far")) return;
   for (const [on, room] of [["previousElementSibling", 2], ["nextElementSibling", 1]])
-    for (let c = el; c && Math.abs(y(c) - y(el)) < room * st.clientHeight;) for (let n = 0; c && n < 4; n++, c = c[on]) c.classList.remove("far");
+    for (let c = el; c && Math.abs(y(c) - y(el)) < room * st.clientHeight;) for (let n = 0; c && n < 4; n++, c = c[on]) c.classList.remove("far");   // vet: ok (three screens of cards at most, measured once every four)
   listAbove();
 }
 let ABOVE = false, WHEELED = 0;                         // (one at a time; when he last scrolled)

@@ -171,6 +171,128 @@ def test_a_batchs_undo_after_another_mark_undoes_the_batch_not_that_mark(lang):
     assert word_marks.undo(lang).done and c not in word_marks.marks(lang)    # the last write is still there
 
 
+def test_a_batchs_undo_leaves_a_word_marked_anew_since(lang):
+    """*I know all of these*, then ⊘ on one of its words: the batch's Undo puts the others back and never takes the
+    newer Ignore out of the file; it says what each word is now (the card shows that)."""
+    a, b, c = NEW[lang]
+    batch = word_marks.apply(lang, [(a, "known"), (b, "known"), (c, "known")])
+    word_marks.apply(lang, [(b, "ignore")])
+    u = word_marks.undo(lang, batch.undo_id)
+    assert u.error is None and sorted(w for w, _b, _a in u.done) == sorted([a, c])
+    assert word_marks.states(lang, NEW[lang]) == {a: None, b: "ignore", c: None} == u.now
+    assert f"{b}\r\n" in _bytes(_ignore_path(lang)).decode("utf-8")
+    assert word_marks.undo(lang, batch.undo_id).done == []                  # undone: not twice
+
+
+def test_a_word_changed_and_changed_back_since_is_the_later_writes(lang):
+    """✓ again after a ⊘: the word stands as the batch left it, yet by a newer choice — the batch's Undo leaves it."""
+    a, b, _c = NEW[lang]
+    batch = word_marks.apply(lang, [(a, "known"), (b, "known")])
+    for mark in ("ignore", "known"):                                       # (the review loop's own writes count as well)
+        word_marks.apply(lang, [(b, mark)], undoable=False)
+    u = word_marks.undo(lang, batch.undo_id)
+    assert [w for w, _b, _a in u.done] == [a] and u.now == {a: None, b: "known"}
+    assert word_marks.states(lang, [a, b]) == {a: None, b: "known"}
+
+
+def test_a_word_cleared_since_stays_cleared_and_one_ignored_before_the_batch_goes_back_to_it(lang):
+    a, b, c = NEW[lang]
+    word_marks.apply(lang, [(c, "ignore")])
+    batch = word_marks.apply(lang, [(a, "known"), (b, "known"), (c, "known")])
+    word_marks.apply(lang, [(a, None)])
+    u = word_marks.undo(lang, batch.undo_id)
+    assert word_marks.states(lang, NEW[lang]) == {a: None, b: None, c: "ignore"} == u.now
+
+
+def test_a_list_changed_by_another_program_since_is_left_as_it_is(lang):
+    """A Known entry another program took out (no write of this module): the word no longer stands as the batch left
+    it, so the Ignore it had before the batch isn't written over that."""
+    a, b, _c = NEW[lang]
+    word_marks.apply(lang, [(b, "ignore")])
+    batch = word_marks.apply(lang, [(a, "known"), (b, "known")])
+    data = json.loads(_bytes(_known_path(lang)))
+    data["words"] = [e for e in data["words"] if e.get("dictForm") != b]
+    with open(_known_path(lang), "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    u = word_marks.undo(lang, batch.undo_id)
+    assert [w for w, _b, _a in u.done] == [a] and word_marks.states(lang, [a, b]) == {a: None, b: None}
+
+
+def test_an_undo_goes_by_what_the_write_left_in_the_files_not_by_the_mark_asked(lang):
+    """Still learning on a word only Surasura knew just takes its entry out, and Known on a word Anki knows writes no
+    entry: neither word has the mark asked for in the files, and each Undo still brings the mark before it back."""
+    word = NEW[lang][0]
+    anki = next(e["dictForm"] for e in _entries(lang) if anki_sync._is_known(e) and e.get("source") != "Surasura")
+    word_marks.apply(lang, [(word, "known")])
+    word_marks.apply(lang, [(anki, "ignore")])
+    learning = word_marks.apply(lang, [(word, "learning")])
+    known = word_marks.apply(lang, [(anki, "known")])
+    assert learning.now == {word: None} and known.now == {anki: None}
+    assert word_marks.states(lang, [word, anki]) == {word: None, anki: None}
+    assert word_marks.undo(lang, learning.undo_id).now == {word: "known"}
+    assert word_marks.undo(lang, known.undo_id).now == {anki: "ignore"}
+    assert word_marks.states(lang, [word, anki]) == {word: "known", anki: "ignore"}
+
+
+@pytest.mark.parametrize("before", word_marks.MARKS + (None,))
+@pytest.mark.parametrize("mark", word_marks.MARKS + (None,))
+def test_what_a_write_says_it_left_is_what_the_files_say_and_its_undo_gives_the_mark_before(lang, before, mark):
+    """Every mark after every mark, on a word Surasura alone knows of and on one from Anki."""
+    anki = next(e["dictForm"] for e in _entries(lang) if anki_sync._is_known(e) and e.get("source") != "Surasura")
+    words = [NEW[lang][0], anki]
+    word_marks.apply(lang, [(w, before) for w in words])
+    was = word_marks.states(lang, words)
+    r = word_marks.apply(lang, [(w, mark) for w in words])
+    assert r.now == word_marks.states(lang, words)
+    if r.undo_id is not None:
+        now = word_marks.undo(lang, r.undo_id).now                          # (the words that write changed)
+        assert now == {w: was[w] for w, _b, _a in r.done} and word_marks.states(lang, words) == was
+
+
+def test_the_last_undo_again_and_again_walks_back_through_one_words_marks(lang):
+    """The plain Undo, press after press: each write undone hands the word back to the write before it."""
+    word = NEW[lang][0]
+    for mark in ("known", "ignore", "known"):
+        word_marks.apply(lang, [(word, mark)])
+    seen = []
+    while word_marks.can_undo(lang):
+        assert word_marks.undo(lang).done
+        seen.append(word_marks.states(lang, [word])[word])
+    assert seen == ["ignore", "known", None]
+
+
+def test_a_refused_undo_asked_again_still_leaves_the_newer_mark_and_keeps_its_place(lang, monkeypatch):
+    a, b, c = NEW[lang]
+    batch = word_marks.apply(lang, [(a, "known"), (b, "known")])
+    word_marks.apply(lang, [(b, "ignore")])
+    word_marks.apply(lang, [(c, "known")])
+    with monkeypatch.context() as busy:
+        busy.setattr(anki_sync, "hold_known_words", lambda language, verb, **_k: (None, ("busy now", {})))
+        assert word_marks.undo(lang, batch.undo_id).busy
+    assert [w for w, _b, _a in word_marks.undo(lang).done] == [c]           # the last write is still the last
+    assert [w for w, _b, _a in word_marks.undo(lang, batch.undo_id).done] == [a]
+    assert word_marks.states(lang, NEW[lang]) == {a: None, b: "ignore", c: None}
+
+
+def test_an_undo_whose_list_cant_be_written_changes_nothing_and_is_kept(lang, monkeypatch):
+    a, b, _c = NEW[lang]
+    word_marks.apply(lang, [(b, "ignore")])
+    batch = word_marks.apply(lang, [(a, "known"), (b, "known")])
+    old = _bytes(_known_path(lang)), _bytes(_ignore_path(lang))
+    with monkeypatch.context() as full:
+        real = anki_sync._atomic_write_bytes
+
+        def fails(path, data):
+            if path == _ignore_path(lang):
+                raise OSError("the disk is full")
+            real(path, data)
+        full.setattr(anki_sync, "_atomic_write_bytes", fails)
+        u = word_marks.undo(lang, batch.undo_id)
+        assert u.error and u.done == []
+    assert (_bytes(_known_path(lang)), _bytes(_ignore_path(lang))) == old
+    assert word_marks.undo(lang, batch.undo_id).done and word_marks.states(lang, [a, b]) == {a: None, b: "ignore"}
+
+
 def test_a_glossed_ignore_line_reads_as_its_word(lang):
     """The run reads 冒険 - adventure as 冒険 (Japanese): the marks name it that way, so the numbers leave out 冒険."""
     if lang == "ja":

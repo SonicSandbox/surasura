@@ -1264,6 +1264,12 @@ def _swap_moved(ledger, job):
     return swap.take_next(ledger, job)
 
 
+def _swap_undone(ledger, job):
+    """UNDO-ASK: a swap's ask taken back while Connect asked Anki its last questions before the batch just begun."""
+    from app.connect import swap
+    return job.get("kind") == SWAP and swap.undone_before(ledger, job)
+
+
 def _spoiler_offer(steps, ledger, lang):
     """SPOILER-SAFE D2: *Spoilers* switched on — the never-studied cards with a sentence from something you haven't
     watched, offered once on *Needs you* (`spoiler_offer.check`: worked out once a switch-on, never raises). A Steps
@@ -1777,7 +1783,7 @@ def _job(steps, ledger, lang, job, store_now, line, out, only_marked=False):
                 raise Needs("repick", "Anki Miner's profile or the episode's pairing keeps changing; nothing was "
                             "mined.")
     except _Finished as f:
-        out["skipped" if f.state == "skipped" else "failed"].append(item_id)
+        out[f.state if f.state in ("skipped", "dropped") else "failed"].append(item_id)
         return
     except stopping.Stopped:
         ended = True                        # #56: a program it waited on ended at your press
@@ -3244,6 +3250,10 @@ def _mine(steps, ledger, lang, job, record=True):
         in_doubt = any(b["state"] == "uncertain" for b in batches)
         ledger.set_state(jid, "mining", progress=None)      # a new batch: no progress yet (laptop round 5 #23)
         ledger.start_batch(jid, attempt, steps.run_dir(job))
+        if _swap_undone(ledger, job):
+            ledger.end_batch(jid, attempt, "refused")       # (nothing sent: the job is let go as a moved one)
+            _swap_moved(ledger, job)
+            raise _Finished("dropped")
         ran = True
         steps.on_progress = _Progress(ledger, jid)
         steps.should_stop = stopping.pressed    # #47: Anki Miner's batch cancelled at a press (the job's one check)

@@ -410,3 +410,24 @@ def test_a_word_whose_ask_is_taken_back_gets_its_card_from_its_episodes_own_job(
     again, = [j for j in map(ledger.job_by_id, [j["id"] for j in ledger.jobs(lang)]) if j["kind"] == ledger_mod.LEVEL]
     assert again["words"] == [(word, "")]
     assert [w["word"] for w in runner._pick(steps, ledger, lang, again)["words"]] == [word]
+
+
+@LANGS
+@pytest.mark.parametrize("lit", [True, False], ids=["a sentence lit", "none lit"])
+def test_an_episode_sent_while_an_undo_is_not_read_yet_makes_the_words_card_as_if_never_asked(ledger, lang, lit):
+    # why: the ask taken back still held its word: the episode's job left the word to it, and the sentence lit again
+    # after the Undo was thrown away with it
+    word, item, first, (second, _text) = _lines(ledger, lang)
+    ask = _press("card/make", lang, word, first)
+    _look(ledger, lang)
+    assert journey_door.routes(journey_door.App())["card/make"](
+        {"lang": lang, "word": word, "line_id": first, "undo": True}) == {"undone": True}
+    if lit:
+        _press("line/choose", lang, word, second)
+    kept, moved = runner._chosen_lines(ledger, lang, {"kind": "auto"}, [{"word": word, "reading": ""}])
+    if not lit:
+        assert [w["word"] for w in kept] == [word] and moved == []      # its episode's own job makes it
+        return
+    assert kept == [] and [(m["word"], m["item_id"]) for m in moved] == [(word, item)]
+    old, new = _asks(ledger)
+    assert old["id"] == ask["id"] and (new["line_id"], new["by"], new["state"]) == (second, swap.BY_CHOSEN, swap.ASKED)

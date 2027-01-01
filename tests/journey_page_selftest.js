@@ -347,7 +347,7 @@
       ok("the picker's key is not set (bindable)", !q.picker);
       await goWord(E, 0);
       J.openKeys(); await settle();
-      ok("the keys sheet lists R pre-studied and every action with its key", /Pre-studied on \/ off/.test($("#keys-sheet").textContent) && $$("#keys-sheet [data-bind]").length >= 10);
+      ok("the keys sheet lists R pre-studied (never a way off: that is ⋯'s) and every action with its key", /Pre-studied · again: ⛏ its new words/.test($("#keys-sheet").textContent) && !/on \/ off/.test($("#keys-sheet").textContent) && $$("#keys-sheet [data-bind]").length >= 10);
       $('#keys-sheet [data-bind="known"]').click(); await settle();
       key("w"); await settle();
       ok("a moved key trades places: Known on W, Ignore on Q", J.KEYS().known === "w" && J.KEYS().ignore === "q");
@@ -789,6 +789,15 @@
         J.markWord("ignore", ids[3]);                   // a newer press meanwhile
         await later(80); await settle(6);
         ok("J: Undo answered after a newer Ignore: Ignore stays drawn", J.MARK.get(words[3]) === "ignore", J.MARK.get(words[3]));
+      }
+      // K: the word marked anew in Surasura since: its Undo there changes nothing, and the page draws the mark that is saved
+      {
+        window.__J_DOOR_HOOK = null; await reset();
+        J.markWord("known", ids[3]); await settle(6);
+        window.__J_DOOR_HOOK = async (rt) => rt === "words/undo" ? { ok: true, done: 0 } : rt === "state" ? { ok: true, at: Date.now(), marks: { [words[3]]: "ignore" } } : null;
+        $("#toast button").click(); await later(40); await settle(6);
+        ok("K: an Undo Surasura had nothing left to undo for: the newer mark is drawn", J.MARK.get(words[3]) === "ignore", J.MARK.get(words[3]));
+        window.__J_DOOR_HOOK = null;
       }
       await reset();
       ok("the queue ends empty, nothing waits", !J.QUEUE().length && words.every((w) => !J.MWAIT.has(w) && !J.MARK.has(w)) && (pq == null || !page.ep(pq).pre.wait), J.QUEUE().length);

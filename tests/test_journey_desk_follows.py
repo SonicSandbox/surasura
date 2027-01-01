@@ -61,6 +61,43 @@ WALK = """(async () => { const J = window.__J, $ = (s) => document.querySelector
   return { out, stays, draws, slow, lag, passed: passed.size, keys, idle: $("#desk").classList.contains("idle") }; })()"""
 
 
+BACK = """(async () => { const J = window.__J, $ = (s) => document.querySelector(s), st = $("#stage"), calls = [], out = [];
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const key = (k) => document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+  window.__J_FAKE_DOOR = async (route, b) => { calls.push([route, b]);
+    return route === "hello" ? { ok: true, v: 1, library: null, routes: ["words/mark", "words/undo"] } : { ok: true, at: Date.now(), marks: {}, swaps: [], chosen: [] }; };
+  await J.hello();
+  const E = [...Array(J.page.count()).keys()].find((i) => !J.page.ep(i).watched && J.page.ep(i).new >= 100), ids = J.seq(E) || (await J.loadEp(E), J.seq(E));
+  const look = (what) => { const on = st.querySelectorAll(".lc.cur"), w = J.wordNow(J.curWordId());
+    out.push({ what, lit: [...on].map((c) => c.querySelector(".w").textContent), word: w[1] || w[0], rail: $("#rail .rw.cur") && Number($("#rail .rw.cur").dataset.id) === J.curWordId() }); };
+  J.go(E, 0); if (!J.S.list) J.toggleList(); await wait(200);
+  for (const down of [1, 3]) {                             // ↓ away from the word drawn first, then that word in the side list
+    for (let n = 0; n < down; n++) key("ArrowDown"); look("↓ × " + down);
+    $(`#rail .rw[data-id="${J.seq(E)[0]}"]`).click(); await wait(120); look("the first word, pressed in the side list");
+  }
+  key("ArrowDown"); $(`#rail .rw[data-id="${J.seq(E)[0]}"]`).click(); await wait(120);
+  const lit = st.querySelector(".lc.cur"), at = lit && Number(lit.dataset.k); key("q"); await wait(80);
+  const m = calls.find(([r]) => r === "words/mark");
+  return { out, lit: at == null ? null : J.wordNow(J.seq(E)[at])[0], marked: m && m[1].marks[0].word }; })()"""
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_word_pressed_in_the_side_list_is_the_lit_one_and_the_one_known_marks(tmp_path, lang):
+    # ↓ to the second word, then the first pressed in the side list: the light stayed on the second, ✓ (Q) marked the first
+    from journey_page_edge import Edge
+    path = os.path.join(str(tmp_path), "back.html")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(fx.assemble(fx.build(lang, 6, words_per_ep=120, sentences=1)))
+    with Edge() as e:
+        assert e.open("file:///" + path.replace("\\", "/"), seconds=30), e.errors()
+        got = e.evaluate(BACK)
+        assert not e.errors(), e.errors()
+    told = json.dumps(got, ensure_ascii=False, indent=1)
+    for x in got["out"]:
+        assert x["lit"] == [x["word"]] and x["rail"], (x, told)
+    assert got["marked"] and got["marked"] == got["lit"], told
+
+
 @pytest.mark.parametrize("lang", ["ja", "zh"])
 def test_list_views_meaning_and_keys_are_the_lit_words(tmp_path, lang):
     from journey_page_edge import Edge

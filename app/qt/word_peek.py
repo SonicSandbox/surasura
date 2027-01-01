@@ -253,7 +253,8 @@ class WordPeek(motion.Overlay):
             self.sentences, self.hot_word, self.picked_word, self.hot_more = None, None, None, None
             self._sentences_key = None
             self.card = None
-            self.marked, self.all_done, self.anki_states = {}, None, {}
+            self.marked, self.anki_states = {}, {}
+            self._batch(None)
         if card is not None:
             self.card = card
         self.kept = bool(kept) or (same and self.kept and self.isVisible())
@@ -307,7 +308,8 @@ class WordPeek(motion.Overlay):
         self.kept = False
         self.hot_word = self.picked_word = self.hot_more = None
         self.hot_item = self.hot_pair = None
-        self.marked, self.all_done = {}, None   # (the next open reads the words as they are: marked ones gone)
+        self.marked = {}                        # (the next open reads the words as they are: marked ones gone)
+        self._batch(None)                       # ... and its button says I know all of these again
         QApplication.instance().removeEventFilter(self._away)
 
     def _sync_kept(self):
@@ -463,12 +465,17 @@ class WordPeek(motion.Overlay):
     def set_all_done(self, words, undo_id=None):
         """*I know all of these* landed (`words`: what it marked; `undo_id`: its write, which Undo puts back) — its
         button reads Undo — or (None) undone."""
+        self._batch(words, undo_id)
+        self._relayout()
+
+    def _batch(self, words, undo_id=None):
+        """The batch, its undo id, the button's words and its tip: always all four (UNDO-MARKS: the words left at Undo
+        on a title with no batch marked all of its words). Nothing laid out here: a card going away calls it too."""
         self.all_done = list(words) if words else None
         self.all_undo_id = undo_id if words else None
         self.all_known.setText(strings.WORDS_ALL_UNDO.format(n=len(self.all_done)) if self.all_done
                                else strings.WORDS_ALL_KNOWN)
         self.all_known.setToolTip(strings.WORDS_ALL_UNDO_TIP if self.all_done else strings.WORDS_ALL_KNOWN_TIP)
-        self._relayout()
 
     # --- layout ------------------------------------------------------------------------------------------------ #
     def _relayout(self):
@@ -1036,6 +1043,8 @@ class PeekHost(QObject):
             self.toast(strings.WORDS_STILL_LEARNING.format(word="、".join(learning)),
                        lambda: self._undo_learning(undo_id, learning, key, before))
         if self._here(key):
+            if self.card.all_done and any(w in sent for w in self.card.all_done):   # marked anew: no more the batch's
+                self.card.set_all_done([w for w in self.card.all_done if w not in sent], self.card.all_undo_id)
             self._again()
 
     def _undo_learning(self, undo_id, words, key, before):
@@ -1089,8 +1098,8 @@ class PeekHost(QObject):
             if self.say is not None:
                 self.say(strings.WORDS_MARK_FAILED.format(why=error))
             return
-        if here:
-            self.card.set_all_done(words, result.undo_id)
+        if here:                                    # (what it wrote: a word known already isn't its to take back)
+            self.card.set_all_done([w for w, _before, _after in result.done], result.undo_id)
             self._again()
 
     def _all_undone(self, result, words, key, p, win):
@@ -1101,7 +1110,8 @@ class PeekHost(QObject):
                 self.say(strings.WORDS_MARK_FAILED.format(why=error))
             return
         if self._here(key):
-            self.card.set_marks({w: None for w in self._still({w: "known" for w in words})})
+            # each word as it is saved now: one marked anew since, here or elsewhere, was left as it is
+            self.card.set_marks({w: result.now.get(w) for w in self._still({w: "known" for w in words})})
             self.card.set_all_done(None)
             self._again()
 

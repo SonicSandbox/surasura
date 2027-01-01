@@ -339,6 +339,54 @@ def test_settings_modules_imported_on_a_worker_make_no_qt_enum_there():
     assert "OFF []" in out.stdout, out.stdout
 
 
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_warm_up_loads_backfills_fills_so_no_slice_does(language, monkeypatch):
+    # SOONER-START-2: Card look's chips read Backfill's list, 80 ms of imports in the middle of the page's build
+    import subprocess
+    code = ("import sys\n"
+            "from app.qt import settings_catalog, settings_page\n"
+            "settings_page._warm()\n"
+            "print('BACKFILL', 'modules.junban.backfill' in sys.modules)\n"
+            f"print('CHIPS', len(settings_catalog.card_chips({language!r})) > 1)\n")
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=root)
+    out = subprocess.run([sys.executable, "-c", code], cwd=root, env=env, capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert "BACKFILL True" in out.stdout and "CHIPS True" in out.stdout, out.stdout
+
+
+@pytest.mark.parametrize("broken", [ImportError("no module"), RuntimeError("a module that can't load")])
+def test_a_missing_or_broken_junban_never_ends_the_warm_up(broken, monkeypatch):
+    # 順 is optional: without it the page's other first reads are still warmed
+    import builtins
+    real = builtins.__import__
+
+    def without(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "modules.junban" and "backfill" in (fromlist or ()):
+            raise broken
+        return real(name, globals, locals, fromlist, level)
+    monkeypatch.setattr(builtins, "__import__", without)
+    sp._warm()
+
+
+def test_card_looks_rows_wait_for_the_warm_up_and_come_once_it_is_over(qapp, monkeypatch):
+    # its chapter is attached at its first row: never while the worker is still importing what the chips read
+    monkeypatch.setattr(sp, "_WARMED", [])
+    started = []
+    real = sp.bridge.run_in_worker
+    monkeypatch.setattr(sp.bridge, "run_in_worker", lambda job, *a, **k: started.append(k["then"])
+                        if job is sp._warm else real(job, *a, **k))
+    page, _calls = _page()
+    assert wait_until(lambda: started, 20)
+    for _ in range(200):
+        QApplication.processEvents()
+    assert not any(view.row.section == "card" for view in page.rows.values()) and not page.built
+    started[0](None)
+    assert wait_until(lambda: page.built, 20)
+    assert page._section_built("card")
+    page.close()
+
+
 def _per_slice(monkeypatch):
     """Each slice's record: the sections of the rows it built, its settles, its `_show_section` calls (on the class:
     a page made after it, or one whose slices go on, is recorded from its next slice)."""

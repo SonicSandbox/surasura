@@ -2957,9 +2957,10 @@ WARM_WAIT_MS = 2                      # a slice whose row needs a module still i
 
 
 def _WARM_ROWS(row):
-    """Whether building `row` imports what `_warm` imports (the level's bands, the video folders): built only once the
-    worker has imported them — a slice meeting that import mid-way waited on Python's import lock (89.6 ms, IK S5)."""
-    return row.kind == "slider" or row.id == "connect_video_folders"
+    """Whether building `row` imports what `_warm` imports (the level's bands, the video folders, Card look's chips: its
+    chapter is attached at its first row): built only once the worker has imported them — a slice meeting that import
+    mid-way waited on Python's import lock (89.6 ms, IK S5)."""
+    return row.kind == "slider" or row.id == "connect_video_folders" or row.section == "card"
 
 
 def _warmed(_value=None):
@@ -2977,6 +2978,10 @@ def _warm():
     from app import word_selection  # noqa: F401
     from app.connect import videos  # noqa: F401
     catalog.defaults()
+    try:
+        catalog.card_chips("ja")                                 # Card look's chips: Backfill's fills (順, optional)
+    except Exception as e:                                       # a 順 that can't load: its row's own, as before
+        applog.log("settings", f"warming the chips: {e!r}")
 
 
 def _look_for(wanted, settings=None):

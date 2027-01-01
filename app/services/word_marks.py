@@ -103,8 +103,9 @@ def clean(marks):
 def apply(language, marks, undoable=True, unknow=False, known=None, on_wait=None, cancel=None):
     """Each word marked as asked (see the module docstring) -> a `Marked`. `unknow`: an Ignore turns another source's
     known entries of the word not known too (the review loop's Ignore move: an ignored word is no known word).
-    `known`: the caller's `anki_sync.KnownFile` (the review loop's one parse a sync: DSA-SYNC), read and written
-    through; None: the file is read here. `on_wait`, `cancel`: `anki_sync.hold_known_words`' (the write has to wait)."""
+    `known`: the caller's `anki_sync.KnownFile` (the review loop's one parse a sync: DSA-SYNC; a press's, read on by
+    the numbers and the count after it), read and written through: read again under the lock, parsed again when
+    anything wrote the file since. `on_wait`, `cancel`: `anki_sync.hold_known_words`' (the write has to wait)."""
     try:
         wanted = clean(marks)
     except ValueError as e:
@@ -117,7 +118,7 @@ def apply(language, marks, undoable=True, unknow=False, known=None, on_wait=None
         result.error, result.busy = refused[0], True
         return result
     try:
-        _apply_held(language, wanted, result, unknow, known)
+        _apply_held(language, wanted, result, known if known is not None else anki_sync.KnownFile(language), unknow)
         if result.done and result.error is None:    # (the lock still held: the writes are numbered in their order)
             with _UNDO_LOCK:
                 write, wrote = next(_IDS), _WROTE.setdefault(language, {})
@@ -136,13 +137,13 @@ def apply(language, marks, undoable=True, unknow=False, known=None, on_wait=None
     return result
 
 
-def undo(language, undo_id=None):
+def undo(language, undo_id=None, known=None):
     """The write `undo_id` of `language` (else its last) put back — its words' marks as they were before it — and taken
     off the stack (a review's finding: a batch's Undo after another mark must undo the batch, not that mark). Only the
     words still that write's: one marked anew since stays as it is, even marked the same again (UNDO-MARKS: a batch's
     Undo took out a newer Ignore). -> a `Marked`, `now` what each of its words is; nothing to undo (none, or that
     write is gone from the stack): an empty `done`. A refused or failed undo stays where it was on the stack (the next
-    asks again)."""
+    asks again). `known`: as `apply`'s."""
     result = Marked()
     entry = _undoable(language, undo_id)
     if entry is None:
@@ -159,6 +160,7 @@ def undo(language, undo_id=None):
             wrote = dict(_WROTE.get(language, ()))
         mine = {word: (after, was) for word, _before, after, was in entry[1] if wrote.get(_norm(word)) == entry[0]}
         _apply_held(language, [(word, before) for word, before, _after, _was in reversed(entry[1])], result,
+                    known if known is not None else anki_sync.KnownFile(language),
                     only={word: after for word, (after, _was) in mine.items()})
         if result.error is None:
             with _UNDO_LOCK:
@@ -264,10 +266,10 @@ def marks_files(language):
     return anki_sync._known_path(language), word_lists.list_path("ignore", language)
 
 
-def left_out(language, since_ns=None):
+def left_out(language, since_ns=None, known=None):
     """The words marked here that the window's numbers leave out at once: every mark's word (`marks`). `since_ns`: a
     plan's time — neither file written since, the plan's Generate read them all and there is nothing to leave out (the
-    known words aren't parsed at every plan read)."""
+    known words aren't parsed at every plan read). `known`: as `apply`'s."""
     if since_ns is not None:
         try:
             times = [os.stat(p).st_mtime_ns for p in marks_files(language) if os.path.exists(p)]
@@ -275,15 +277,15 @@ def left_out(language, since_ns=None):
             times = None
         if times is not None and all(t < since_ns for t in times):
             return set()
-    return set(marks(language))
+    return set(marks(language, known))
 
 
 # --- the write, the lock held ------------------------------------------------------------------------------------ #
-def _apply_held(language, wanted, result, unknow=False, known=None, only=None):
+def _apply_held(language, wanted, result, known, unknow=False, only=None):
     """`only` (`undo`'s): {word: the mark it must have now}; a word that has another, or isn't in it, is left as it
     is."""
     try:
-        data, words = _read_known(language, known)
+        data, words = known.read()
     except anki_sync._KnownFileError as e:
         result.error = str(e)
         return
@@ -297,7 +299,7 @@ def _apply_held(language, wanted, result, unknow=False, known=None, only=None):
         result.error = f"Nothing was changed: {word_lists.KINDS['ignore']} could not be read ({e})."
         return
     words = list(words or [])
-    known_any = set(known.keys()) if known is not None else anki_sync._known_keys(words)
+    known_any = set(known.keys())
     ours = {_norm(e.get("dictForm")) for e in words if _ours(e)}
     others = {_norm(e.get("dictForm")) for e in words if anki_sync._is_known(e) and not _ours(e)}
     turned = {_norm(e.get("dictForm")) for e in words if _turned(e)}
@@ -388,7 +390,7 @@ def _apply_held(language, wanted, result, unknow=False, known=None, only=None):
             result.done = []
             result.error = f"Nothing was changed: your known words could not be read ({e})."
             return
-        if not _write_known(language, data, words, add_known, drop_known, result, flip, unflip, known):
+        if not _write_known(language, known, data, words, add_known, drop_known, result, flip, unflip):
             return
     if ignore_changed:
         if drop_ignore:
@@ -437,7 +439,7 @@ def _put(entry):
     return out
 
 
-def _write_known(language, data, words, add_known, drop_known, result, flip=(), unflip=(), known=None):
+def _write_known(language, known, data, words, add_known, drop_known, result, flip=(), unflip=()):
     path = anki_sync._known_path(language)
     before_sig = anki_sync.known_signature(path)
     now = anki_sync._now_iso()
@@ -465,10 +467,7 @@ def _write_known(language, data, words, add_known, drop_known, result, flip=(), 
         data = dict(data)                           # every other top-level key kept untouched
         data["words"] = kept
     try:
-        if known is not None:
-            known.write(data)
-        else:
-            anki_sync._atomic_write_json(path, data)
+        known.write(data)
     except OSError as e:
         result.done = []
         result.error = f"Nothing was changed: your known words could not be written ({e})."
@@ -528,7 +527,7 @@ def door_route(body, app):
                 or m.get("mark") not in ("known", "ignore", "", None)
                 or m.get("was") not in ("known", "ignore", "", None)):
             raise door.RouteError(DOOR_UNREAD, "refused")
-    pairs, stale, skipped, now = [], [], [], None
+    pairs, stale, skipped, now, file = [], [], [], None, None
     kept = _known_now(language, turned=True) if unless_known else ()
     if kept is None:                                # fails closed: an unchecked carry could Ignore a known word
         raise door.RouteError("Surasura couldn't read your known words just now: nothing was changed.", "failed")
@@ -550,7 +549,7 @@ def door_route(body, app):
     more = {"skipped": skipped} if unless_known else {}
     if not pairs:
         return {"done": 0, "undo_id": None, "stale": stale, **more}
-    result = app.services.mark_words(language, pairs)
+    result = app.services.mark_words(language, pairs, known=file)   # (the stale rule's parse: read again under the lock)
     if result.error is not None:
         raise door.RouteError(result.error, "busy" if result.busy else "failed")     # (the page keeps them)
     undo_id = f"{_DOOR_SESSION}.{result.undo_id}" if result.undo_id is not None else None

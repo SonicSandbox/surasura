@@ -430,3 +430,112 @@ def test_another_line_asked_after_that_stop_goes_on_the_same_card_too(ledger, la
     now = _row(ledger, row["id"])
     assert (now["state"], now["kind"], now["kind_why"], now["line"]) == (swap.QUEUED, swap.IN_PLACE, None, third)
     assert _value(anki, "SentenceFurigana") == BY_HAND[lang]
+
+
+# --------------------------------------------------------------------------- #
+# 3 · A field saved in Anki while clips are stored isn't written over
+# --------------------------------------------------------------------------- #
+def _saves(door, after, n, **fields):
+    """The learner saves `fields` of note `n` once, right after Anki's first `after`."""
+    def hands(action, _p):
+        if action == after:
+            door.when = None
+            door.notes[n]["fields"].update(fields)
+    door.when = hands
+
+
+@LANGS
+@pytest.mark.parametrize("n", [FIRST + 1, LAST], ids=["the first 50", "the last one"])
+def test_a_sound_saved_while_clips_are_stored_is_never_written_over(door, notes, ledger, lang, tmp_path, n):
+    clips = _silent_cards(door, lang, tmp_path)
+    _saves(door, "storeMediaFile", n, SentenceAudio="[sound:my-own.mp3]")
+    got = sa.fill(notes, ledger, clips)
+    assert n not in got["filled"] and len(got["filled"]) == 50 and got["skipped"] == {n: sa.HAS_AUDIO}
+    assert _sound(door, n) == "[sound:my-own.mp3]" and sa.TAG not in door.notes[n]["tags"]
+    assert sa.clip_name(clips[n])[0] not in door.media, "its clip, stored for nothing, is taken out again"
+    assert str(n) not in sa.record(ledger, got["id"])["notes"]
+    assert sa.undo(notes, ledger, got["id"])["emptied"] == got["filled"] and _sound(door, n) == "[sound:my-own.mp3]"
+
+
+@LANGS
+def test_a_kept_translation_edited_meanwhile_is_never_written_over(door, notes, ledger, lang):
+    """The 51st card's old translation, kept behind the mark for a fresh one, is rewritten by hand while the first 50
+    are written: still marked, but not what was read."""
+    for n in ALL:
+        door.add(n, Sentence=CASES[lang][1], Hint=swap.MARK + "the old line's")
+    _saves(door, "updateNoteFields", LAST, Hint=swap.MARK + "mine")
+    got = sa.fill(notes, ledger, None, field="Hint", tag="t", texts={n: "the new line's" for n in ALL}, marked=swap.MARK)
+    assert got["filled"] == ALL[:-1] and got["skipped"] == {LAST: sa.CHANGED}
+    assert door.notes[LAST]["fields"]["Hint"] == swap.MARK + "mine"
+
+
+@LANGS
+def test_a_lone_card_saved_meanwhile_leaves_nothing_behind(door, notes, ledger, lang, tmp_path):
+    clips = _silent_cards(door, lang, tmp_path, [FIRST])
+    _saves(door, "storeMediaFile", FIRST, SentenceAudio="[sound:my-own.mp3]")
+    assert sa.fill(notes, ledger, clips) == {"id": None, "filled": [], "skipped": {FIRST: sa.HAS_AUDIO}}
+    assert door.media == {} and not sa.pending(ledger) and "updateNoteFields" not in door.asked
+
+
+@LANGS
+@pytest.mark.parametrize("gone", [False, True], ids=["edited", "deleted"])
+def test_a_sentence_saved_while_its_clip_is_stored_stops_the_swap(door, notes, ledger, lang, tmp_path, gone):
+    """Before: the swap wrote over it, and its Undo gave the sentence from before the edit."""
+    _word, old, other = CASES[lang]
+    door.add(FIRST, Sentence=old, SentenceAudio="[sound:old.mp3]")
+    door.media["old.mp3"] = "SUQz"
+    clip = tmp_path / "new.mp3"
+    clip.write_bytes(b"ID3 " + other.encode("utf-8"))
+    mine = old + {"ja": "（直した）", "zh": "（改）"}[lang]
+    _saves(door, "storeMediaFile", FIRST, Sentence=mine)
+    if gone:
+        door.when = lambda action, _p: door.notes.pop(FIRST, None) if action == "storeMediaFile" else None
+    got = sa.replace(notes, ledger, FIRST, {"Sentence": other, "SentenceAudio": "[sound:new.mp3]"},
+                     {"Sentence": old, "SentenceAudio": "[sound:old.mp3]"}, media={"new.mp3": str(clip)},
+                     keep_dir=str(tmp_path / "kept"), tag="t")
+    assert got == {"id": None, "filled": [], "skipped": {FIRST: sa.GONE if gone else sa.CHANGED}}
+    assert door.media == {"old.mp3": "SUQz"} and not sa.pending(ledger) and "updateNoteFields" not in door.asked
+    assert gone or door.notes[FIRST] == {"fields": {"Sentence": mine, "SentenceAudio": "[sound:old.mp3]"}, "tags": []}
+
+
+@LANGS
+def test_a_swap_whose_sentence_was_saved_meanwhile_leaves_that_card_to_the_learner(ledger, lang, tmp_path, monkeypatch):
+    _kept_in(tmp_path, monkeypatch)
+    anki = _card(SwapAnki(), lang)
+    _made_by_connect(ledger, lang)
+    _entry, row = _to_job(ledger, lang, anki, monkeypatch)
+    store, mine = anki.store, CASES[lang][1] + "。"
+
+    def stored(name, data):
+        anki.notes_[900]["fields"]["Sentence"]["value"] = mine
+        return store(name, data)
+    monkeypatch.setattr(anki, "store", stored)
+    assert swap.write_in_place(anki, ledger, row, _rendered(tmp_path, lang), MAPPING, swap.kept_folder()) == (
+        swap.NEW_CARD, swap.HAND_EDITED)
+    assert _value(anki, "Sentence") == mine and _row(ledger, row["id"])["wrote"] is None
+    assert sorted(anki.media) == ["sl-old.mp3", "sl-old.webp"]
+
+
+@LANGS
+@pytest.mark.parametrize("what", ["a fill", "a swap"])
+def test_a_review_begun_while_clips_are_stored_still_stops_the_write(door, notes, ledger, lang, tmp_path, what):
+    clips = _silent_cards(door, lang, tmp_path, [FIRST])
+    door.when = lambda action, _p: setattr(door, "reviewing", door.reviewing or action == "storeMediaFile")
+    with pytest.raises(sa.Reviewing):
+        if what == "a fill":
+            sa.fill(notes, ledger, clips)
+        else:
+            sa.replace(notes, ledger, FIRST, {"SentenceAudio": "[sound:n.mp3]"}, {"SentenceAudio": ""},
+                       media={"n.mp3": clips[FIRST]})
+    assert _sound(door, FIRST) == "" and len(sa.pending(ledger)) == 1
+
+
+@LANGS
+def test_the_look_before_a_write_costs_one_question_a_chunk(door, notes, ledger, lang, tmp_path):
+    clips = _silent_cards(door, lang, tmp_path)
+    sa.fill(notes, ledger, clips)
+    assert door.asked.count("multi") == 2 and door.asked.count("notesInfo") == 2
+    door.asked.clear()
+    got = sa.replace(notes, ledger, FIRST, {"Hint": "x"}, {"Hint": ""}, tag="t")
+    assert got["filled"] == [FIRST] and door.asked == ["guiReviewActive", "guiReviewActive", "notesInfo", "multi",
+                                                       "updateNoteFields", "notesInfo", "addTags"]

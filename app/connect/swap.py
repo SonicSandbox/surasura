@@ -2063,8 +2063,8 @@ def write_in_place(anki, ledger, row, rendered, mapping, keep_dir, learned=None,
         _set(ledger, row["id"], wrote=got["id"])    # tagged with its fields; `_tag_waiting` puts it back in reviews
         return IN_PLACE, note
     why = (got.get("skipped") or {}).get(note)
+    _set(ledger, row["id"], wrote=None)         # its record closed undone: nothing of it on the card
     if why == sentence_audio.NOT_APPLIED:
-        _set(ledger, row["id"], wrote=None)     # its record closed undone: nothing of it on the card
         return None, NOT_APPLIED
     return NEW_CARD, {sentence_audio.CHANGED: HAND_EDITED, sentence_audio.GONE: CARD_GONE}.get(why, NO_SENTENCE_FIELD)
 

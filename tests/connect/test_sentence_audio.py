@@ -257,12 +257,7 @@ def test_r2_n3_a_review_started_mid_way_stops_the_rest(tmp_path, ledger, monkeyp
     n = sa.CHUNK + 3
     for i in range(1, n + 1):
         anki.add(i, lines[i % len(lines)], "w")
-    asked = []
-
-    def reviewing():
-        asked.append(1)
-        return len(asked) > 2                       # the two looks before the first write: not yet
-    monkeypatch.setattr(anki, "reviewing", reviewing)
+    monkeypatch.setattr(anki, "reviewing", lambda: bool(anki.value(1)))     # begun once the first ones are written
     with pytest.raises(sa.Reviewing) as e:
         sa.fill(anki, ledger, {i: _clip(tmp_path, f"{i}.mp3", f"{i}") for i in range(1, n + 1)})
     filled = [i for i in range(1, n + 1) if anki.value(i)]

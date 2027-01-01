@@ -45,6 +45,7 @@ puts it back instead of emptying the field.
 Light: the standard library; Anki through the adapter handed in (`AnkiConnectNotes`; tests hand a fake).
 """
 import base64
+import calendar
 import hashlib
 import json
 import os
@@ -367,7 +368,8 @@ def replace(anki, ledger, note_id, new, was, media=None, keep_dir=None, tag=None
     recorded, and its Undo puts them back; `on_record(id)`: called with
     the record's id once it is written, before Anki is touched (the caller keeps it: a kill or an error anywhere after
     leaves a record it can settle); `loose`: fields of `new` another fill writes after this one (FS-1: the sentence
-    furigana it empties, Backfill's ふりがな refills) — Undo puts them back too, but never reads them as changed since.
+    furigana it empties, Backfill's ふりがな refills) — Undo puts them back too, over that fill's own value as over what
+    was written (`_by_hand`), never over one corrected by hand.
     Raises Reviewing, the
     writer's Busy, AnkiConnect's errors, OSError (a copy that didn't read back), ValueError (a field of `new` with no
     `was`)."""
@@ -425,15 +427,7 @@ def replace(anki, ledger, note_id, new, was, media=None, keep_dir=None, tag=None
                         anki.delete_media(name)
                 _write_record(ledger, rid, dict(rec, state=UNDONE, not_applied=True))
                 return {"id": None, "filled": [], "skipped": {n: NOT_APPLIED}}
-            if tag and not had:
-                anki.tag([n], tag)
-            for t in rec["extra"]:
-                anki.tag([n], t)
-            for t in rec["dropped"]:
-                anki.tag([n], t, on=False)
-            for name in kept:
-                if not anki.users(name):                      # an old file no other note names goes (a copy kept)
-                    anki.delete_media(name)
+            _written(anki, n, rec)
         except BaseException as e:
             e.sentence_audio_id = rid
             raise
@@ -441,19 +435,47 @@ def replace(anki, ledger, note_id, new, was, media=None, keep_dir=None, tag=None
     return {"id": rid, "filled": [n], "skipped": {}}
 
 
-def settle(anki, ledger, rid, verb=VERB):
+def _written(anki, n, rec):
+    """What follows a `replace`'s fields once its note `n` holds them: its tags on, the dropped ones off, each old file
+    no note names any more deleted (a copy kept)."""
+    if rec.get("tag") and not rec.get("had_tag"):
+        anki.tag([n], rec["tag"])
+    for t in rec.get("extra") or ():
+        anki.tag([n], t)
+    for t in rec.get("dropped") or ():
+        anki.tag([n], t, on=False)
+    _unused(anki, rec.get("kept") or ())
+
+
+def holds_written(note, rec, n):
+    """Does the note still hold all a `replace` record wrote in it — its `loose` fields aside, which another fill or the
+    learner may have written since?"""
+    wrote = (rec.get("notes") or {}).get(str(n))
+    return bool(wrote) and all(_value_of(note, f) == v for f, v in wrote.items() if f not in (rec.get("loose") or ()))
+
+
+def settle(anki, ledger, rid, verb=VERB, refills=None):
     """A `replace` record a kill or an error left `writing` (its note maybe written, maybe not) put right before the
     same write is tried again: undone as any (`undo`: every old value back where the note holds the write), then
     closed `undone`, each new file no note names deleted -> True when it was one to settle; `NOT_APPLIED` when Anki
-    didn't keep the put-back (the note open in its editor): the record stays, nothing may be written over it yet."""
+    didn't keep the put-back (the note open in its editor): the record stays, nothing may be written over it yet;
+    `DONE` when its note holds the whole write and a reading corrected by hand since (`loose`; `refills`: `undo_all`'s):
+    never put back over that, so the write is finished (`_written`) and the record closed `done`."""
     rec = record(ledger, rid)
     if rec is None or rec.get("mode") != REPLACE or rec.get("state") != WRITING:
         return False
-    if NOT_APPLIED in undo(anki, ledger, rid, verb=verb)["kept"].values():
+    if NOT_APPLIED in undo_all(anki, ledger, [rid], verb=verb, refills=refills)["kept"].values():
         return NOT_APPLIED
     rec = record(ledger, rid)
     if rec is not None and rec.get("state") != UNDONE:
         with anki.writer(verb):
+            if anki.reviewing():
+                raise Reviewing()
+            n = int(next(iter(rec["notes"])))
+            if holds_written(_by_id(anki.notes([n])).get(n), rec, n):
+                _written(anki, n, rec)
+                _write_record(ledger, rid, dict(rec, state=DONE))
+                return DONE
             for name in rec.get("media") or ():
                 if not anki.users(name):
                     anki.delete_media(name)
@@ -461,11 +483,23 @@ def settle(anki, ledger, rid, verb=VERB):
     return True
 
 
-def _put_back(anki, ledger, rid, rec):
+def _by_hand(note, rec, n, refills):
+    """Did a hand change one of the `loose` fields a `replace` record wrote? Not while each holds what was written, or a
+    value its other fill is known to have written since (`refills(note id, since ms)` -> {field: {values}}). None to ask,
+    or nothing known: by hand, never guessed."""
+    since = {f: v for f, v in rec["notes"][str(n)].items()
+             if f in (rec.get("loose") or ()) and not _holds(note, {f: v})}
+    if not since:
+        return False
+    known = refills(n, calendar.timegm(time.strptime(rec["at"], "%Y-%m-%dT%H:%M:%SZ")) * 1000) if refills else {}
+    return any(not any(_holds(note, {f: v}) for v in known.get(f) or ()) for f in since)
+
+
+def _put_back(anki, ledger, rid, rec, refills=None):
     """`undo` of a `replace` record, under the caller's lock, its write -> ({note id: what was put back}, the notes put
     back already, {note id: why kept}, the kept files stored): every old value back only while every field still holds
-    what was written; a kept file stored again (Anki's name for it put in the values, on record before the write).
-    `_close_back` reads the notes again and closes the record."""
+    what was written (a `loose` one, or its other fill's value: `_by_hand`); a kept file stored again (Anki's name for
+    it put in the values, on record before the write). `_close_back` reads the notes again and closes the record."""
     back, already, kept, stored = {}, set(), {}, []
     wrote = {int(n): v for n, v in (rec.get("notes") or {}).items()}
     info = _by_id(anki.notes(sorted(wrote)))
@@ -475,11 +509,13 @@ def _put_back(anki, ledger, rid, rec):
             kept[n] = GONE
             continue
         old = dict((rec.get("was") or {}).get(str(n)) or {})
-        if any(o and _holds(note, o) for o in (old, (rec.get("back") or {}).get(str(n)))):
-            already.add(n)                                    # put back already (an Undo stopped after its write)
+        loose = () if holds_written(note, rec, n) else rec.get("loose") or ()
+        if any(o and _holds(note, {f: v for f, v in o.items() if f not in loose})
+               for o in (old, (rec.get("back") or {}).get(str(n)))):
+            already.add(n)                                    # put back already (an Undo stopped after its write; a
+            #                                                   reading filled since is the old line's: left)
             continue
-        loose = set(rec.get("loose") or ())
-        if any(_value_of(note, f) != v for f, v in value.items() if f not in loose):
+        if not holds_written(note, rec, n) or _by_hand(note, rec, n, refills):
             kept[n] = "changed since"
             continue
         for name in rec.get("kept") or {}:
@@ -543,10 +579,11 @@ def undo(anki, ledger, rid, verb=VERB):
     return undo_all(anki, ledger, [rid], verb)
 
 
-def undo_all(anki, ledger, rids, verb=VERB):
+def undo_all(anki, ledger, rids, verb=VERB, refills=None):
     """`undo` of several records in the order given (Card sound's run, newest first), under one hold of the writer ->
     one answer for all ("refused" only when no record had anything to undo). Their `replace` records are read back
-    together, so 51 cards cost a question or two more, never 51 (a note named twice is read back between the two)."""
+    together, so 51 cards cost a question or two more, never 51 (a note named twice is read back between the two).
+    `refills`: who knows what another fill wrote in a `loose` field since (`_by_hand`; the swap's: Backfill's)."""
     out = {"emptied": [], "kept": {}, "deleted": []}
     nothing = dict(out, refused="nothing to undo")
 
@@ -584,7 +621,7 @@ def undo_all(anki, ledger, rids, verb=VERB):
             if len(owed) >= CHUNK or set(rec["notes"]) & {n for _rid, other, _got in owed for n in other["notes"]}:
                 add(*_close_back(anki, ledger, owed))
                 owed = []
-            owed.append((rid, rec, _put_back(anki, ledger, rid, rec)))
+            owed.append((rid, rec, _put_back(anki, ledger, rid, rec, refills)))
         add(*_close_back(anki, ledger, owed))
     if refused and not (out["emptied"] or out["kept"]):
         out["refused"] = refused

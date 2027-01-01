@@ -895,10 +895,14 @@ def test_undo_after_backfill_refilled_the_new_lines_furigana_puts_the_old_card_b
     """The swap empties the sentence furigana and the same job's Backfill refills it for the new line (`run_named`'s
     `rewritten`). Before: Undo read that fill as the learner's edit — every in-place Undo of a card with a furigana
     field refused. Now the furigana is the writer's `loose` field: put back with the old line, never read as an edit;
-    a real edit of the sentence still refuses."""
+    a real edit of the sentence still refuses. CARD-UNDO-TRUE: known as Backfill's by its journal, never guessed."""
+    from modules.junban import first_touch
     word, old, other = CASES[lang]
     anki, _first, row = _swapped(ledger, lang, tmp_path, monkeypatch)
-    anki.notes_[900]["fields"]["SentenceFurigana"]["value"] = "新[あたら]しい 行[ぎょう]"       # Backfill's fill
+    filled = "新[あたら]しい 行[ぎょう]"                                          # Backfill's fill, in its journal first
+    first_touch.note(lang, "backfill", "User 1", "Mining", fields={
+        900: {"SentenceFurigana": {"before": "", "after": filled}}})
+    anki.notes_[900]["fields"]["SentenceFurigana"]["value"] = filled
     assert swap.undo(anki, ledger, lang, row["id"])["undone"]
     assert _value(anki, "Sentence") == old.replace(word, f"<b>{word}</b>")
     assert _value(anki, "SentenceFurigana") == "AJTの色[いろ]"

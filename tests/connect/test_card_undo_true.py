@@ -263,3 +263,170 @@ def test_the_sounds_undo_says_anki_did_not_take_it_and_offers_itself_again(monke
     assert (got["ok"], got["say"], got["again"]) == (False, sa.NOT_APPLIED, True)
     monkeypatch.setattr(card_sound, "act", lambda *a, **k: {"emptied": ALL[:-1], "kept": {LAST: "changed since"}})
     assert card_sound.press_undo("ja", "r1", {}) == {"ok": True, "emptied": 50, "kept": 1, "say": None}
+
+
+# --------------------------------------------------------------------------- #
+# 2 · A reading corrected by hand stops the Undo
+# --------------------------------------------------------------------------- #
+FILLED = {"ja": "新[あたら]しい 行[ぎょう]", "zh": "新[xīn]的 一行[yīháng]"}       # Backfill's reading of the new line
+BY_HAND = {"ja": "新[あら]たな 行[くだり]", "zh": "新[xīn]的 一行[yīxíng]"}         # the learner's
+
+
+def _backfill(anki, lang, reading=None):
+    """Backfill's fill of the sentence's reading: its line in the first-touch journal, then the field."""
+    from modules.junban import first_touch
+    after = reading or FILLED[lang]
+    first_touch.note(lang, "backfill", "User 1", "Mining", fields={
+        900: {"SentenceFurigana": {"before": _value(anki, "SentenceFurigana"), "after": after}}})
+    anki.notes_[900]["fields"]["SentenceFurigana"]["value"] = after
+
+
+def _fields(anki):
+    return {k: v["value"] for k, v in anki.notes_[900]["fields"].items()}
+
+
+def _kept_in(tmp_path, monkeypatch):
+    monkeypatch.setattr(swap, "kept_folder", lambda: str(tmp_path / "swap-kept"))
+
+
+@LANGS
+@pytest.mark.parametrize("filled_first", [False, True], ids=["typed", "Backfill's corrected"])
+def test_a_reading_corrected_by_hand_is_never_undone_over(ledger, lang, tmp_path, monkeypatch, filled_first):
+    """Before: any later reading passed as Backfill's; the Undo wrote the old one over the learner's."""
+    _kept_in(tmp_path, monkeypatch)
+    anki, _first, row = _swapped(ledger, lang, tmp_path, monkeypatch)
+    if filled_first:
+        _backfill(anki, lang)
+    anki.notes_[900]["fields"]["SentenceFurigana"]["value"] = BY_HAND[lang]
+    before = _fields(anki)
+    with pytest.raises(tidy.Refused) as refused:
+        swap.undo(anki, ledger, lang, row["id"])
+    assert refused.value.say == swap.CHANGED and _fields(anki) == before
+    assert (_row(ledger, row["id"])["state"], sa.record(ledger, row["wrote"])["state"]) == (swap.MADE, sa.DONE)
+    anki.notes_[900]["fields"]["SentenceFurigana"]["value"] = ""            # taken off again: nothing of theirs there
+    assert swap.undo(anki, ledger, lang, row["id"])["undone"]
+
+
+@LANGS
+def test_backfills_reading_goes_with_the_swap_on_a_card_that_had_none(ledger, lang, tmp_path, monkeypatch):
+    """Before: a blank reading was left out of the swap's record, so after an Undo the old sentence stood over the new
+    line's reading."""
+    _kept_in(tmp_path, monkeypatch)
+    from tests.connect import test_full_swap
+    def bare(anki, lang_):
+        _card(anki, lang_).notes_[900]["fields"]["SentenceFurigana"]["value"] = ""
+        return anki
+    monkeypatch.setattr(test_full_swap, "_card", bare)
+    anki, _first, row = _swapped(ledger, lang, tmp_path, monkeypatch)
+    _backfill(anki, lang)
+    assert swap.undo(anki, ledger, lang, row["id"])["undone"]
+    assert _fields(anki) == _fields(bare(SwapAnki(), lang))
+
+
+@LANGS
+def test_a_fill_from_before_the_swap_is_no_proof_of_the_reading_after_it(ledger, lang, tmp_path, monkeypatch):
+    _kept_in(tmp_path, monkeypatch)
+    monkeypatch.setattr("modules.junban.first_touch.time.time", lambda: 1_700_000_000.0)
+    _backfill(_card(SwapAnki(), lang), lang, BY_HAND[lang])
+    anki, _first, row = _swapped(ledger, lang, tmp_path, monkeypatch)
+    anki.notes_[900]["fields"]["SentenceFurigana"]["value"] = BY_HAND[lang]
+    with pytest.raises(tidy.Refused):
+        swap.undo(anki, ledger, lang, row["id"])
+
+
+@LANGS
+def test_an_undo_cut_off_after_its_write_finishes_though_the_old_lines_reading_was_filled_since(
+        ledger, lang, tmp_path, monkeypatch):
+    _kept_in(tmp_path, monkeypatch)
+    anki, _first, row = _swapped(ledger, lang, tmp_path, monkeypatch)
+
+    class Killed(BaseException):
+        pass
+
+    def ended(*_a, **_k):
+        raise Killed()
+    with monkeypatch.context() as m, pytest.raises(Killed):
+        m.setattr(sa, "_close_back", ended)
+        swap.undo(anki, ledger, lang, row["id"])
+    anki.notes_[900]["fields"]["SentenceFurigana"]["value"] = BY_HAND[lang]
+    before = _fields(anki)
+    assert swap.undo(anki, ledger, lang, row["id"])["undone"]
+    assert _fields(anki) == before and _row(ledger, row["id"])["state"] == swap.UNDONE
+
+
+@LANGS
+def test_a_swap_cut_off_then_its_reading_typed_is_finished_on_that_card(ledger, lang, tmp_path, monkeypatch):
+    """Connect ended between the write and its tags; the learner typed a reading before its next look. Putting the card
+    back would lose it, and leaving it read its new sentence as a hand edit: a second card."""
+    _kept_in(tmp_path, monkeypatch)
+    anki = _card(SwapAnki(), lang)
+    _made_by_connect(ledger, lang)
+    _entry, row = _to_job(ledger, lang, anki, monkeypatch)
+
+    class Killed(BaseException):
+        pass
+
+    def ended(*_a, **_k):
+        raise Killed()
+    with monkeypatch.context() as m, pytest.raises(Killed):
+        m.setattr(anki, "tag", ended)
+        swap.write_in_place(anki, ledger, row, _rendered(tmp_path, lang), MAPPING, swap.kept_folder())
+    anki.notes_[900]["fields"]["SentenceFurigana"]["value"] = BY_HAND[lang]
+    row, before = _row(ledger, row["id"]), _fields(anki)
+    assert swap.write_in_place(anki, ledger, row, _rendered(tmp_path, lang), MAPPING, swap.kept_folder()) == (
+        swap.IN_PLACE, 900)
+    assert _fields(anki) == before and swap.SWAP_TAG in anki.notes_[900]["tags"]
+    assert sa.record(ledger, row["wrote"])["state"] == sa.DONE and "sl-old.mp3" not in anki.media
+    anki.notes_[900]["fields"]["SentenceFurigana"]["value"] = ""
+    assert sa.undo(anki, ledger, row["wrote"])["emptied"] == [900]
+    assert _fields(anki) == _fields(_card(SwapAnki(), lang)) and anki.media["sl-old.mp3"] == b"ID3 old clip"
+
+
+@LANGS
+@pytest.mark.parametrize("state", [sa.DONE, sa.WRITING])
+def test_a_swap_whose_job_ended_keeps_the_card_with_its_typed_reading(ledger, lang, tmp_path, monkeypatch, state):
+    """The card was rewritten, Connect ended before it was on record, and the job never came back to it (its video
+    gone). With a reading typed since, the card can't be put back: the swap is made with it, never a second card."""
+    from tests.connect.test_kantan_sl_swap import Steps
+    _kept_in(tmp_path, monkeypatch)
+    anki = _card(SwapAnki(), lang)
+    _made_by_connect(ledger, lang)
+    _entry, row = _to_job(ledger, lang, anki, monkeypatch)
+    swap.write_in_place(anki, ledger, row, _rendered(tmp_path, lang), MAPPING, swap.kept_folder())
+    wrote = _row(ledger, row["id"])["wrote"]
+    sa._write_record(ledger, wrote, dict(sa.record(ledger, wrote), state=state))
+    anki.notes_[900]["fields"]["SentenceFurigana"]["value"] = BY_HAND[lang]
+    before = _fields(anki)
+    ledger.end_batch(row["job_id"], 1, "uncertain")
+    ledger.set_state(row["job_id"], "failed", reason="the video is gone")
+    for _look in range(2):
+        swap.look(Steps(), ledger, lang, store_id="s1", anki=anki, files=5)
+    now = _row(ledger, row["id"])
+    assert (now["state"], now["kind"], now["new_note"], now["wrote"]) == (swap.MADE, swap.IN_PLACE, 900, wrote)
+    assert sorted(anki.notes_) == [900] and _fields(anki) == before
+    assert (anki.cards_[9000]["queue"], anki.cards_[9000]["flags"]) == (0, 0), "back in reviews, as any swap made"
+    anki.notes_[900]["fields"]["SentenceFurigana"]["value"] = ""
+    assert swap.undo(anki, ledger, lang, row["id"])["undone"]
+    assert _fields(anki) == _fields(_card(SwapAnki(), lang))
+
+
+@LANGS
+def test_another_line_asked_after_that_stop_goes_on_the_same_card_too(ledger, lang, tmp_path, monkeypatch):
+    from tests.connect.test_kantan_sl_swap import Steps
+    _kept_in(tmp_path, monkeypatch)
+    anki = _card(SwapAnki(), lang)
+    _made_by_connect(ledger, lang)
+    _entry, row = _to_job(ledger, lang, anki, monkeypatch)
+    swap.write_in_place(anki, ledger, row, _rendered(tmp_path, lang), MAPPING, swap.kept_folder())
+    anki.notes_[900]["fields"]["SentenceFurigana"]["value"] = BY_HAND[lang]
+    ledger.end_batch(row["job_id"], 1, "uncertain")
+    ledger.set_state(row["job_id"], "failed", reason="the video is gone")
+    third = {"ja": "図書館でまんがを借りてきた。", "zh": "我们明天再来吧。"}[lang]
+    swap._set(ledger, row["id"], next_line=swap.json.dumps({"line_id": "8:1", "line": third, "page_line": None}))
+    monkeypatch.setattr(swap, "_resolve_line_id", lambda *a, **k: (8, third))
+    monkeypatch.setattr(swap, "choose_line", lambda *a, **k: (8, third))
+    for _look in range(2):
+        swap.look(Steps(), ledger, lang, store_id="s1", anki=anki, files=5)
+    now = _row(ledger, row["id"])
+    assert (now["state"], now["kind"], now["kind_why"], now["line"]) == (swap.QUEUED, swap.IN_PLACE, None, third)
+    assert _value(anki, "SentenceFurigana") == BY_HAND[lang]

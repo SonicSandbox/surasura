@@ -652,6 +652,20 @@ def test_an_undo_whose_own_record_failed_still_owes_the_sync_and_its_second_pres
 
 
 @LANGS
+def test_putting_old_cards_away_and_undo_all_owe_the_sync_only_when_a_card_changed(ledger, lang, monkeypatch, owed):
+    """*Put away* (Needs you) suspends the older cards of earlier swaps, its *Undo all* gives them back."""
+    monkeypatch.setattr(swap, "AnkiSwap", lambda url: SwapAnki())
+    settings, cards = {"junban_deck": "Mining"}, [0]
+    monkeypatch.setattr(swap, "mend", lambda *a: {"words": cards[0], "cards": cards[0]})
+    monkeypatch.setattr(swap, "mend_undo", lambda *a: cards[0])
+    assert swap.act_mend(settings, lang, [1]) == {"words": 0, "cards": 0}
+    assert swap.act_mend_undo(settings, lang) == {"back": 0} and owed == []
+    cards[0] = 2
+    assert swap.act_mend(settings, lang, [1])["cards"] == 2 and owed == [settings]
+    assert swap.act_mend_undo(settings, lang) == {"back": 2} and owed == [settings] * 2
+
+
+@LANGS
 def test_an_undo_of_a_swaps_new_card_owes_the_sync_too(ledger, lang, monkeypatch, owed):
     from tests.connect.test_kantan_sl_swap import SHOWN, _made_swap
     anki, swap_id = _made_swap(ledger, monkeypatch, lang, home=None, deck=SHOWN)

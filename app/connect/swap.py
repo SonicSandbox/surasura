@@ -2751,8 +2751,9 @@ def mend_answer(ledger, language, answer):
 
 def _with_anki(settings, language, fn):
     """`fn(anki, ledger)` on Swap's Anki and Connect's ledger, the window's way (`act_undo`'s): Anki's refusals and
-    waits -> {"why": plain words}."""
+    waits -> {"why": plain words}. A card changed (`fn`'s count of them): Anki's sync is owed."""
     from app import anki_connect, locks
+    from app.connect import undo as undoing
     from app.connect.ledger import Ledger, TooNew, path
     from app.connect.undo import NO_ANKI, NO_LEDGER, Reviewing
     if os.environ.get("SURASURA_NO_ANKI_SYNC"):
@@ -2761,7 +2762,10 @@ def _with_anki(settings, language, fn):
         return {"why": NO_LEDGER}
     try:
         with Ledger() as ledger:
-            return fn(AnkiSwap(anki_connect.address(settings)), ledger)
+            got = fn(AnkiSwap(anki_connect.address(settings)), ledger)
+        if got["cards"] if isinstance(got, dict) else got:
+            undoing.owe_sync(settings)
+        return got
     except tidy.Refused as e:
         return {"why": e.say}
     except Reviewing:

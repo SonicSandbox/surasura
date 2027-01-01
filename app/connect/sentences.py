@@ -1088,19 +1088,21 @@ def spoilers_of(settings):
     return mode if mode in SPOILERS else ALLOWED
 
 
-def spoiler_files(language, ai, mode):
+def spoiler_files(language, ai, mode, store=None):
     """The files a chosen sentence may come from under *Spoilers* `mode` -> a frozenset of normalised paths (`_library`'s
     keys): the safe ones (you've watched them: `_safe`) and, NEXT, the next one of each started show and the next of
     the order ahead — None at ALLOWED (every file, as before). Worked out from Connect's kept dates (`_dates`: one read
-    of the store, kept while it is unchanged — a watched mark moves it), once per answer of theirs."""
+    of the store, kept while it is unchanged — a watched mark moves it), once per answer of theirs — or from `store`,
+    the caller's own handle (surasura-cli's `mode=ro` look), read now and not kept."""
     if mode not in (NEXT, NONE):
         return None
-    info = _dates(language, ai)[0]
+    info = _dates(language, ai)[0] if store is None else _library(language, store, ai, scored=True)
     hit = _SAFE.get((language, ai, mode))
     if hit is not None and hit[0] is info:
         return hit[1]
     out = frozenset(at for at, v in info.items() if len(v) > 8 and (v[7] or (mode == NEXT and v[8])))
-    _SAFE[(language, ai, mode)] = (info, out)
+    if store is None:
+        _SAFE[(language, ai, mode)] = (info, out)
     return out
 
 

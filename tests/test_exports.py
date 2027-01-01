@@ -147,8 +147,8 @@ def test_the_yomitan_dictionary_is_named_for_the_language_asked(generated, tmp_p
 
 
 def test_nothing_to_export_yet_says_generate_first_in_2_4s_words(tmp_path):
-    """No list (never Generated), or a header-only one: "no data", 2.4's message, nothing written. The sentence list
-    keeps 2.4's byte check — a header-only priority list reaches the exporter, which refuses it ("failed")."""
+    """No list (never Generated), or a header-only one (a Generate that found no word to learn): "no data", 2.4's
+    message, nothing written — the sentence list too, before its question and its save dialog."""
     results = tmp_path / "results"
     results.mkdir()
     dest = tmp_path / "out.json"
@@ -163,9 +163,7 @@ def test_nothing_to_export_yet_says_generate_first_in_2_4s_words(tmp_path):
         reading = exports.reading_words("ja", "yomitan", str(dest))
         assert reading.kind == "no data" and "no read-only words were found" in reading.message
         assert exports.frequency_list("ja", "txt", str(dest)).kind == "no data"
-        sentences = exports.sentence_list("ja", str(dest))
-        assert sentences.kind == "failed"
-        assert sentences.message == "Failed to export:\nThe source data is empty. Cannot generate Anki list."
+        assert exports.sentence_list("ja", str(dest)).kind == "no data"
     assert not dest.exists()
 
 

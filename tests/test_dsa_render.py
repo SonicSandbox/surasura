@@ -332,8 +332,8 @@ def test_the_redraws_check_hashes_in_one_call_with_the_same_verdict(monkeypatch)
     assert plan_engine.check(plan, "ja", "e", "r", parts, chunked=False) is None
     assert pieces == [True]                              # `encode`'s one C call (its `_one_shot`), never piecewise
     pieces.clear()
-    assert plan_engine.check(plan, "ja", "e", "r", parts) is None          # the window's workers: chunked, as ever
-    assert pieces == [False]
+    assert plan_engine.check(plan, "ja", "e", "r", parts) is None          # the window's workers: in pieces, as ever
+    assert len(pieces) > 1 and all(pieces)               # (each a short C call, never one for the whole list)
 
 
 # --------------------------------------------------------------------------------------------------------------- #

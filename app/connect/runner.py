@@ -2384,6 +2384,23 @@ def _chosen_since_pick(ledger, lang, job, picked, todo):
 STORE_READS = "store reads"     # DSA-CONNECT 2: the pick context's (made words, plan), the job's own pick's
 
 
+def once_a_press(steps):
+    """A journey press's own `steps` -> them, each item's pairing and row read once for that press (⛏, ⇄ and ▶ looked the
+    same episode up 3 to 5 times, each a store open). They end with the press: the next one, and Connect's own work,
+    read anew. A stand-in reads as it does."""
+    if hasattr(steps, "_step_reads"):
+        steps._step_reads = {}
+    return steps
+
+
+def row_of(steps, lang, item_id):
+    """The item's row (`store.item`), the one already read where the reads are kept (`once_a_press`, `_reads_once`)."""
+    if getattr(steps, "_step_reads", None) is not None:
+        return steps._read_once(lang, {"item_id": item_id})[1]
+    with steps._open(lang) as store:
+        return store.item(item_id)
+
+
 @contextlib.contextmanager
 def _reads_once(steps):
     """DSA-CONNECT 2: while Best looks at other episodes and picks their lines (`_best`, `_borrow`), each item's pairing
@@ -4763,8 +4780,7 @@ class Steps:
         `online.of`'s {"site", "url", "names"}, else None. A busy store is a Wait."""
         from app.connect import online
         with _held():
-            with self._open(lang) as store:
-                item = store.item(job["item_id"]) or {}
+            item = row_of(self, lang, job["item_id"]) or {}
             if not online.is_online(item):
                 return None
             pairing = self.pairing(lang, job)

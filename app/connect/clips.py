@@ -228,7 +228,7 @@ def _cut_ahead(language, ids, settings, steps, miner):
     miner = miner or anki_miner.find(settings)
     if miner is None:
         return
-    steps = steps or runner.Steps(settings)
+    steps = steps or runner.once_a_press(runner.Steps(settings))
     can = {}                                    # key -> (video, subtitle, cue)
     for line_id in ids:
         if _ahead["stop"].is_set():

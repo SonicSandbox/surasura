@@ -659,7 +659,7 @@ const VIEW_KEY = `surasura_journey_view_${LIB}`;
    own while the study order it was saved under ("so") is the one in Settings; a change there opens on the new one */
 const studyView = (o) => o === "priority" ? "freq" : "meet";
 let STUDY = studyView(HEAD.settings && HEAD.settings.study_order);
-const S = { ep: 0, wi: 0, list: false, focus: false, filter: 0, order: STUDY, open: {}, line: 0, pitchShown: false, back: null };
+const S = { ep: 0, wi: 0, list: false, focus: false, filter: 0, order: STUDY, open: {}, line: 0, pitchOf: null, back: null };   // (pitchOf: the word F turned, its pitch the other way than the setting)
 let VIEW_OK = false;
 function saveView() {
   if (!VIEW_OK) return;
@@ -1152,7 +1152,7 @@ function backTo(id) {                                   // Undo of a ✓: its wo
   const k = (seq(S.ep) || []).indexOf(id);
   if (k < 0 || S.wi !== k + 1) return;
   if (S.list) { listAt(k); toWord(true); return; }
-  S.wi = k; S.pitchShown = false; endOff(); drawWord(); toWord(true); rail.update("where"); saveSoon();
+  S.wi = k; S.pitchOf = null; endOff(); drawWord(); toWord(true); rail.update("where"); saveSoon();
 }
 function undoMark(word, was, r, id) {
   undoPress(r, "words/undo", (a) => {
@@ -1417,7 +1417,7 @@ function flagLine(id, k, reasons, note, on) {
 /* each setting redraws only the part it owns (the redraw rule): a look one is CSS, a data one its own part */
 const SET_DRAW = {
   theme: () => applyLook(), word_size: () => applyLook(), sentence_size: () => applyLook(), meaning_size: () => applyLook(), where_from: () => applyLook(), focus_desk: () => applyLook(),
-  pitch: () => drawPart("reading"), sentences: () => linesAgain(), first_meeting: () => linesAgain(), meanings: () => drawDesk(),
+  pitch: () => { S.pitchOf = null; drawPart("reading"); }, sentences: () => linesAgain(), first_meeting: () => linesAgain(), meanings: () => drawDesk(),
   keys: () => { drawPart("acts"); drawDesk(); },
   worth: () => drawWorth(),
 };
@@ -1537,8 +1537,8 @@ function pitchSvg(pitch, reading) {
   const pts = hi.map((h, j) => `${mid(j)},${h ? 2 : 12}`);
   return `<svg class="pitch" width="${w}" viewBox="0 0 ${w} 14" aria-label="pitch ${n}"><polyline points="${pts.slice(0, m.length).join(" ")}" fill="none" stroke="var(--${col})" stroke-width="1.6"/><line x1="${mid(m.length - 1)}" y1="${hi[m.length - 1] ? 2 : 12}" x2="${mid(m.length)}" y2="${hi[m.length] ? 2 : 12}" stroke="var(--${col})" stroke-width="1.2" stroke-dasharray="2 2"/><circle cx="${mid(m.length)}" cy="${hi[m.length] ? 2 : 12}" r="2.4" fill="none" stroke="var(--${col})" stroke-width="1.2"/></svg>`;
 }
-function readingHtml(w) {
-  const r = w[2] || "", k = w[3] || "", showPitch = SET.pitch !== "hidden" || S.pitchShown;
+function readingHtml(w, id) {
+  const r = w[2] || "", k = w[3] || "", showPitch = (SET.pitch !== "hidden") !== (id != null && S.pitchOf === id);
   if (LANG === "zh") {
     const syl = r.split(/\s+/).filter(Boolean), tones = String(w[8] || "");
     const sy = syl.map((s, j) => `<span style="color:var(--t${showPitch && tones[j] ? tones[j] : 5})">${esc(s)}</span>`).join(" ");
@@ -1686,9 +1686,9 @@ function askedLine(id, w) {                             // ASK-MOVE: no line cho
   return Math.max(0, open.length ? shownLines(id, w).ks.findIndex((k) => open.includes(askKey(w[0], lineId(w[9][k], srcOf(id, w[9][k][1]))))) : freeLine(id, w));
 }
 /* the word's parts, each its own region, so a setting or a press redraws only its own */
-function readingPart(w) {
+function readingPart(w, id) {
   const play = (w[6] & 8) && built("word/audio") && D.routes != null ? `<button class="ib" data-act="word" aria-label="Play the word" data-tip="▶ the word, from its card${kt("word")}"><svg class="i" viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11 5.5a3.5 3.5 0 0 1 0 5"/></svg></button>` : "";
-  return `<div class="rd" data-r="reading">${readingHtml(w)}${play}</div>`;
+  return `<div class="rd" data-r="reading">${readingHtml(w, id)}${play}</div>`;
 }
 /* BOOK-LINE: why the chosen line can't be this word's card, known here before the door says it ("" when it can): no
    library file holds it, or it is the card's own line. The button dims and says why; the door still answers a press. */
@@ -1738,7 +1738,7 @@ function wordHtml(id, w, list) {
   const s = seq(S.ep) || [];
   const head = list ? "" : `<div class="meta">Word ${S.wi + 1} of ${s.length} <span class="ml" data-tip="${esc(epTitle(S.ep))}">${kindIcon(EPS[S.ep][5], gemOf(S.ep))} ${esc(epTitle(S.ep))}</span>${navHtml()}</div>`;
   return `${head}<div class="wrow"><span class="w jp" lang="${LANG}">${esc(w[1] || w[0])}</span>${newHtml(S.ep, id)}${marksHtml(w[6])}<span class="ah" data-tip="Its count in this episode and the next two">×${w[7]}</span>${worthHtml(id, w)}${ankiHtml(bitsOf(w))}${helpsHtml(w)}</div>
-${readingPart(w)}${actsPart(id, w)}
+${readingPart(w, id)}${actsPart(id, w)}
 ${linesPart(id, w, list)}`;
 }
 /* FIX-PRESTUDY (the bug): the ● was drawn only on the rail's row, and the step onto the word cleared it in the same draw —
@@ -1754,7 +1754,7 @@ function drawPart(part, word) {
     const card = el.closest(".lc"), id = card ? (seq(S.ep) || [])[Number(card.dataset.k)] : curWordId();
     const w = id != null && wordNow(id);
     if (!w || (word != null && w[0] !== word)) continue;
-    const html = part === "reading" ? readingPart(w) : part === "acts" ? actsPart(id, w) : part === "worth" ? worthHtml(id, w) : linesPart(id, w, !!card);
+    const html = part === "reading" ? readingPart(w, id) : part === "acts" ? actsPart(id, w) : part === "worth" ? worthHtml(id, w) : linesPart(id, w, !!card);
     // compared as nodes: `esc` writes ' as &#39;, which outerHTML never gives back, so a string compare redrew a part
     // with an apostrophe in it at every press
     PART_T.innerHTML = html;
@@ -2158,7 +2158,7 @@ function listAt(k, scrolled) {                        // List: card k is the wor
   if (old) old.classList.remove("cur");
   if (el) el.classList.add("cur");
   st.__h = null;                                       // (no more as it was drawn: a redraw at the word drawn last lights it again)
-  S.wi = k; syncLine(); drawBack(); rail.update("where"); saveSoon();
+  S.wi = k; pitchBack(curWordId()); syncLine(); drawBack(); rail.update("where"); saveSoon();
   if (!scrolled) drawDesk();
 }
 /* the word he went to, seen: List at its card (its first at the very top, its end at the end card), the word view at the
@@ -2200,9 +2200,9 @@ function go(i, wi, look) {                             // `look`: brought there 
   if (i == null || i < 0 || i >= EPS.length) return;
   const changed = i !== S.ep;
   if (changed && !(S.back && S.back.jump)) S.back = placeNow();   // (the ↩'s place stays until you are back: J-FIND)
-  if (!changed && !look && wi >= 0 && listStands(i, wi)) { if (S.pitchShown) { S.pitchShown = false; drawPart("reading"); } endOff(); listLight(wi); }
+  if (!changed && !look && wi >= 0 && listStands(i, wi)) { pitchBack(null); endOff(); listLight(wi); }
   else {
-    S.ep = i; S.wi = wi == null ? 0 : wi; S.pitchShown = false; endOff();
+    S.ep = i; S.wi = wi == null ? 0 : wi; S.pitchOf = null; endOff();
     if (S.wi < 0) { const s = seq(i); S.wi = s ? s.length : 0; }
     drawWord();
     rail.update("where");
@@ -2244,7 +2244,7 @@ async function freqStep(d, me, away) {                 // By leverage, word by w
     }
     const k = s ? s.indexOf(id) : -1;
     if (k < 0) continue;                               // the filter leaves it out
-    if (i === S.ep) { S.wi = k; S.pitchShown = false; drawWord(); toWord(true); rail.update("where"); saveSoon(); stepOn(S.ep, curWordId()); }
+    if (i === S.ep) { S.wi = k; S.pitchOf = null; drawWord(); toWord(true); rail.update("where"); saveSoon(); stepOn(S.ep, curWordId()); }
     else go(i, k);
     return true;
   }
@@ -2262,7 +2262,7 @@ function stepIn(d, told, held) {                       // within the episode: it
   if (wi < 0) { const p = nextEp(S.ep, -1, false); if (p >= 0) go(p, -1); return; }
   if (wi > s.length) { const n = nextEp(S.ep, 1, false); if (n >= 0) go(n, 0); return; }
   const read = !!told || !held && SINCE.id === curWordId() && performance.now() - SINCE.t >= D14_MS;
-  S.wi = wi; S.pitchShown = false; endOff();
+  S.wi = wi; S.pitchOf = null; endOff();
   drawWord(); toWord(true); rail.update("where"); saveSoon();
   if (d > 0 && wi === s.length) { if (read && !S.list) reachEnd(S.ep, told); else if (!held) endSoon(S.ep); }
   if (!S.list) stepOn(S.ep, curWordId());
@@ -2955,7 +2955,11 @@ function doAction(a) {
   else if (a === "line") playLine(lineK());
   else if (a === "word") playWord();
   else if (a === "meaning") toggleMeaning();
-  else if (a === "pitch") { S.pitchShown = !S.pitchShown; drawPart("reading"); }
+  else if (a === "pitch") {
+    const id = curWordId(), w = id != null && wordNow(id), was = S.pitchOf;
+    pitchBack(null);
+    if (w && was !== id) { S.pitchOf = id; drawPart("reading", w[0]); }
+  }
   else if (a === "pick") pickLine(lineK());
   else if (a === "filter") setFilter((S.filter + 1) % FILTERS.length);
   else if (a === "focus") toggleFocus();
@@ -2968,6 +2972,11 @@ function redrawMarks() {                               // marks read back: each 
   if (!S.list && s && S.wi >= s.length) drawWord(); else { drawActs(); wantCards(S.ep, S.list); }
   if (own) toWord(BROUGHT);                             // (the cards above grew or shrank: List stays at his word till he moves)
   rail.update("marks");
+}
+function pitchBack(id) {                               // F is that word's alone: left for `id`, it is as the setting has it again
+  const was = S.pitchOf, w = was != null && was !== id && wordNow(was);
+  if (was !== id) S.pitchOf = null;
+  if (w) drawPart("reading", w[0]);
 }
 function wordBox() {                                   // the shown word's part of the stage: in List, its card
   return S.list ? $("stage").querySelector(`.lc[data-k="${S.wi}"]`) : $("stage");

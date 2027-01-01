@@ -131,3 +131,28 @@ def test_a_card_asked_while_the_page_is_out_of_sight_sets_no_second_look(page):
     got = page(ASKS + """await ask(free[0]); for (let n = 0; n < 3; n++) await look(); Object.defineProperty(document, "visibilityState", { get: () => "hidden", configurable: true });
       await ask(free[1]); const hidden = looks(); await look(); const after = looks(); delete document.visibilityState; await J.readSwaps(); return [hidden, after, looks().length];""", lst=False)
     assert got[0] == [60000] and got[1] == [] and got[2] == 1, got
+
+
+# ---- F: the pitch of this word ------------------------------------------------------------------------------------------
+
+READS = """const reads = () => $$('#stage [data-r="reading"]').map((el) => el.innerHTML), moved = (a, b) => a.flatMap((h, k) => h === b[k] ? [] : [k]);
+      const down = () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+      """
+
+
+@pytest.mark.parametrize("setting", ["hidden", "shown"])
+def test_f_shows_or_hides_the_pitch_of_this_word_alone(page, setting):
+    got = page(READS + f"""J.SET.pitch = "{setting}"; J.drawPart("reading"); side(7); await rested(); const was = reads(), out = [];
+      J.doAction("pitch"); out.push(moved(was, reads())); J.doAction("pitch"); out.push(moved(was, reads()));
+      J.doAction("pitch"); down(); await rested(); out.push([J.S.wi, moved(was, reads())]);
+      side(7); await rested(); J.doAction("pitch"); side(20); await rested(); out.push(moved(was, reads()));
+      J.doAction("pitch"); side(20); await rested(); out.push(moved(was, reads())); return [out, J.SET.pitch];""")
+    assert got == [[[7], [], [8, []], [], []], setting]      # the word he left is as before, and the setting never changes
+
+
+@pytest.mark.parametrize("setting", ["hidden", "shown"])
+def test_f_in_the_word_view_turns_it_until_the_word_is_left_or_the_setting_changes(page, setting):
+    got = page(READS + f"""J.SET.pitch = "{setting}"; J.go(J.S.ep, 7); await nap(60); const was = reads()[0], out = [];
+      const same = () => reads()[0] === was; J.doAction("pitch"); out.push(same()); J.step(1); J.step(-1); out.push(same());
+      J.doAction("pitch"); J.setSetting("pitch", "{setting}"); out.push(same()); return out;""", lst=False)
+    assert got == [False, True, True]

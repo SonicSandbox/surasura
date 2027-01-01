@@ -431,7 +431,8 @@ def test_a_sound_on_its_way_as_the_charger_is_pulled_out_is_left_alone(monkeypat
         stops.append(should_stop())
         return real(*a, should_stop=should_stop, **k)
     monkeypatch.setattr(core, "fetch_play_sound", fetch)
-    assert _attempt(battery=lambda: bool(unplugged)) == own.FETCHED and stops == [False]
+    monkeypatch.setattr(power, "on_battery", lambda: bool(unplugged))
+    assert _attempt(battery=None) == own.FETCHED and stops == [False]
     assert line_sounds.path_of("ja", ONE)
 
 

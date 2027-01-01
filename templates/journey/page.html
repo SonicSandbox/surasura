@@ -3046,7 +3046,7 @@ function undoAsk(route, id, word, key, mine, body, moved) {
   if (moved) return at < 0 ? undefined : () => { if (ASKS.has(key)) pickLine(at, id); else late(); };
   const chose = mine.was.find(([, x]) => x.state === "chosen"), back = chose && w ? w[9].findIndex((ln) => askKey(word, lineId(ln, srcOf(id, ln[1]))) === chose[0]) : -1;
   return async () => {
-    await ASK_LAST.get(word);                            // (a press on its way is answered first)
+    if (ASK_LAST.has(word)) await ASK_LAST.get(word);    // (a press on its way is answered first; else the mark goes in this frame)
     // (a sentence clicked since moved the ask: it is taken back where it is now)
     const [at, now] = ASKS.has(key) ? [key, ASKS.get(key)] : openAsks(word).find(([, x]) => x.state !== "chosen") || [];
     if (!now || now.state === "made" || now.send) { late(); return; }

@@ -26,8 +26,8 @@ JA = "葬送のフリーレン"
 
 
 # --- the catalog (Qt-free) ------------------------------------------------------------------------------------------ #
-def test_every_card_has_its_words_and_17_cards_make_the_catalog():
-    assert len(help_cards.CARDS) == 17 and set(help_cards.BY_ID) == set(strings.HELP_CARDS)
+def test_every_card_has_its_words_and_18_cards_make_the_catalog():
+    assert len(help_cards.CARDS) == 18 and set(help_cards.BY_ID) == set(strings.HELP_CARDS)
     for card in help_cards.CARDS:
         title, line, _after = strings.HELP_CARDS[card.id]
         assert title and line, card.id
@@ -47,7 +47,7 @@ def test_every_settings_target_is_a_real_reveal_target_and_every_try_it_is_a_pre
 
 def test_the_screen_cards_cover_every_tab_and_settings_sections_have_theirs():
     from app.qt import settings_catalog as catalog
-    for tab in ("current", "finished", "needs", "settings"):
+    for tab in ("current", "finished", "stats", "needs", "settings"):
         assert help_cards.screen_card(tab) in help_cards.BY_ID
     sections = {s.id for s in catalog.SECTIONS}
     for section, card in help_cards.SECTION_CARD.items():
@@ -63,7 +63,7 @@ def test_without_junban_its_two_cards_leave_all_help_the_tour_and_their_question
     assert not help_cards.available("junban", absent) and not help_cards.available("backfill", absent)
     assert help_cards.available("cards", absent) and not help_cards.available("nope", present)
     every = [i for _a, ids in help_cards.all_help(absent) for i in ids]
-    assert "junban" not in every and "backfill" not in every and len(every) == 15
+    assert "junban" not in every and "backfill" not in every and len(every) == 16
     assert help_cards.tour(absent) == ("automation", "cards", "known", "generate", "arrivals", "stones")
     assert len(help_cards.tour(present)) == 8
     assert help_card.help_mark("junban", None, has_module=absent) is None
@@ -129,6 +129,31 @@ def test_the_main_question_mark_opens_this_screens_card_and_its_foot_holds_the_r
     world.win.show_tab("finished")
     world.d.help.click()
     assert card.isVisible() and card.card_id == "finished"
+    card.close()
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_main_question_mark_on_stats_opens_its_card_and_names_the_jlpt_for_japanese_only(world, language):
+    # Stats has a JLPT tile for Japanese alone: a Chinese learner is never told of one
+    world.win.language = language
+    world.win.show_tab("stats")
+    world.d.help.click()
+    card = world.win._help_card
+    assert card.isVisible() and card.card_id == "stats"
+    assert card.title.text() == strings.TABS["stats"][0]
+    assert ("JLPT" in card.also.text()) == (language == "ja") and card.also.isVisibleTo(card)
+    assert "JLPT" not in card.line.text() + card.after.text()
+    assert not card.clip.isVisibleTo(card) and not card.still.isVisibleTo(card)      # words alone: no empty picture box
+    card.close()
+
+
+def test_all_help_lists_stats_under_the_screens_and_opens_its_card(world):
+    assert "stats" in dict(help_cards.all_help())["screens"]
+    card = world.win.open_help("current")
+    card.show_all()
+    chips = [b for b in card.all_parts if hasattr(b, "click")]
+    next(b for b in chips if b.text() == strings.HELP_CARDS["stats"][0]).click()
+    assert card.card_id == "stats"
     card.close()
 
 

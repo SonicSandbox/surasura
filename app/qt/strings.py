@@ -2676,6 +2676,8 @@ HELP_CARDS = {
               "Answer a card → it goes, and Surasura carries on"),
     "finished": ("Finished", "What you've worked through. Its sentences stay as examples.",
                  "Drop a show on Finished: its words leave; you choose its cards."),
+    "stats": ("Stats", "How far you've come: words, titles, hours, cards and practice.",
+              "Press a tile → its details · ‹ → every tile again"),
     "stones": ("Stones and Done", "A stone is one episode. Press it once you've watched it.",
                "Press a stone → ✓, its words leave your list · the last one → the show moves to Finished, its cards "
                "stay"),
@@ -2706,6 +2708,7 @@ HELP_ALSO = {
     "current": "Its cards wait while Anki is closed",
     "cards": "Stops when: Anki closed · Surasura closed · day's limit · Stop · row below line.",
     "finished": "Finishing never marks a word known",
+    "stats": "Each language has its own stats",
     "moving": "Undo: the toast's Undo, or Ctrl+Z",
     "arrivals": "A show's next episode joins it by itself",
     "groups": "Same title? asks once when two titles may be one show",
@@ -2717,6 +2720,10 @@ HELP_ALSO = {
     # HOURS-REAL (PROVISIONAL words): the readout's "about every N hours"
     "level": "Every N hours: your shows and videos at their own length, books at your reading speed",
 }
+# DOCS-29 (PROVISIONAL): a card's extra line for a Japanese library, in place of its `HELP_ALSO` one (Stats' JLPT tile is
+# Japanese's alone); Piyo's help, one for both languages, says whose it is
+HELP_ALSO_JA = {"stats": "JLPT: how much of each level you know, and what's coming up in your library"}
+HELP_JA_ONLY = "Japanese only: {line}"
 # Kantan-B2 (AUDIT A3, finding 3; PROVISIONAL): with cards off, the two card cards say so and never promise cards; their
 # *Open its settings* goes to the switch (`help_cards.live`)
 HELP_CARDS_OFF = {"current": "What you're watching or reading now, in order.",

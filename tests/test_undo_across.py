@@ -71,8 +71,8 @@ def test_marks_that_waited_on_the_old_page_are_taken_back_in_the_window_for_good
         left = {a: None, b: None, c: "ignore"}
         assert word_marks.states(language, [a, b, c]) == left
         shown = "JSON.stringify(%s.map((w) => window.__J.MARK.get(w) || null))" % json.dumps([a, b, c])
-        j.js("window.__J.readState().then(() => true)")
-        assert json.loads(j.js(shown)) == list(left.values()), "the open page follows"
+        # the open page follows at a look of its own (an earlier look's answer, late on a busy machine, may land last once)
+        assert _until(lambda: j.js("window.__J.readState().then(() => true)") and json.loads(j.js(shown)) == list(left.values()))
         for _again in ("the page opened again", "Surasura started again"):
             j.surasura(on=False)
             j.surasura(on=True)

@@ -12,8 +12,8 @@ kept (`app.line_sounds`), so any of its lines plays. Qt-free.
   yt-dlp itself, as their first download does.
 - **In the background** (`keep`, the window's own thread: `Chores`; T2, below normal): the titles in NOW, in the study
   order, one at a time, PAUSE_S apart; on the scheduler's turn (`gentle.hold(KIND)`), never beside a YouTube run or a
-  Generate, never on a metered connection, never yt-dlp's first download. A ▶ or a learner's own YouTube run stops the
-  one under way at once; it comes again. It never lets a sound go that is still in NOW, nor
+  Generate, never on a metered connection or on battery, never yt-dlp's first download. A ▶ or a learner's own YouTube
+  run stops the one under way at once; it comes again. It never lets a sound go that is still in NOW, nor
   a line Ukai recorded: full, it stops. A sound it had no room for is asked for again only once it would fit, the
   titles after it meanwhile. YouTube's bot check or no
   internet: it looks again LOOK_S on, which asks YouTube nothing while the hold runs. FAILS_MOST videos in a row
@@ -35,7 +35,7 @@ KIND = "line-sound"             # the scheduler's kind (`gentle.BACKGROUND`)
 ANSWER_S = 20.0                 # a press's answer at the latest: the sound, why not, or `wait` (the page asks again)
 PAUSE_S = 30.0                  # between two sounds in the background (PROVISIONAL)
 TURN_S = 15.0                   # its turn, or a run beside it: asked again then
-LOOK_S = 5 * 60.0               # offline, YouTube's hold, a metered connection, nothing to fetch: looked again then
+LOOK_S = 5 * 60.0               # offline, YouTube's hold, metered, on battery, nothing to fetch: looked again then
 REST_S = 60 * 60.0              # after FAILS_MOST failures in a row, or a full store
 FAILS_MOST = 3
 AGAIN_S = 7 * 24 * 3600         # a video with no sound to be had is asked again by itself after a week,
@@ -288,7 +288,7 @@ def _learners(registry):
     return any(view.kind in ("youtube", "transcribe") and not view.automatic for view in registry.live())
 
 
-def attempt(settings, registry, hold=None, metered=None):
+def attempt(settings, registry, hold=None, metered=None, battery=None):
     """One look (`keep`'s) -> FETCHED, FAIL (one couldn't be had), WAIT (its turn), LATER (nothing to do now) or FULL.
     `settings()`: the settings now."""
     now = settings()
@@ -299,11 +299,9 @@ def attempt(settings, registry, hold=None, metered=None):
         hold = gentle.hold
     if hold(KIND) or any(view.kind in BUSY for view in registry.live()):
         return WAIT
-    if metered is None:
-        from app.connect import power
-        metered = power.metered
-    if metered():
-        return LATER
+    from app.connect import power
+    if (battery or power.on_battery)() or (metered or power.metered)():
+        return LATER                                            # (a sound under way as the plug is pulled goes on)
     language = now.get("target_language") or "ja"
     found = wanted(language)
     if not found or not found[0]:

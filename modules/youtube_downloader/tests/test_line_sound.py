@@ -16,6 +16,7 @@ import pytest
 
 from app import door, line_sounds, path_utils, youtube_hold
 from app import library_store
+from app.connect import power
 from modules.youtube_downloader import downloader as core
 from modules.youtube_downloader import line_sound as own
 from modules.youtube_downloader import ytdlp_manager
@@ -376,8 +377,9 @@ class _Registry:
         return list(self._live)
 
 
-def _attempt(settings=ON, registry=None, hold=lambda _k: False, metered=lambda: False):
-    return own.attempt(lambda: dict(settings), registry or _Registry(), hold=hold, metered=metered)
+def _attempt(settings=ON, registry=None, hold=lambda _k: False, metered=lambda: False,
+             battery=lambda: False):
+    return own.attempt(lambda: dict(settings), registry or _Registry(), hold=hold, metered=metered, battery=battery)
 
 
 def test_the_background_brings_now_in_study_order_below_normal_and_never_soon(monkeypatch):
@@ -397,6 +399,41 @@ def test_it_stands_aside_for_the_learner_and_never_uses_a_metered_connection(mon
     calls = _ytdlp(monkeypatch)
     assert _attempt(**kw) == outcome and calls == []
     assert _attempt(registry=_Registry(("covers", True))) == own.FETCHED
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_on_battery_no_sound_is_fetched_ahead_and_a_press_still_brings_one(monkeypatch, language):
+    """Not even the library is asked; back on mains the next look brings it, with nothing pressed."""
+    ids = _library(language, [(ONE, "now"), (TWO, "now")])
+    _settings(monkeypatch)
+    calls, looked, real = _ytdlp(monkeypatch, language), [], own.wanted
+    monkeypatch.setattr(own, "wanted", lambda *a, **k: looked.append(1) or real(*a, **k))
+    now = dict(ON, target_language=language)
+    assert _attempt(now, battery=lambda: True) == own.LATER and calls == [] and looked == []
+    monkeypatch.setattr(power, "on_battery", lambda: True)
+    assert own.attempt(lambda: now, _Registry(), hold=lambda _k: False, metered=lambda: False) == own.LATER and calls == []
+    assert _press(ids[ONE], language)["found"]
+    assert [c[1] for c in calls if c[0] == "sound"] == [ONE]
+    monkeypatch.setattr(power, "on_battery", lambda: False)
+    assert own.attempt(lambda: now, _Registry(), hold=lambda _k: False, metered=lambda: False) == own.FETCHED
+    assert [c[1] for c in calls if c[0] == "sound"] == [ONE, TWO]
+
+
+def test_a_sound_on_its_way_as_the_charger_is_pulled_out_is_left_alone(monkeypatch):
+    """Half of it is here already: stopped, the same bytes would be asked of YouTube again on mains."""
+    _library("ja", [(ONE, "now")])
+    unplugged, stops = [], []
+    _ytdlp(monkeypatch)
+    real = core.fetch_play_sound
+
+    def fetch(*a, should_stop=None, **k):
+        unplugged.append(1)
+        stops.append(should_stop())
+        return real(*a, should_stop=should_stop, **k)
+    monkeypatch.setattr(core, "fetch_play_sound", fetch)
+    monkeypatch.setattr(power, "on_battery", lambda: bool(unplugged))
+    assert _attempt(battery=None) == own.FETCHED and stops == [False]
+    assert line_sounds.path_of("ja", ONE)
 
 
 def test_a_press_stops_the_backgrounds_sound_and_one_for_that_very_video_takes_it_over(monkeypatch):

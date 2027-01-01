@@ -278,7 +278,7 @@ def _find(lang, word, line_id, body, settings):
     pressed = type(item) is int and item >= 0 and isinstance(text, str) and bool(text.strip()) and len(text) <= TEXT_MAX
     if not timed and not pressed:
         raise door.RouteError(NO_LINE, "refused")     # the page's own key with no item: a line no file times
-    steps = runner.Steps(settings)
+    steps = runner.once_a_press(runner.Steps(settings))
     picked = _book_line(steps, lang, item, text) if pressed else None
     if picked is not None:
         line_id = swap.book_line_id(item)               # a book's line: its item and text (BOOK-PLAY ⇄)
@@ -711,7 +711,7 @@ def clip_route(body, app):
     if not isinstance(line_id, str) or len(line_id) > LINE_MAX:
         raise door.RouteError(clips.NO_LINE, "refused")
     settings = settings_manager.load_settings()
-    steps = runner.Steps(settings)
+    steps = runner.once_a_press(runner.Steps(settings))
     busy = _watch(steps)
     try:
         path = clips.cut(lang, line_id, settings=settings, steps=steps)

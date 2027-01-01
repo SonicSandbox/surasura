@@ -466,10 +466,9 @@ def book_line(steps, language, item_id, text):
     raises `runner.Wait`, as the line's every store read does."""
     from app.connect import library, runner
     with runner._held():
-        with steps._open(language) as store:
-            item = store.item(item_id)
-            if item is None or library.waits_for(item) != "books":
-                return None
+        item = runner.row_of(steps, language, item_id)
+        if item is None or library.waits_for(item) != "books":
+            return None
         path = steps.subtitle(language, {"id": 0, "item_id": item_id})
     try:
         line = _written(path, language, text) if path and os.path.isfile(path) else None
@@ -1023,9 +1022,8 @@ def online_line(steps, language, item_id, text):
     reader of its times (`cues.timeline`). Connect's job finds where the video says it (`online.heard_at`). A busy store
     raises `runner.Wait`."""
     from app import cues, settings_manager, zh_script
-    from app.connect import online
-    with steps._open(language) as store:
-        item = store.item(item_id)
+    from app.connect import online, runner
+    item = runner.row_of(steps, language, item_id)
     if not text or not online.is_online(item) or item["source_type"] in online.BROWSER_SITES:
         return None
     path = steps.subtitle(language, {"id": 0, "item_id": item_id})

@@ -3042,7 +3042,7 @@ const ASK_LAST = new Map();                              // a word -> its newest
 function undoAsk(route, id, word, key, mine, body, moved) {
   const w = wordNow(id), was = mine.was.map(([k]) => k), at = moved && w ? w[9].findIndex((ln) => was.includes(askKey(word, lineId(ln, srcOf(id, ln[1]))))) : -1;
   // (SAYS-SO, PROVISIONAL words: never a silent press)
-  const late = () => toast(`${word}: ${MADE_W.has(word) ? "its card is made already, too late to undo here" : "that ask has changed since, nothing to undo"}.`);
+  const late = () => toast(`${word}: ${!MADE_W.has(word) ? "that ask has changed since, nothing to undo." : "its card is made already, too late to undo. " + (mine.swap ? "Press ⇄ on another sentence to change it." : "Don't want it? Delete it in Anki.")}`);
   if (moved) return at < 0 ? undefined : () => { if (ASKS.has(key)) pickLine(at, id); else late(); };
   const chose = mine.was.find(([, x]) => x.state === "chosen"), back = chose && w ? w[9].findIndex((ln) => askKey(word, lineId(ln, srcOf(id, ln[1]))) === chose[0]) : -1;
   return async () => {
@@ -3109,6 +3109,7 @@ async function sendAsk(route, id, word, key, mine, body, again, choose) {
   // moved: the word's ask is this line's now · after: its card is being made, then swapped to this line (PROVISIONAL words)
   // again: the door answered the ask still open and tried Connect's start again (F4); the mark read back says the rest
   // (JOURNEY-ICONS, Sonic 12-10: the word first, never an English "'s" after it — it read as a stray "t"; PROVISIONAL)
+  mine.swap = route === "swap/queue" || !!(a && a.swapped);   // (a card that was there before: never one to delete)
   const undo = (moved) => undoAsk(route, id, word, key, mine, body, moved);
   if (a && a.ok && mine.held) toast(`${word}: ${mine.held === ALL_HELD ? "" : "this sentence is "}${mine.held[0].toLowerCase()}${mine.held.slice(1)}.`, a.already ? undefined : undo(!!(a.after || a.moved)));   // sent as pressed (CARD-SENT), but no card comes of it
   else if (a && a.ok && again) toast(`${word}: asking Connect again to make its card.` + far);

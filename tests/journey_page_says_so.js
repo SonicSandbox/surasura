@@ -42,7 +42,7 @@ window.__says = async function () {
     ok(`${name}: asked, with an Undo`, rec.length === 1 && !!$("#toast button"), [rec, said()]);
     rec = [Object.assign({}, rec[0], { state: "made", why: "" })]; await J.readSwaps(); await wait();
     let n = await undo();
-    ok(`${name}: Undo once its card is made says so`, n === 0 && said() === `${word}: its card is made already, too late to undo here.`, [n, said()]);
+    ok(`${name}: Undo once its card is made says so`, n === 0 && said() === `${word}: its card is made already, too late to undo. ${t === c ? "Press ⇄ on another sentence to change it." : "Don't want it? Delete it in Anki."}`, [n, said()]);
     await open(t); await ask(1); rec = []; await J.readSwaps(); await wait(); n = await undo();
     ok(`${name}: Undo of an ask gone meanwhile says so`, n === 0 && said() === `${word}: that ask has changed since, nothing to undo.`, [n, said()]);
   }

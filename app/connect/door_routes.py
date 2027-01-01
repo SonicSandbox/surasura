@@ -115,10 +115,12 @@ def _moved(got):
     return {"already": not got["new"] and not moved, "moved": moved, "after": bool(got.get("after"))}
 
 
-# SAYS-SO (PROVISIONAL words): why an Undo came too late. The window toasts the made card with its Undo and keeps no card
-# of it in *Needs you* (`needs.toasted`), so the words name the window; a card made already is never "being made"
-TOO_LATE = "Its card is being made: once it's made, Surasura's window shows its Undo."
-TOO_LATE_MADE = "Its card is made already: too late to undo here."
+# SAYS-SO (PROVISIONAL words): why an Undo came too late, and the way out that lasts. The window's own Undo of a made card
+# is a toast's, gone in seconds, and *Needs you* keeps nothing of it (`needs.toasted`): never named here
+TOO_LATE = "Its card is being made, too late to undo. {}"
+TOO_LATE_MADE = "Its card is made already, too late to undo. {}"
+WAY_NEW = "Don't want it? Delete it in Anki."               # … an *Add now*'s card
+WAY_SWAP = "Press ⇄ on another sentence to change it."      # … a ⇄'s: the card may be the old one, its reviews with it
 TOO_LATE_OVER = "That ask has changed since: nothing to undo."
 
 
@@ -448,10 +450,14 @@ def _too_late(swap, ledger, lang, word):
     """Why `take_back` took nothing back: the word's card is being made, is made, or its ask moved or ended since."""
     row = swap.open_ask_of(ledger, lang, word)
     if row is not None:
-        return TOO_LATE if swap._making(ledger, row["job_id"]) else TOO_LATE_OVER
+        return TOO_LATE.format(_way(row)) if swap._making(ledger, row["job_id"]) else TOO_LATE_OVER
     rows = swap._rows(ledger, "language = ? AND (word = ? OR card_word = ?)", (lang, word, word))
     newest = max(rows, key=lambda r: r["id"], default=None)
-    return TOO_LATE_MADE if newest is not None and newest["state"] == swap.MADE else TOO_LATE_OVER
+    return TOO_LATE_MADE.format(_way(newest)) if newest is not None and newest["state"] == swap.MADE else TOO_LATE_OVER
+
+
+def _way(row):
+    return WAY_SWAP if row["old_note"] else WAY_NEW
 
 
 def _video_here(steps, lang, item):

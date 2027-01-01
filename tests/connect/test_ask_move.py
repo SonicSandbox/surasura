@@ -510,7 +510,7 @@ def test_undo_is_refused_once_its_card_is_being_made_after_a_move_or_for_a_revie
     ledger.start_batch(_row(ledger, a["id"])["job_id"], 1, "run")
     with pytest.raises(door.RouteError) as e:
         _undo(lang, word, second)
-    assert e.value.message == door_routes.TOO_LATE and _row(ledger, a["id"])["next_line"] is None
+    assert e.value.message == door_routes.TOO_LATE.format(door_routes.WAY_NEW) and _row(ledger, a["id"])["next_line"] is None
     swap._set(ledger, a["id"], state=swap.UNDONE)
     monkeypatch.setattr(swap, "word_state", lambda *x, **k: None)
     flag = swap.make_card(lang, word, ledger=ledger, wake=False, by=swap.BY_SWAP, ref="e1", line_id=first)

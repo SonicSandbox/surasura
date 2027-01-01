@@ -1,8 +1,8 @@
 """SAYS-SO: what Surasura answers the journey's *Undo* and says behind a line's *!* is true, one reason at a time.
 
   - an Undo that comes too late says which: the card is being made, is made already, or the ask changed since — never
-    *being made* of a card that is there, never *Needs you* (the window toasts a made card with its Undo and keeps no
-    card of it there);
+    *being made* of a card that is there — and names a way out that lasts: never *Needs you* (the window toasts a made
+    card with its Undo and keeps no card of it there), never *delete it* of a ⇄, whose card may be the old one;
   - *No card yet* is never said over a reason that names the word's card, nor of a word that has one.
 
 What a wrong answer costs: a learner looking in *Needs you* for an Undo that isn't there, or told at once that there is
@@ -24,7 +24,8 @@ def _refused(lang, word, line):
 
 
 @LANGS
-def test_an_undo_too_late_says_whether_the_card_is_being_made_is_made_or_the_ask_changed(ledger, lang):  # noqa: F811
+@pytest.mark.parametrize("old_note, way", [(None, door_routes.WAY_NEW), (5, door_routes.WAY_SWAP)], ids=["add-now", "swap"])
+def test_an_undo_too_late_says_whether_the_card_is_being_made_is_made_or_the_ask_changed(ledger, lang, old_note, way):  # noqa: F811
     word, _old, other = CASES[lang]
     item = _library(lang)
     first, second = _line(lang, item, other)[0], _third(lang, item)[0]
@@ -32,23 +33,26 @@ def test_an_undo_too_late_says_whether_the_card_is_being_made_is_made_or_the_ask
     _press("card/make", lang, word, second)
     assert _refused(lang, word, first) == door_routes.TOO_LATE_OVER     # (another tab's old Undo: the ask is elsewhere)
     _look(ledger, lang)
+    swap._set(ledger, a["id"], old_note=old_note)
     ledger.start_batch(_row(ledger, a["id"])["job_id"], 1, "run")
-    assert _refused(lang, word, second) == door_routes.TOO_LATE
+    assert _refused(lang, word, second) == door_routes.TOO_LATE.format(way)
     _make_the_job(ledger, _row(ledger, a["id"]))
     _look(ledger, lang)
     assert _row(ledger, a["id"])["state"] == swap.MADE
-    assert _refused(lang, word, second) == door_routes.TOO_LATE_MADE
+    swap._set(ledger, a["id"], old_note=old_note)
+    assert _refused(lang, word, second) == door_routes.TOO_LATE_MADE.format(way)
     swap._set(ledger, a["id"], state=swap.UNDONE)
     assert _refused(lang, word, second) == door_routes.TOO_LATE_OVER
 
 
-def test_the_undo_is_looked_for_where_the_window_shows_it():
+def test_no_answer_names_an_undo_that_is_gone_when_the_learner_gets_there():
     # why: a made swap or *Add now* is toasted with its Undo and answered: *Needs you* has nothing of it to press
     for by in (swap.BY_JOURNEY, swap.BY_ADD_NOW):
         made = {"id": 1, "word": "夜市", "at": "2026-12-31T00:00:00Z", "kind": swap.NEW_CARD, "kind_why": None, "by": by}
         [entry] = needs._swap_entries({"swaps": {"made": [made]}}, set())
         assert needs.toasted(entry) == "gone"
-    assert "Needs you" not in door_routes.TOO_LATE and "window" in door_routes.TOO_LATE
+    for said in (door_routes.TOO_LATE, door_routes.TOO_LATE_MADE, door_routes.WAY_NEW, door_routes.WAY_SWAP):
+        assert "Needs you" not in said and "window" not in said
 
 
 def _said(ledger, lang, why, old_note=None):  # noqa: F811

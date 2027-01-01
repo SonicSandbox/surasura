@@ -6,6 +6,7 @@ before it read (an episode moved or its subtitle replaced meanwhile). The real s
 no Anki, and no clip is cut (one is kept already).
 """
 import os
+import threading
 
 import pytest
 
@@ -62,7 +63,9 @@ def test_a_line_played_reads_the_library_once_and_plays_the_very_line(press):
     assert door_routes.clip_route(body, None)["url"].endswith(name) and opens == [lang]
 
 
-def test_the_lines_cut_ahead_read_the_library_once_together(press):
+def test_the_lines_cut_ahead_read_the_library_once_together(press, monkeypatch):
+    # its own loop lets an earlier press's stop go before it starts (`_ahead_loop`); called alone here, it starts with none
+    monkeypatch.setitem(clips._ahead, "stop", threading.Event())
     lang, item, body, _ledger, opens, path = press
     ids = [swap.line_id(item, cues.seconds(c.start)) for c in cues.read(path, lang) if c.text][:4]
     for i in ids:

@@ -523,8 +523,8 @@ def test_a_goal_change_while_open_updates_its_tiles_in_place_without_rising_agai
     assert sheet.order[0] is keep and sheet.opens == 1 and sheet.offset == 0
 
 
-@pytest.mark.parametrize("language", ["ja", "zh"])
-def test_a_refresh_looks_each_tile_up_once_and_drops_only_the_titles_gone(world, language):
+@pytest.mark.parametrize("title", ["風の便り", "风中的信"])
+def test_a_refresh_looks_each_tile_up_once_and_drops_only_the_titles_gone(world, title):
     # SOONER-START-2: the set of titles was made again for every tile (90 ms at 2,000 titles). Counted: each title's
     # key is hashed a fixed number of times a refresh, however many tiles there are
     class Key(str):
@@ -533,10 +533,10 @@ def test_a_refresh_looks_each_tile_up_once_and_drops_only_the_titles_gone(world,
         def __hash__(self):
             Key.hashed += 1
             return super().__hash__()
-    _seed, win, _writer = world(language)
+    _seed, win, _writer = world()
     sheet = open_sheet(win)
     goal, work = sheet.goal, goal_view(win).works[0]
-    works = tuple(work._replace(key=Key(f"{work.key}-{n}")) for n in range(60))
+    works = tuple(work._replace(key=Key(f"{work.key}-{n}"), title=f"{title} {n}") for n in range(60))
     sheet.set_goal(goal._replace(works=works))
     sheet.picks = {works[0].key, works[5].key}
     Key.hashed = 0

@@ -630,7 +630,7 @@ def test_an_undo_of_a_swap_owes_ankis_sync_once_and_a_refused_one_none(ledger, l
     _kept_in(tmp_path, monkeypatch)
     anki, _first, row = _swapped(ledger, lang, tmp_path, monkeypatch)
     anki.editor_open.add(900)
-    assert _press(anki, lang, row, monkeypatch) == {"why": sa.NOT_APPLIED} and owed == []
+    assert _press(anki, lang, row, monkeypatch) == {"why": sa.NOT_APPLIED, "again": True} and owed == []
     anki.editor_open.clear()
     anki.notes_[900]["fields"]["SentenceFurigana"]["value"] = BY_HAND[lang]
     assert _press(anki, lang, row, monkeypatch) == {"why": swap.CHANGED} and owed == []

@@ -210,3 +210,17 @@ def test_UX3_no_window_strings_file_names_a_string_twice():
         if dup:
             twice[os.path.basename(path)] = dup
     assert len(glob.glob(here)) >= 10 and twice == {}
+
+
+# --- SAYS-SO: a ⋯ row's tip says what its press does ------------------------------------------------------------------ #
+@pytest.mark.parametrize("menu, name", [("ITEM_MENU", "remove"), ("ITEM_MENU", "same-show"), ("TRAY_MENU", "remove"),
+                                        ("GOAL_MENU_ITEMS", "remove")])
+def test_L7_L8_a_press_that_goes_at_once_never_says_it_asks_first_and_names_its_undo(menu, name):
+    # why: one title goes at the press (`test_remove_of_one_title_…`, `test_L8_one_tiles_…`, `…same_show_as_is_one_press…`)
+    tip = getattr(strings, menu)[name][1]
+    assert "ask" not in tip.lower() and "Undo" in tip, tip
+
+
+@pytest.mark.parametrize("menu", ["PICKS_MENU", "TRAY_PICKS_MENU"])
+def test_L8_many_picks_still_ask_and_say_so(menu):
+    assert "Asks first" in getattr(strings, menu)["remove"][1]

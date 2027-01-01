@@ -253,7 +253,7 @@ def journey_asks(language, since_ns=None, db_path=None):
     the page sent, `page_line`; an ask from before it: its `line_id`), "line_id", "item_id", "state", "why",
     "job_state", "job_reason" (Connect's job for it, once queued: its step, its wait in Connect's words), "next" (set
     while the learner moved it to another line than its job's: "line" is that one's), "making" (its job's batch is at
-    Anki Miner, or was)}], oldest
+    Anki Miner, or was), "old_note" (the word's card, when it has one)}], oldest
     first: every one still open (asked · queued · waits) and the newest made since `since_ns` (the page's render, ns,
     to the ledger's whole second — one made in the render's own second is read too, its card's line the same; None:
     the newest `MADE_READ`; a later write to a made ask, its tag, reads it again: still the line it was made from). Dropped and undone asks are none. Read-only as `asked_first`; [] with no ledger,
@@ -279,7 +279,7 @@ def journey_asks(language, since_ns=None, db_path=None):
         # (a review flag's ask the learner moved to a line of the page's has that line's key: marked as any)
         mine = "(s.by IN (?, ?, ?)" + (" OR s.page_line IS NOT NULL)" if "page_line" in have else ")")
         cols = (f"SELECT s.id, {word}, {line}, s.line_id, s.item_id, s.state, s.why, j.state, j.reason, {pressed}, "
-                "EXISTS (SELECT 1 FROM batches b WHERE b.job_id = s.job_id AND b.state != 'refused') FROM swaps s "
+                "EXISTS (SELECT 1 FROM batches b WHERE b.job_id = s.job_id AND b.state != 'refused'), s.old_note FROM swaps s "
                 f"LEFT JOIN jobs j ON j.id = s.job_id WHERE s.language = ? AND {mine} AND s.line_id IS NOT NULL")
         rows = conn.execute(cols + " AND s.state IN (?, ?, ?) ORDER BY s.id",
                             (language, BY_JOURNEY, BY_ADD_NOW, BY_CHOSEN, ASKED, QUEUED, WAITS)).fetchall()
@@ -292,7 +292,8 @@ def journey_asks(language, since_ns=None, db_path=None):
                             (language, BY_JOURNEY, BY_ADD_NOW, BY_CHOSEN, MADE, since, MADE_READ)).fetchall()
     finally:
         conn.close()
-    names = ("id", "word", "line", "line_id", "item_id", "state", "why", "job_state", "job_reason", "next", "making")
+    names = ("id", "word", "line", "line_id", "item_id", "state", "why", "job_state", "job_reason", "next", "making",
+             "old_note")
     out = [dict(zip(names, r)) for r in sorted(rows + made, key=lambda r: r[0])]
     for r in out:
         if r["next"]:                       # ASK-MOVE: the line the learner moved the ask to is the word's one mark
@@ -2200,6 +2201,12 @@ def line_failed(said):
 def line_said(why):
     """The reason a why of `line_failed`'s holds, or None: any other why."""
     return why[len(LINE_SAID):] if isinstance(why, str) and why.startswith(LINE_SAID) else None
+
+
+def names_a_card(why):
+    """SAYS-SO: does a wait's `why` itself say that the word has a card (*No card yet* over it would be untrue)?"""
+    from app.connect.ledger import LEFT_WHY
+    return why in (sentences.ONE_LINE, LINE_OWN) or line_said(why) == LEFT_WHY["duplicate"]
 
 
 def failed_alone(why):

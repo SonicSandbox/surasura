@@ -115,12 +115,16 @@ def _moved(got):
     return {"already": not got["new"] and not moved, "moved": moved, "after": bool(got.get("after"))}
 
 
-TOO_LATE = "Its card is being made: once it's made, Needs you has its Undo."       # PROVISIONAL
+# SAYS-SO (PROVISIONAL words): why an Undo came too late. The window toasts the made card with its Undo and keeps no card
+# of it in *Needs you* (`needs.toasted`), so the words name the window; a card made already is never "being made"
+TOO_LATE = "Its card is being made: once it's made, Surasura's window shows its Undo."
+TOO_LATE_MADE = "Its card is made already: too late to undo here."
+TOO_LATE_OVER = "That ask has changed since: nothing to undo."
 
 
 def _take_back(body):
     """Either route with `undo` {lang, word, line_id, item} -> {undone: True}: the toast's Undo, the ask taken back while
-    its card isn't made (`swap.take_back`). Refused (TOO_LATE) when nothing is left to take back."""
+    its card isn't made (`swap.take_back`). Refused when nothing is left to take back, with why (`_too_late`)."""
     from app import door
     from app.connect import ledger as ledger_mod, swap
     lang, word, line_id = body.get("lang"), body.get("word"), body.get("line_id")
@@ -131,9 +135,10 @@ def _take_back(body):
             swap.ensure(ledger)
             if swap.take_back(ledger, lang, word.strip(), line_id):
                 return {"undone": True}
+            why = _too_late(swap, ledger, lang, word.strip())
     except (ledger_mod.TooNew, OSError, sqlite3.Error) as e:
         raise door.RouteError(NOT_SAVED.format(e), "refused")
-    raise door.RouteError(TOO_LATE, "refused")
+    raise door.RouteError(why, "refused")
 
 
 def choose_route(body, app):
@@ -439,6 +444,16 @@ def _line_id(steps, lang, item, text, settings):
     return swap.line_id(item, cues.seconds(found[0]))
 
 
+def _too_late(swap, ledger, lang, word):
+    """Why `take_back` took nothing back: the word's card is being made, is made, or its ask moved or ended since."""
+    row = swap.open_ask_of(ledger, lang, word)
+    if row is not None:
+        return TOO_LATE if swap._making(ledger, row["job_id"]) else TOO_LATE_OVER
+    rows = swap._rows(ledger, "language = ? AND (word = ? OR card_word = ?)", (lang, word, word))
+    newest = max(rows, key=lambda r: r["id"], default=None)
+    return TOO_LATE_MADE if newest is not None and newest["state"] == swap.MADE else TOO_LATE_OVER
+
+
 def _video_here(steps, lang, item):
     """Is the line's episode's video on this computer, as Connect's pick looks for it (`Steps.video`; an online title's
     is fetched when its card is made, `runner._online`) -> True / False; None when it couldn't be looked at now (the
@@ -493,6 +508,17 @@ ASK_WAITING = "Card asked. {}"                  # the job's wait, in Connect's o
 ASK_MAKING = "Connect is making its card now."
 ASK_AFTER = "Card asked: its card is being made from the sentence before. This one replaces it right after."  # ASK-MOVE
 ASK_NONE = "No card yet: {}."                   # Swap's wait, in Needs you's words (`needs._swap_wait_why`)
+ASK_NO_NEW = "No new card yet: {}."             # SAYS-SO: … of a word that has its card (⇄), as Needs you's title says it
+
+
+def _no_card(swap, row):
+    """A waiting ask's `why`: no card yet, no new one (the word has its card) — or the reason alone where it says itself
+    that there is a card (`swap.names_a_card`), never under *No card yet* (SAYS-SO)."""
+    from app.services import needs
+    why = needs._swap_wait_why(row["why"])
+    if swap.names_a_card(row["why"]):
+        return f"{why[0].upper()}{why[1:]}."
+    return (ASK_NO_NEW if row["old_note"] else ASK_NONE).format(why)
 
 
 def swaps_state(lang, since_ns, app):
@@ -518,8 +544,7 @@ def swaps_state(lang, since_ns, app):
                 continue                        # made from another line: the next render shows its card
             state = "made"
         elif r["state"] == swap.WAITS:
-            from app.services import needs
-            state, why = "waits", ASK_NONE.format(needs._swap_wait_why(r["why"]))
+            state, why = "waits", _no_card(swap, r)
         elif r["next"] and r["making"]:
             why = ASK_AFTER
         elif r["job_reason"] and r["job_state"] in ledger_mod.OPEN and not r["next"]:   # (the line before's wait: not its)

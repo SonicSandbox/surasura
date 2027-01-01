@@ -1304,13 +1304,20 @@ const ASK_SENT = "Card asked: sending it to Surasura…";
 const ASK_POLL_MS = 10000, ASK_POLL_MAX = 60000;      // while one waits: `swaps` alone, read again (slower while nothing changes)
 const askKey = (word, lid) => word + "\u0001" + lid;
 const ASK_LOOK = { chosen: ["Your sentence", "☆ "], pending: ["Card asked", "☆ "], running: ["Making its card", ""], waits: ["No card yet", ""] };
-function askTag(x, by) {                               // `by`: the word whose card has this line, "" none
+/* a waiting ask's name: Surasura's own head (*No card yet* · *No new card yet*), or the reason alone where that says there
+   is a card (SAYS-SO: never both); the word with its card has no *No card yet* */
+const NO_CARD = /^No (new )?card yet/;
+function waitName(x, card) {
+  const head = NO_CARD.exec(x.why || "");
+  return x.state === "waits" && x.why && !head ? x.why : card || head && head[1] ? "No new card yet" : ASK_LOOK.waits[0];
+}
+function askTag(x, by, card) {                         // `by`: the word whose card has this line, "" none · `card`: the word has its card
   const no = x.state === "waits" || by && (x.state === "pending" || x.state === "running") && !x.queued;   // (a card has it: the ! at once and while Connect looks, no card comes of it)
-  const [name, glyph] = no ? ASK_LOOK.waits : ASK_LOOK[x.state] || ASK_LOOK.pending, why = by && no ? `On another card: ${by}. Click another sentence` : x.queued ? waitWord().replace("⧗ ", "") : x.why || (x.state === "pending" ? ASK_SENT : x.state === "chosen" ? "Its card will hold this one" : "");
-  const rest = why.startsWith(name) ? why.slice(name.length).replace(/^[:.]\s*/, "") : why;
+  const [name, glyph] = no ? [waitName(by ? {} : x, card), ""] : ASK_LOOK[x.state] || ASK_LOOK.pending, why = by && no ? `On another card: ${by}. Click another sentence` : x.queued ? waitWord().replace("⧗ ", "") : x.why || (x.state === "pending" ? ASK_SENT : x.state === "chosen" ? "Its card will hold this one" : "");
+  const rest = (why.startsWith(name) ? why.slice(name.length) : no ? why.replace(NO_CARD, "") : why).replace(/^[:.]\s*/, "");
   const tip = glyph + name + (rest ? "\n" + rest[0].toUpperCase() + rest.slice(1) : "");
   // a card not made yet is one look: the dashed ☆, lit on the line you chose
-  return `<span class="li ${no ? "ak waits" : x.state === "running" ? "ak running wait" : "anki cm pick ask"}" role="img" aria-label="${name}" data-tip="${esc(tip)}"></span>`;
+  return `<span class="li ${no ? "ak waits" : x.state === "running" ? "ak running wait" : "anki cm pick ask"}" role="img" aria-label="${esc(name)}" data-tip="${esc(tip)}"></span>`;
 }
 const openAsks = (word) => [...ASKS].filter(([, x]) => x.word === word && x.state !== "made");
 const askedFor = (word) => openAsks(word).some(([, x]) => x.state !== "chosen");   // a card is asked, not only a sentence chosen
@@ -1614,7 +1621,7 @@ function lineHtml(id, w, k, p, sel, meet, pick, by, none) {   // line k of the w
   // the ask's mark too (JOURNEY-ICONS, Sonic 12-10): an icon in the same place, never a text tag
   const cm = carded ? `<span class="li anki cm" role="img" aria-label="On your card" data-tip="${CARD_TIP}${ecTip(w)}"></span>`
     : picked ? `<span class="li anki cm pick" role="img" aria-label="Surasura's pick" data-tip="${PICK_TIP}${ecTip(w)}"></span>`
-    : by && (!ask || ask.state === "chosen") ? `<span class="li anki cm held" role="img" aria-label="On another card" data-tip="${esc(heldTip(w, by, !!ask, none))}"></span>` : ask ? askTag(ask, ask.state === "pending" || ask.state === "running" ? cardBy(w, ln) : by) : "";
+    : by && (!ask || ask.state === "chosen") ? `<span class="li anki cm held" role="img" aria-label="On another card" data-tip="${esc(heldTip(w, by, !!ask, none))}"></span>` : ask ? askTag(ask, ask.state === "pending" || ask.state === "running" ? cardBy(w, ln) : by, hasCard(w)) : "";
   // marked silent (SPEC § 4.5: the render sets ln[4] only while Always include one with audio is on): in the ▶'s
   // place, never beside a ▶ that plays
   const mute = ln[4] === 1 && !can;
@@ -1727,8 +1734,8 @@ function linesPart(id, w, list) {
   const pk = !hasCard(w) && !MARK.get(w[0]) && !(ASKS.size && openAsks(w[0]).length) ? ks[at] : -1;
   ks.forEach((k, p) => { h += lineHtml(id, w, k, p, p === sel, k === meet, k === pk, by(w[9][k], lineId(w[9][k], srcOf(id, w[9][k][1]))), at < 0); });
   // ASK-MOVE-2: the sentence its card takes isn't a line shown (a new list, fewer lines a word): said, never no mark at all (PROVISIONAL words)
-  const away = ASKS.size && openAsks(w[0]).find(([key]) => askOf(w, key.slice(w[0].length + 1))), look = away && ASK_LOOK[away[1].state];
-  const gone = away && !ks.some((k) => askKey(w[0], lineId(w[9][k], srcOf(id, w[9][k][1]))) === away[0]) ? `<div class="more" data-away="1"${away[1].why ? ` data-tip="${esc(away[1].why)}"` : ""}>${look[1]}${look[0]} · its sentence isn't listed here now. Click one to change it</div>` : "";
+  const away = ASKS.size && openAsks(w[0]).find(([key]) => askOf(w, key.slice(w[0].length + 1))), look = away && (away[1].state === "waits" ? [waitName(away[1], hasCard(w)).replace(/\.$/, ""), ""] : ASK_LOOK[away[1].state]);
+  const gone = away && !ks.some((k) => askKey(w[0], lineId(w[9][k], srcOf(id, w[9][k][1]))) === away[0]) ? `<div class="more" data-away="1"${away[1].why ? ` data-tip="${esc(away[1].why)}"` : ""}>${look[1]}${esc(look[0])} · its sentence isn't listed here now. Click one to change it</div>` : "";
   const more = left > 0 ? `<div class="more">+${left} more in Settings › Sentences per word</div>` : "";
   // SPOILER-SAFE (C1, PROVISIONAL words): under Settings' *Spoilers* a word with no line in what you've watched waits
   const nos = !w[9].length && HEAD.settings && HEAD.settings.spoilers ? `<div class="nos"><b>No sentence yet</b> from what you've watched. Its card comes after you watch its episode.</div>` : "";
@@ -3034,12 +3041,15 @@ const ASK_LAST = new Map();                              // a word -> its newest
 /* the toast's Undo: the press taken back while its card isn't made. A moved ask goes back to its line before; a new one goes */
 function undoAsk(route, id, word, key, mine, body, moved) {
   const w = wordNow(id), was = mine.was.map(([k]) => k), at = moved && w ? w[9].findIndex((ln) => was.includes(askKey(word, lineId(ln, srcOf(id, ln[1]))))) : -1;
-  if (moved) return at < 0 ? undefined : () => { if (ASKS.has(key)) pickLine(at, id); };
+  // (SAYS-SO, PROVISIONAL words: never a silent press)
+  const late = () => toast(`${word}: ${MADE_W.has(word) ? "its card is made already, too late to undo here" : "that ask has changed since, nothing to undo"}.`);
+  if (moved) return at < 0 ? undefined : () => { if (ASKS.has(key)) pickLine(at, id); else late(); };
   const chose = mine.was.find(([, x]) => x.state === "chosen"), back = chose && w ? w[9].findIndex((ln) => askKey(word, lineId(ln, srcOf(id, ln[1]))) === chose[0]) : -1;
   return async () => {
+    await ASK_LAST.get(word);                            // (a press on its way is answered first)
     // (a sentence clicked since moved the ask: it is taken back where it is now)
     const [at, now] = ASKS.has(key) ? [key, ASKS.get(key)] : openAsks(word).find(([, x]) => x.state !== "chosen") || [];
-    if (!now || now.state === "made" || now.send) return;
+    if (!now || now.state === "made" || now.send) { late(); return; }
     now.send = true; ASKS.delete(at); drawAsk(word);
     const a = await doorCall(route, Object.assign({}, body, { undo: true, line_id: at.slice(word.length + 1) }));
     now.send = false;

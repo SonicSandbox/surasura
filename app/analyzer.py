@@ -8407,7 +8407,7 @@ PROGRESS_STEPS = ("Reading your files", "Counting words", "Picking sentences", "
                   "Writing the journey")
 WRITING_STEPS = ("Writing your list", "Writing the journey")
 GENERATE_CANCELLED = 76
-_PROGRESS = {"on": False, "ran": False, "cancel_file": None, "writing": False}
+_PROGRESS = {"on": False, "ran": False, "drawn": False, "cancel_file": None, "writing": False}
 
 
 class _GenerateCancelled(BaseException):
@@ -8464,7 +8464,7 @@ def _reporting_progress(run):
     @functools.wraps(run)
     def wrapper(*args, **kwargs):
         on = "--progress-json" in sys.argv[1:]
-        _PROGRESS.update(on=on, ran=False, writing=False,
+        _PROGRESS.update(on=on, ran=False, drawn=False, writing=False,
                          cancel_file=(os.environ.get("SURASURA_CANCEL_FILE") or None) if on else None)
         if on:
             # Haya-CL 3.0.17: a window's child — a line to a window that has closed goes nowhere, never an OSError (from
@@ -8501,6 +8501,8 @@ def _reporting_progress(run):
             record = {"type": "result", "contract": 1, "ok": True, "ran": _PROGRESS["ran"]}
             if not _PROGRESS["ran"]:
                 record["skipped"] = "report only" if "--static-only" in sys.argv else "nothing changed"
+                if _PROGRESS["drawn"]:
+                    record["drawn"] = True              # (the analysis stood, the journey was drawn again)
             _progress_line(record)
         return code
     return wrapper
@@ -8832,6 +8834,7 @@ def main():
                         plan=_journey_plan(args, read_run_stamp(RESULTS_DIR)),     # the plan checked just above
                         settings=_settings, store=_store)
                     _report_failed = not _report_written(_html, _rendering)
+                    _PROGRESS["drawn"] = True
                     try:
                         _store.set_meta("last_render_sig", signed_render(args, _drawn, not _report_failed, _made,
                                                                          _settings))

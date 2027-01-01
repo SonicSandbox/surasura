@@ -523,6 +523,31 @@ def test_a_goal_change_while_open_updates_its_tiles_in_place_without_rising_agai
     assert sheet.order[0] is keep and sheet.opens == 1 and sheet.offset == 0
 
 
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_refresh_looks_each_tile_up_once_and_drops_only_the_titles_gone(world, language):
+    # SOONER-START-2: the set of titles was made again for every tile (90 ms at 2,000 titles). Counted: each title's
+    # key is hashed a fixed number of times a refresh, however many tiles there are
+    class Key(str):
+        hashed = 0
+
+        def __hash__(self):
+            Key.hashed += 1
+            return super().__hash__()
+    _seed, win, _writer = world(language)
+    sheet = open_sheet(win)
+    goal, work = sheet.goal, goal_view(win).works[0]
+    works = tuple(work._replace(key=Key(f"{work.key}-{n}")) for n in range(60))
+    sheet.set_goal(goal._replace(works=works))
+    sheet.picks = {works[0].key, works[5].key}
+    Key.hashed = 0
+    sheet.set_goal(goal._replace(works=works[:5] + works[:4:-1][:-1]))           # one gone, the rest turned round
+    assert [t.work.key for t in sheet.order] == [w.key for w in works[:5] + works[:4:-1][:-1]]
+    assert sheet.picks == {works[0].key} and len(sheet.tiles) == 59
+    assert Key.hashed < 60 * 12, Key.hashed                                      # (a set a tile: over 3,600)
+    sheet.set_goal(goal._replace(works=()))
+    assert sheet.order == [] and not sheet.tiles and not sheet.picks
+
+
 def test_reduced_motion_puts_the_sheet_in_place_at_once(world):
     seed, win, writer = world()
     freeze.set_frozen(False)

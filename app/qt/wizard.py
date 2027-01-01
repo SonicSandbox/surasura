@@ -59,6 +59,7 @@ BUSY = ("queued", "running", "cancelling")      # a Generate under way (`generat
 ROWS_SHOWN = 6                                  # page 3's rows; the rest are "and N more"
 YOUTUBE_DOOR = "youtube-downloader"             # alpha 8: page 3's *YouTube…* shows while the downloader's door does
 COUNT_AGAIN_MS = 3000                           # page 6 asks for its numbers again while it says *Counting…* —
+COMING_IN = ("extract", "youtube")     # jobs that bring a title in: while one runs the library isn't empty for good
 COUNT_MOST_MS = 30000                           # each time twice as long after, up to this (and when the indexer ran)
 INDEX_FRESH_S = 10                              # page 6's *Reading N files…*: an indexer log older than this is no run's
 ASK_WAIT_S = 600                               # the install's question waits this long for an answer, then is No
@@ -1358,7 +1359,8 @@ class KnownPage(_Page):
         self.channel = Channel(S.KNOWN_HOW_NAME, self)
         self.anki = self.channel.add(Choice("anki", S.FROM_ANKI, S.FROM_ANKI_TIP, self.channel, line=S.CHECKING,
                                             dot="off"))
-        self.channel.add(Choice("import", S.IMPORT_LIST, S.IMPORT_LIST_TIP, self.channel, line=S.IMPORT_LIST_LINE))
+        self.imports = self.channel.add(Choice("import", S.IMPORT_LIST, S.IMPORT_LIST_TIP[wiz.language], self.channel,
+                                               line=S.IMPORT_LIST_LINE[wiz.language]))
         if wiz.upgrading:                                 # known words came over: nothing more is the third way
             self.channel.add(Choice("fresh", S.KEEP_CAME_OVER, S.KEEP_CAME_OVER_TIP, self.channel,
                                     line=S.KEEP_CAME_OVER_LINE))
@@ -1445,6 +1447,9 @@ class KnownPage(_Page):
         else:
             self.anki.set_parts(line=look.get("say") or closed_words(look)[2], recommended=False, dot="off")
             _say_closed(self.closed_line, self.closed_steps, look, self.closed_part.watch)
+        self.imports.set_parts(line=S.IMPORT_LIST_LINE[self.wiz.language])      # (only the doors this language has)
+        if self.imports.toolTip() != S.IMPORT_LIST_TIP[self.wiz.language]:
+            self.imports.setToolTip(S.IMPORT_LIST_TIP[self.wiz.language])
         how = self._effective()
         self.channel.choose(how)
         self.sentence.set_language(self.wiz.language)
@@ -1453,12 +1458,16 @@ class KnownPage(_Page):
         # draft; the intent keeper's IK-17) — gone once the learner picked another way themselves
         _show(self.closed_part, look is not None and not is_open and (how == "anki" or not self._touched))
         _show(self.import_part, how == "import")
-        _show(self.loans, self.wiz.language == "ja")
+        self.show_loans()
         if is_open:
             self._render_decks(look)
         for name, b in self.doors.items():
             _show(b, self.wiz.door(name) is not None)
         self.wiz.paint_footer()
+
+    def show_loans(self):
+        """*Loanwords…* reads the library's words: offered once it holds something (Japanese only)."""
+        _show(self.loans, self.wiz.language == "ja" and not self.wiz.library_empty())
 
     def _open_loans(self):
         """*Loanwords…*: Your words opened on its loanword sheet (`word_lists_window.open_loans`)."""
@@ -1808,9 +1817,7 @@ class ShowsPage(_Page):
         elif result.get("busy"):
             text = S.READ_BUSY
         else:
-            counts = dict(episodes=_count(S.EPISODES, result.get("found", 0)),
-                          shows=_count(S.SHOWS_N, result.get("shows", 0)))
-            text = (S.READ_STOPPED if result.get("stopped") else S.READ_DONE).format(**counts)
+            text = read_line(result, self.wiz.language)
         _set_text(self.reading_line, text)
         _show(self.reading_line, True)
         problems = [S.FOLDER_REFUSED.format(folder=p, why=why) for p, why in result.get("refused") or ()]
@@ -1863,6 +1870,37 @@ class ShowsPage(_Page):
         sub.setFont(f)
         line.addWidget(sub, 1)
         return w
+
+
+def came_in(result):
+    """(files, titles) a read took in (`read_folders`' `came`; without one, what it found)."""
+    return (result or {}).get("came") or ((result or {}).get("found", 0), (result or {}).get("shows", 0))
+
+
+def in_already(result):
+    """Nothing came because every file found is in the library already (none passed over, none waiting)."""
+    r = result or {}
+    return bool(r.get("found")) and not (came_in(r)[0] or r.get("skipped") or r.get("waiting"))
+
+
+def read_line(result, language):
+    """What a finished read says: what came in (never what it only looked at), else that nothing did — and why, only
+    where the look knows it (a folder refused or away is said by the line under this one)."""
+    files, titles = came_in(result)
+    short = strings.sources_short(result.get("short"), language)
+    if files:
+        line = (S.READ_STOPPED if result.get("stopped") else S.READ_DONE).format(
+            episodes=_count(S.EPISODES, files), shows=_count(S.SHOWS_N, titles))
+        return line.rstrip(".") + short if short else line
+    if short:
+        return S.NOTHING_CAME + short
+    if result.get("stopped") or any(result.get(k) for k in ("refused", "unreachable", "failed")):
+        return S.NOTHING_CAME + "."
+    if in_already(result):
+        return S.NOTHING_NEW
+    if result.get("waiting"):
+        return S.NOTHING_YET
+    return S.NOTHING_CAME + "." if result.get("found") or result.get("skipped") else S.NOTHING_THERE
 
 
 def _is_video(path):
@@ -2677,6 +2715,8 @@ class LevelPage(_Page):
         return {"automatic": automatic, "band": band}
 
     def entered(self):
+        if (self.numbers or {}).get("empty"):             # (that answer is the last visit's: asked again now)
+            self.show_numbers(None)
         self.wiz.read_numbers(fresh=True)
         self.wiz.read_start_offered()
 
@@ -2684,6 +2724,7 @@ class LevelPage(_Page):
         """`reading` (Kantan-B1): how many files the indexer reads while nothing is counted yet (None: not reading)."""
         self.numbers, self.reading = numbers, reading
         self._paint()
+        self.wiz.paint_footer()                           # (*Add a title* in *Generate*'s place, or back)
 
     def counted(self):
         """The numbers are in (bands to show): not while counting, nor for a library with nothing in it."""
@@ -3282,6 +3323,7 @@ class SetupWizard(QWidget):
         self._junban_found = None           # modules/junban looked for on a worker (None: not known yet)
         self.saves = []                     # (page, answers) as each *Next* saved them (what the wizard asked)
         self._shows_saved = None            # Mado-SB: page 3's answers last written (`_save_shows`)
+        self._adds = False                  # the last page's button is *Add a title* (`_nothing_in`)
         self._finished = False              # `finish` written (Generate, or *Skip* on the last page)
         self.reading = None                 # SRC W1a: page 3's first look running (its Stop: a threading.Event)
         self._read_seq = 0
@@ -3369,6 +3411,11 @@ class SetupWizard(QWidget):
         target = min(ids.index(furthest) + 1, ids.index("level"))      # (*Watching now* shown: the window's view
         self.passed.update(range(target))                               # may not hold its shows yet at the open)
         return target
+
+    def _comes_back(self):
+        """Closed now, setup opens again at the next start (`setup_wizard.should_open`): never finished (a 2.x
+        profile's is: its pages are shown once, `_seen`)."""
+        return not (self._finished or self._settings().get("onboarding_completed") is True)
 
     def _seen(self):
         """A 2.x profile's wizard closing unfinished: its pages seen, so it opens once (*Skip* / close keep the rest)."""
@@ -3506,6 +3553,11 @@ class SetupWizard(QWidget):
         self._offered = offered                           # (Kantan-B1: Anki's answer re-arms too, `_anki_looked`)
         _show(self.btn_next, offered)
         text, tip = (S.GENERATE, S.GENERATE_TIP) if last else (S.START, S.START_TIP) if start else (S.NEXT, S.NEXT_TIP)
+        adds, self._adds = self._adds, last and self._nothing_in()
+        if self._adds:
+            text, tip = S.ADD_TITLE, S.ADD_TITLE_TIP
+        if self._adds != adds and last:
+            self._rearm()                                 # another action under the pointer: its first press waits
         if self.resort is not None:
             text, tip = S.RESORT_NEXT, S.RESORT_NEXT_TIP
         elif self.page.next_skips():
@@ -3515,10 +3567,24 @@ class SetupWizard(QWidget):
             self.btn_next.setAccessibleName(text)
         if self.btn_next.toolTip() != tip:
             self.btn_next.setToolTip(tip)
+        later = S.FINISH_LATER_TIP if self._comes_back() else S.CLOSE_SETUP_TIP
+        if self.resort is None and self.btn_later.toolTip() != later:
+            self.btn_later.setToolTip(later)              # (the list asked for: setup is finished from there on)
         for b in (self.btn_back, self.btn_skip, self.btn_next):
             if b.isEnabled() == busy:
                 b.setEnabled(not busy)
         _show(self.btn_next.key, not busy)                 # the key's hint only while Enter does something
+
+    def _nothing_in(self):
+        """The library is surely empty (the last page's own count said so) and nothing is on its way into it: a read, a
+        YouTube fetch, a book being split, samples or files being copied, a video's subtitle looked for."""
+        if (self.by_id["level"].numbers or {}).get("empty") != "library" or self.generating or self.looking or \
+                self.reading is not None or self.fetching is not None or self.waits() is not None or \
+                qpress.live(self, "wizard:samples"):
+            return False
+        pending = getattr(getattr(self.services, "writer", None), "pending", None)
+        jobs = getattr(getattr(self.services, "registry", None), "live", None)
+        return not (pending and pending()) and not (jobs and any(j.kind in COMING_IN for j in jobs()))
 
     def say(self, text):
         text = text or ""
@@ -3582,6 +3648,9 @@ class SetupWizard(QWidget):
         if page.next_skips():
             self.skip()                                    # Kantan-B1: Anki closed on *Card order*: nothing written
             return
+        if page.id == "shows" and (qpress.live(self, "wizard:pick") or qpress.live(self, "wizard:skip")):
+            page.refuse(S.FOLDER_STILL_CHECKING)          # a folder chosen or skipped, its check not back: going on
+            return                                        # now read a folder he said to skip (its answer takes this line)
         if self.resort is not None:
             self._resort_next()
             return
@@ -3620,6 +3689,9 @@ class SetupWizard(QWidget):
                 self._load_youtube()
                 self._advance()
                 return
+        if page.id == "level" and self._adds:             # (what the button says; nothing written, setup goes on)
+            self._go(PAGES.index("shows"))
+            return
         answers = page.answers()
         if page.id == "level":
             self._generate(answers)
@@ -3880,6 +3952,12 @@ class SetupWizard(QWidget):
     def known_decks(self):
         """The decks page 2 reads (page 4's deck is preselected from them)."""
         return self.pages[1].chosen_decks()
+
+    def library_empty(self):
+        """The window's own view of this language's library holds nothing (no read of its own; no view yet: False)."""
+        view = getattr(getattr(self.services, "library", None), "view", lambda: None)()
+        counts = getattr(view, "counts", None)
+        return counts is not None and view.language == self.language and not any(counts)
 
     def keeps_order(self, shown):
         """Page 4's switch, untouched, for page 2's way (`setup_wizard.keeps_order`); `shown` when it can't be told."""
@@ -4251,6 +4329,7 @@ class SetupWizard(QWidget):
 
         def checked(why):
             if language != self.language:
+                page.refuse(None)                         # (the page is the other language's now: no wait said there)
                 return
             if why:
                 page.refuse(S.FOLDER_REFUSED.format(folder=path, why=why))
@@ -4278,6 +4357,7 @@ class SetupWizard(QWidget):
 
         def checked(why):
             if language != self.language:
+                page.refuse(None)
                 return
             if why:
                 page.refuse(S.FOLDER_REFUSED.format(folder=path, why=why))
@@ -4326,10 +4406,14 @@ class SetupWizard(QWidget):
                                                    if any(os.path.normcase(s).startswith(r) for r in read)])
             page.show_read(result)
             said = result or {}                       # ONB-2: a folder refused, or kept to try again: amber, Back says why
-            self._warn("shows", bool(said.get("failed") or said.get("busy") or not said.get("ready", True)))
+            nothing = said.get("ready", True) and not (came_in(said)[0] or said.get("stopped") or in_already(said))
+            self._warn("shows", bool(nothing or said.get("failed") or said.get("busy") or not said.get("ready", True)))
             self.paint_footer()
             self.read_rows()
             self._load_scanned(result)
+            if nothing and self.page.id != "shows":           # said where he is now too, until he leaves that page
+                self._read_said = page.reading_line.text()
+                self.say(self._read_said)
         shell = self.shell
 
         def needs_look():
@@ -5109,6 +5193,8 @@ class SetupWizard(QWidget):
             return
         if self.page.id == StartPage.id:
             self.read_start(again=True)
+        elif self.page.id == "known":
+            self.page.show_loans()
         elif self.page.id == WatchingPage.id and self.waits() is None and self._watch_keys != self._arrival_keys():
             self.read_watching()
 

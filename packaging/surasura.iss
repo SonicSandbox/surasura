@@ -258,7 +258,8 @@ begin
     Why := CfaLine + #13#10#13#10;
   LibraryPage := CreateInputDirPage(wpSelectDir, 'Your library', 'Where should Surasura keep your library?',
     Why + 'Surasura keeps your books, subtitles, word lists and reports in this folder. It is created when ' +
-    'Surasura first starts; a folder that already exists is fine too.' + #13#10#13#10 +
+    'Surasura first starts; a folder that already exists is fine too. ' +
+    'It is for Surasura''s own copies: you choose the folders your shows and books are in later, in Surasura.' + #13#10#13#10 +
     'To keep using it, click Next. To choose another folder, click Browse.', False, '');
   LibraryPage.Add('');
   if LibraryParam <> '' then

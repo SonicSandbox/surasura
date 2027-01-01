@@ -28,6 +28,10 @@ window.rested = async () => { for (let n = 0, was = ""; n < 3;) { await nap(60);
 window.at = () => { const st = document.getElementById("stage"), c = st.querySelectorAll(".lc.cur"), J = window.__J;
   return { lit: c.length === 1 ? Number(c[0].dataset.k) : -c.length - 1, wi: J.S.wi, rail: Number(document.querySelector("#rail .rw.cur").dataset.k), word: J.wordNow(J.curWordId())[0],
     shown: c.length ? c[0].querySelector(".wrow .w").textContent : "", top: c.length ? Math.round(c[0].getBoundingClientRect().top - st.getBoundingClientRect().top) : null, end: st.scrollHeight - st.clientHeight - st.scrollTop < 2 }; };
+{ const T = window.setTimeout, X = window.clearTimeout; let n = 1e9; window.__looks = [];      // the page's look at its asks: held, and run when a test says so
+  window.setTimeout = (f, ms, ...a) => String(f).includes("readSwaps") && ms >= 10000 ? (window.__looks.push({ id: ++n, f, ms }), n) : T(f, ms, ...a);
+  window.clearTimeout = (id) => { window.__looks = window.__looks.filter((x) => x.id !== id); X(id); };
+  window.look = async () => { const x = window.__looks.shift(); await x.f(); await nap(30); }; window.looks = () => window.__looks.map((x) => x.ms); }
 window.side = (k) => document.querySelector(`#rail .rw[data-k="${k}"]`).click();"""
 
 
@@ -96,3 +100,34 @@ def test_scrolling_back_up_after_a_press_meets_real_heights(page):
     got = page("""side(90); await rested(); const left = $$("#stage .lc.far").filter((c) => Number(c.dataset.k) < 90).length, h = st.scrollHeight;
       for (let n = 0; n < 12; n++) { st.scrollTop -= 300; await nap(30); } await rested(); return { left, h, now: st.scrollHeight, at: at() };""")
     assert got["left"] == 0 and abs(got["now"] - got["h"]) <= 1 and got["at"]["lit"] == got["at"]["wi"], got
+
+
+# ---- a second card asked while the first one waits ----------------------------------------------------------------------
+
+ASKS = """const said = (w, l) => window.__said.swaps.push({ word: w, line: l, state: "pending", why: "Connect makes it at its next turn." });
+      const free = J.seq(J.S.ep).filter((id) => { const w = J.wordNow(id); return !J.hasCard(w) && w[9].length > 1 && [0, 1].every((k) => J.srcOf(id, w[9][k][1])[5] != null); });
+      const ask = async (id) => { J.go(J.S.ep, J.seq(J.S.ep).indexOf(id)); await nap(40); const w = J.wordNow(id); said(w[0], J.lineId(w[9][0], J.srcOf(id, w[9][0][1]))); await J.pickLine(0); await nap(60); };
+      """
+
+
+def test_a_second_card_asked_is_looked_for_as_soon_as_the_first_was(page):
+    got = page(ASKS + """await ask(free[0]); const waits = [looks()];
+      for (let n = 0; n < 4; n++) { await look(); waits.push(looks()); }
+      await ask(free[1]); const second = looks(); const reads = __calls.filter(([r, b]) => r === "state" && b.only).length;
+      await look(); return { waits, second, after: looks(), reads, more: __calls.filter(([r, b]) => r === "state" && b.only).length - reads };""", lst=False)
+    assert got["waits"] == [[10000], [20000], [40000], [60000], [60000]]                     # one look at a time, rarer while nothing changes
+    assert got["second"] == [10000], got                                                     # one still, and soon
+    assert got["after"] == [20000] and got["more"] == 1, got
+
+
+def test_a_sentence_only_chosen_never_brings_the_look_forward(page):
+    """No card is asked by it, so there is nothing new to look for."""
+    got = page(ASKS + """await ask(free[0]); for (let n = 0; n < 3; n++) await look(); J.go(J.S.ep, J.seq(J.S.ep).indexOf(free[1])); await nap(40);
+      J.chooseLine(1); await nap(80); return [looks(), __calls.filter(([r]) => r === "line/choose").length];""", lst=False)
+    assert got == [[60000], 1]
+
+
+def test_a_card_asked_while_the_page_is_out_of_sight_sets_no_second_look(page):
+    got = page(ASKS + """await ask(free[0]); for (let n = 0; n < 3; n++) await look(); Object.defineProperty(document, "visibilityState", { get: () => "hidden", configurable: true });
+      await ask(free[1]); const hidden = looks(); await look(); const after = looks(); delete document.visibilityState; await J.readSwaps(); return [hidden, after, looks().length];""", lst=False)
+    assert got[0] == [60000] and got[1] == [] and got[2] == 1, got

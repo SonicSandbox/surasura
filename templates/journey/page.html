@@ -1349,7 +1349,7 @@ function setAsks(list, seq, chosen) {                  // the record's asks and 
   watchAsks();
   return words;
 }
-function putAsk(key, x) { ASKS.set(key, x); if (x.state === "made") MADE_W.add(x.word); drawAsk(x.word); ASK_WAIT = ASK_POLL_MS; watchAsks(); }
+function putAsk(key, x) { ASKS.set(key, x); if (x.state === "made") MADE_W.add(x.word); drawAsk(x.word); ASK_WAIT = ASK_POLL_MS; watchAsks(x.state === "pending"); }
 /* ASK-WHY 2: the sentences other words' cards have. `lines/held` says them once (the record Connect's own picks go by,
    `ledger.used_lines`), then only that they changed: read at each hello and when a card asked here is made. A card asked
    on this page from the very line counts at once. ONE-LINE: such a line never gives a second card, so ☆ and *Add now*
@@ -1387,11 +1387,13 @@ async function readSwaps() {                           // the asks alone (a pres
   const seq = ASK_SEQ, a = await doorCall("state", { since: sinceMs(), only: ["swaps", "chosen"] }, 6000);
   if (a && a.ok && Array.isArray(a.swaps)) for (const w of setAsks(a.swaps, seq, a.chosen)) drawAsk(w);
 }
-let ASK_T = 0;
+let ASK_T = 0, ASK_DUE = 0;
 /* one timer, only while an ask waits and the page is seen with Surasura answering: hidden or closed, it stops, and
-   the next hello (focus, the page shown again) reads the asks and sets it again */
-function watchAsks() {
-  if (ASK_T || !live() || document.visibilityState !== "visible" || ![...ASKS.values()].some((x) => !x.queued && (x.state === "pending" || x.state === "running"))) return;
+   the next hello (focus, the page shown again) reads the asks and sets it again. `fresh`: a card asked just now, so a look
+   an older ask had put off further than its own comes sooner (never later) */
+function watchAsks(fresh) {
+  if (ASK_T && !(fresh && ASK_DUE > performance.now() + ASK_WAIT) || !live() || document.visibilityState !== "visible" || ![...ASKS.values()].some((x) => !x.queued && (x.state === "pending" || x.state === "running"))) return;
+  clearTimeout(ASK_T); ASK_DUE = performance.now() + ASK_WAIT;
   ASK_T = setTimeout(async () => { ASK_T = 0; if (live() && document.visibilityState === "visible") await readSwaps(); watchAsks(); }, ASK_WAIT);
 }
 const REASONS = [["parsing", "Parsing looks wrong"], ["too_long", "Too long"], ["bad_audio", "Bad audio"], ["wrong_sentence", "Wrong sentence for this word"], ["other", "Other"]];

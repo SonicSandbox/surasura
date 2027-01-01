@@ -2595,7 +2595,7 @@ function indexLines(c, d) {
   }));
   SLN[c] = { t: t.join("\n"), at: Int32Array.from(at), w: Int32Array.from(w), k: Uint8Array.from(k), s: Int32Array.from(s), lab: d.src.map((x) => x ? x[0] : "") };
 }
-const FIND_WAIT = 120, LINES_WAIT = 200;               // the typing's rest before a search; then before the library's sentences
+const FIND_SOON = 35, FIND_WAIT = 120, LINES_WAIT = 200;   // the typing's rest: before the page's own matches, before Surasura is asked; then before the library's sentences
 const CAP = { w: 6, k: 4, s: 5 }, FIND_MOST = 40;      // rows a group shows (then "+N more"); the most it can
 let F = null, RES = [], RESI = 0, FT = 0, FN = 0;      // the search shown · its rows · the chosen one · the typing's timer · the newest
 function findWords(q) {                                // [ids, how many]: exact, then starting with it, then holding it
@@ -2640,7 +2640,7 @@ function findLines(q) {                                // the sentences the page
   }
   return out;
 }
-async function search(text, ask) {                     // resolves with the page's own results drawn; the door's come after
+async function search(text, ask, typed) {                     // resolves with the page's own results drawn; the door's come after
   const raw = String(text || "").normalize("NFKC").trim(), q = fold(raw).trim(), me = ++FN;
   clearTimeout(FT);
   if (!q) { F = null; RES = []; $("res").classList.add("hide"); return; }      // (Enter then jumps nowhere)
@@ -2653,14 +2653,16 @@ async function search(text, ask) {                     // resolves with the page
   $("res").classList.remove("hide");
   if (ask === false) return;
   const f = F;
-  f.ask = true; f.known = askFound(f);                 // (`ask`: "Nothing" is said only once it has answered too)
+  f.ask = true; f.known = askFound(f, me, typed);      // (`typed`: when the last key was, Surasura is asked FIND_WAIT after it · `ask`: "Nothing" is said only once it has answered too)
   drawFound();
   f.known.then(() => f.lines).then(() => { f.ask = false; if (F === f && !RES.length) drawFound(); });
 }
 const NEED_OPEN = "✓ Words you know and the rest of your library: with Surasura open.";
-async function askFound(f) {                           // Surasura's half; `f` no longer the search shown: dropped
+async function askFound(f, me, typed) {                           // Surasura's half; `f` no longer the search shown: dropped
   if (!built("find/words") || f.raw.length > 64) return;
   if (D.state === "off" || D.state === "unopened") { f.off = NEED_OPEN; drawFound(); return; }   // (a hello at each focus asks again)
+  const rest = typed == null ? 0 : typed + FIND_WAIT - performance.now();
+  if (rest > 0) { await new Promise((r) => setTimeout(r, rest)); if (F !== f || me !== FN) return; }   // (typed on: nothing asked for it)
   const slow = setTimeout(() => { if (F === f) { f.wait = true; drawFound(); } }, SLOW_MS);
   const a = await doorCall("find/words", { q: f.raw });
   clearTimeout(slow);
@@ -2895,9 +2897,9 @@ $("b-list").onclick = () => toggleList();
 $("q").addEventListener("input", (e) => {              // once the typing rests; a composition still open asks Surasura nothing
   const v = e.target.value, open = e.isComposing;
   FN++; clearTimeout(FT);
-  if (!v.trim()) search(""); else FT = setTimeout(() => search(v, !open), FIND_WAIT);
+  if (!v.trim()) search(""); else FT = setTimeout(search, FIND_SOON, v, !open, performance.now());
 });
-$("q").addEventListener("compositionend", (e) => { clearTimeout(FT); FT = setTimeout(() => search(e.target.value), FIND_WAIT); });
+$("q").addEventListener("compositionend", (e) => { clearTimeout(FT); FT = setTimeout((at) => search(e.target.value, true, at), FIND_SOON, performance.now()); });
 $("q").addEventListener("focus", () => { buildSearch(); if (F && RES.length) $("res").classList.remove("hide"); });
 document.addEventListener("pointerdown", (e) => { if (F && !layerOpen() && !(e.target.closest && e.target.closest(".sw"))) $("res").classList.add("hide"); });   // a press on the page: the results step aside, the word typed stays
 $("stage").addEventListener("scroll", () => { if (S.list) requestAnimationFrame(listScrolled); }, { passive: true });

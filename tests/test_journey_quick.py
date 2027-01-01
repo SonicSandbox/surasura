@@ -19,8 +19,10 @@ pytestmark = pytest.mark.skipif(find_edge() is None, reason="Edge isn't installe
 EP, WORDS = 3, 100                                       # an episode of a hundred words
 DOOR = """window.__calls = []; window.__said = { swaps: [], chosen: [] }; window.__J_FAKE_DOOR = async (route, b) => {
   window.__calls.push([route, JSON.parse(JSON.stringify(b))]);
-  if (route === "hello") return { ok: true, v: 1, library: null, routes: ["words/mark", "words/undo", "swap/queue", "card/make", "line/choose", "episode/prestudied"] };
+  if (route === "hello") return { ok: true, v: 1, library: null, routes: ["words/mark", "words/undo", "swap/queue", "card/make", "line/choose", "episode/prestudied", "find/words", "find/lines"] };
   if (route === "state") return Object.assign({ ok: true, at: Date.now() }, JSON.parse(JSON.stringify(window.__said)));
+  if (route === "find/words") return { ok: true, words: [], total: 0 };
+  if (route === "find/lines") return { ok: true, lines: [], key: ["", ""], known: false };
   if (route === "words/mark") return { ok: true, done: b.marks.length, undo_id: "s." + window.__calls.length, stale: [] };
   return { ok: true, asked: true, on: true, id: window.__calls.length }; };
 window.nap = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -156,3 +158,36 @@ def test_f_in_the_word_view_turns_it_until_the_word_is_left_or_the_setting_chang
       const same = () => reads()[0] === was; J.doAction("pitch"); out.push(same()); J.step(1); J.step(-1); out.push(same());
       J.doAction("pitch"); J.setSetting("pitch", "{setting}"); out.push(same()); return out;""", lst=False)
     assert got == [False, True, True]
+
+
+# ---- the search: the page's own matches first, Surasura asked as rarely as before ----------------------------------------
+
+TYPE = """await J.buildSearch(); const q = document.getElementById("q"), words = [5, 9, 14].map((k) => J.wordNow(J.seq(J.S.ep)[k])[0]); q.focus();
+      const type = (v, more) => { q.value = v; q.dispatchEvent(new InputEvent("input", { bubbles: true, ...more })); };
+      const raw = () => (J.FOUND().F || {}).raw, asked = () => __calls.filter(([r]) => r === "find/words").map(([, b]) => b.q), until = async (f) => { const t = performance.now(); while (!f() && performance.now() - t < 3000) await nap(1); return performance.now() - t; };
+      """
+
+
+def test_the_pages_own_matches_come_before_surasura_is_asked(page):
+    got = page(TYPE + """type(words[0]); await until(() => raw() === words[0]); const then = asked(), shown = J.FOUND().RES.length;
+      await until(() => asked().length); await nap(80); return [then, shown > 0, asked().length, asked()[0] === words[0]];""", lst=False)
+    assert got == [[], True, 1, True]
+
+
+def test_typing_on_asks_surasura_once_for_the_newest_text_alone(page):
+    """Each key shows the page's matches; the app hears only of the text the typing rested on, never an older one."""
+    got = page(TYPE + """const seen = []; for (const w of [words[0], words[1], words[2]]) { type(w); await until(() => raw() === w); seen.push(asked().length); }
+      await nap(500); return [seen, asked().length, asked()[0] === words[2], raw() === words[2]];""", lst=False)
+    assert got == [[0, 0, 0], 1, True, True]
+
+
+def test_an_open_composition_asks_surasura_nothing_and_its_end_asks_once(page):
+    got = page(TYPE + """type(words[0], { isComposing: true }); await nap(400); const open = [raw() === words[0], asked().length];
+      q.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })); await nap(400); return [open, asked().length];""", lst=False)
+    assert got == [[True, 0], 1]
+
+
+def test_emptied_while_surasura_is_about_to_be_asked_shows_nothing_and_asks_nothing(page):
+    got = page(TYPE + """type(words[0]); await until(() => raw() === words[0]); type(""); await nap(400);
+      return [asked().length, J.FOUND().F, document.getElementById("res").classList.contains("hide")];""", lst=False)
+    assert got == [0, None, True]

@@ -59,6 +59,7 @@ BUSY = ("queued", "running", "cancelling")      # a Generate under way (`generat
 ROWS_SHOWN = 6                                  # page 3's rows; the rest are "and N more"
 YOUTUBE_DOOR = "youtube-downloader"             # alpha 8: page 3's *YouTube…* shows while the downloader's door does
 COUNT_AGAIN_MS = 3000                           # page 6 asks for its numbers again while it says *Counting…* —
+COMING_IN = ("extract", "youtube")     # jobs that bring a title in: while one runs the library isn't empty for good
 COUNT_MOST_MS = 30000                           # each time twice as long after, up to this (and when the indexer ran)
 INDEX_FRESH_S = 10                              # page 6's *Reading N files…*: an indexer log older than this is no run's
 ASK_WAIT_S = 600                               # the install's question waits this long for an answer, then is No
@@ -2714,6 +2715,8 @@ class LevelPage(_Page):
         return {"automatic": automatic, "band": band}
 
     def entered(self):
+        if (self.numbers or {}).get("empty"):             # (that answer is the last visit's: asked again now)
+            self.show_numbers(None)
         self.wiz.read_numbers(fresh=True)
         self.wiz.read_start_offered()
 
@@ -2721,6 +2724,7 @@ class LevelPage(_Page):
         """`reading` (Kantan-B1): how many files the indexer reads while nothing is counted yet (None: not reading)."""
         self.numbers, self.reading = numbers, reading
         self._paint()
+        self.wiz.paint_footer()                           # (*Add a title* in *Generate*'s place, or back)
 
     def counted(self):
         """The numbers are in (bands to show): not while counting, nor for a library with nothing in it."""
@@ -3319,6 +3323,7 @@ class SetupWizard(QWidget):
         self._junban_found = None           # modules/junban looked for on a worker (None: not known yet)
         self.saves = []                     # (page, answers) as each *Next* saved them (what the wizard asked)
         self._shows_saved = None            # Mado-SB: page 3's answers last written (`_save_shows`)
+        self._adds = False                  # the last page's button is *Add a title* (`_nothing_in`)
         self._finished = False              # `finish` written (Generate, or *Skip* on the last page)
         self.reading = None                 # SRC W1a: page 3's first look running (its Stop: a threading.Event)
         self._read_seq = 0
@@ -3548,6 +3553,11 @@ class SetupWizard(QWidget):
         self._offered = offered                           # (Kantan-B1: Anki's answer re-arms too, `_anki_looked`)
         _show(self.btn_next, offered)
         text, tip = (S.GENERATE, S.GENERATE_TIP) if last else (S.START, S.START_TIP) if start else (S.NEXT, S.NEXT_TIP)
+        adds, self._adds = self._adds, last and self._nothing_in()
+        if self._adds:
+            text, tip = S.ADD_TITLE, S.ADD_TITLE_TIP
+        if self._adds != adds and last:
+            self._rearm()                                 # another action under the pointer: its first press waits
         if self.resort is not None:
             text, tip = S.RESORT_NEXT, S.RESORT_NEXT_TIP
         elif self.page.next_skips():
@@ -3564,6 +3574,17 @@ class SetupWizard(QWidget):
             if b.isEnabled() == busy:
                 b.setEnabled(not busy)
         _show(self.btn_next.key, not busy)                 # the key's hint only while Enter does something
+
+    def _nothing_in(self):
+        """The library is surely empty (the last page's own count said so) and nothing is on its way into it: a read, a
+        YouTube fetch, a book being split, samples or files being copied, a video's subtitle looked for."""
+        if (self.by_id["level"].numbers or {}).get("empty") != "library" or self.generating or self.looking or \
+                self.reading is not None or self.fetching is not None or self.waits() is not None or \
+                qpress.live(self, "wizard:samples"):
+            return False
+        pending = getattr(getattr(self.services, "writer", None), "pending", None)
+        jobs = getattr(getattr(self.services, "registry", None), "live", None)
+        return not (pending and pending()) and not (jobs and any(j.kind in COMING_IN for j in jobs()))
 
     def say(self, text):
         text = text or ""
@@ -3668,6 +3689,9 @@ class SetupWizard(QWidget):
                 self._load_youtube()
                 self._advance()
                 return
+        if page.id == "level" and self._adds:             # (what the button says; nothing written, setup goes on)
+            self._go(PAGES.index("shows"))
+            return
         answers = page.answers()
         if page.id == "level":
             self._generate(answers)

@@ -337,3 +337,61 @@ def test_loanwords_is_offered_once_the_library_holds_something(make):
     held["view"] = _view("zh", 3)
     wiz._language_changed("zh")
     assert page.loans.isHidden(), "Japanese only, as before"
+
+
+# --- 6: an empty library's last page leads to *Your shows* ----------------------------------------------------------- #
+@pytest.mark.parametrize("press", ["next", "enter"])
+def test_with_nothing_in_the_library_the_last_page_adds_a_title_and_skip_still_ends_setup(make, language, press):
+    api = HeldApi(numbers={"empty": "library"})
+    wiz, _shell, _api, saved, _m = make(api=api, data={"target_language": language})
+    go_to(wiz, "level")
+    assert wait_until(lambda: wiz.btn_next.text() == S.ADD_TITLE)
+    assert wiz.btn_next.toolTip() == S.ADD_TITLE_TIP and wiz.btn_next.accessibleName() == S.ADD_TITLE
+    getattr(wiz, press)()
+    assert wiz.page.id == "shows" and wiz.btn_next.text() == S.NEXT
+    assert ("generate",) not in api.calls and not saved.get().get("onboarding_completed")
+    go_to(wiz, "level")
+    assert wait_until(lambda: wiz.btn_next.text() == S.ADD_TITLE)
+    wiz.skip()
+    assert saved.get()["onboarding_completed"] is True and ("generate",) not in api.calls
+
+
+@pytest.mark.parametrize("numbers", [None, {"empty": "arrivals"}])
+def test_a_library_that_isnt_surely_empty_keeps_generate(make, language, numbers):
+    """Still counting, or shows waiting in New arrivals (to be sorted, not added)."""
+    wiz, *_ = make(api=HeldApi(numbers=numbers), data={"target_language": language})
+    go_to(wiz, "level")
+    assert wait_until(lambda: ("level_numbers", language) in wiz.api.calls)
+    wait_until(lambda: wiz.page.numbers == numbers and numbers is not None, 0.5)
+    assert wiz.btn_next.text() == S.GENERATE
+
+
+@pytest.mark.parametrize("way", ["youtube", "writer", "book", "samples", "file"])
+def test_something_on_its_way_in_keeps_generate(make, language, way):
+    wiz, shell, *_ = make(api=HeldApi(numbers={"empty": "library"}), data={"target_language": language})
+    if way == "youtube":
+        wiz.fetching = {"links": 1}
+    elif way == "writer":
+        shell.services.writer = SimpleNamespace(pending=lambda: 1)
+    elif way == "book":
+        shell.services.registry = SimpleNamespace(live=lambda: (SimpleNamespace(kind="extract"),))
+    elif way == "file":
+        wiz.looking = 1
+    else:
+        from app.qt import press as qpress
+        qpress.begin(wiz.pages[2].btn_samples, "wizard:samples", win=wiz)
+    wiz._go(wiz.shown().index("level"))
+    assert wait_until(lambda: wiz.page.numbers == {"empty": "library"})
+    assert wiz.btn_next.text() == S.GENERATE
+
+
+def test_back_on_the_last_page_after_adding_the_old_answer_is_not_shown(make, language):
+    """The count is asked again on every visit: *Add a title* never stands on the answer from before the adding."""
+    api = HeldApi(numbers={"empty": "library"})
+    wiz, *_ = make(api=api, data={"target_language": language})
+    go_to(wiz, "level")
+    assert wait_until(lambda: wiz.btn_next.text() == S.ADD_TITLE)
+    wiz.next()
+    api.numbers = None                                              # a show came in: being counted
+    go_to(wiz, "level")
+    assert wiz.btn_next.text() == S.GENERATE and wiz.page.counting.text() == S.COUNTING

@@ -9,10 +9,11 @@ import os
 
 import pytest
 
-from app import cues, door, settings_manager
+from app import cues, door, library_store, path_utils, settings_manager
 from app.connect import clips, door_routes, kick, runner, swap
 from tests.connect import test_j_swap_door as j
 from tests.connect.test_j_swap_door import ledger  # noqa: F401  (its fixture)
+from tests.test_library_store_support import corrupt_table
 
 
 @pytest.fixture(params=["ja", "zh"])
@@ -85,3 +86,19 @@ def test_the_next_press_reads_anew(press):
     with pytest.raises(door.RouteError) as e:
         door_routes.card_route(body, None)
     assert e.value.kind == "gone"
+
+
+@pytest.mark.parametrize("route", [door_routes.swap_route, door_routes.card_route, door_routes.clip_route])
+def test_a_library_whose_pairings_cant_be_read_answers_the_first_press_with_repair(press, route):
+    """Its episodes still read, only their pairings don't: the press says *Repair* at once, and no ask is left waiting
+    for a card that can't come."""
+    lang, item, body, ledger, _opens, path = press  # noqa: F811
+    _kept_clip(lang, item, body["line_id"], path)
+    db = library_store.library_db_path(lang, path_utils.get_data_path(lang))
+    for part in ("pairings", "pairings_item", "pairings_extracted"):    # (the table alone: an item with no row never meets it)
+        corrupt_table(db, part)
+    for _ in range(2):
+        with pytest.raises(door.RouteError) as e:
+            route(body, None)
+        assert e.value.kind == "damaged" and "press Repair" in e.value.message
+    assert j._asks(ledger) == []

@@ -324,6 +324,25 @@ def test_backfills_reading_goes_with_the_swap_on_a_card_that_had_none(ledger, la
 
 
 @LANGS
+def test_with_no_one_to_ask_whose_a_reading_is_it_stays(ledger, lang, tmp_path, monkeypatch):
+    _kept_in(tmp_path, monkeypatch)
+    anki, _first, row = _swapped(ledger, lang, tmp_path, monkeypatch)
+    _backfill(anki, lang)
+    assert sa.undo(anki, ledger, row["wrote"])["kept"] == {900: "changed since"}
+    assert _value(anki, "SentenceFurigana") == FILLED[lang]
+
+
+@LANGS
+def test_a_swap_that_changed_the_reading_alone_is_still_undone(ledger, lang):
+    """The same sentence again: its old words are there before the Undo too, which is no Undo done already."""
+    anki = _card(SwapAnki(), lang)
+    same = {"Sentence": _value(anki, "Sentence"), "SentenceFurigana": ""}
+    got = sa.replace(anki, ledger, 900, same, {f: _value(anki, f) for f in same}, loose=("SentenceFurigana",))
+    assert _value(anki, "SentenceFurigana") == "" and sa.undo(anki, ledger, got["id"])["emptied"] == [900]
+    assert _value(anki, "SentenceFurigana") == "AJTの色[いろ]"
+
+
+@LANGS
 def test_a_fill_from_before_the_swap_is_no_proof_of_the_reading_after_it(ledger, lang, tmp_path, monkeypatch):
     _kept_in(tmp_path, monkeypatch)
     monkeypatch.setattr("modules.junban.first_touch.time.time", lambda: 1_700_000_000.0)
@@ -399,10 +418,15 @@ def test_a_swap_whose_job_ended_keeps_the_card_with_its_typed_reading(ledger, la
     before = _fields(anki)
     ledger.end_batch(row["job_id"], 1, "uncertain")
     ledger.set_state(row["job_id"], "failed", reason="the video is gone")
+    other = ledger.queue_swap(lang, 77, row["word"], row["reading"] or "", row["at"])   # the word's other card, swapped since
+    ledger.end_batch(other, 1, "done", [{"word": row["word"], "reading": row["reading"] or "", "outcome": "made",
+                                         "note_id": 901, "sentence": "x"}])
+    ledger.set_state(other, "done")
     for _look in range(2):
         swap.look(Steps(), ledger, lang, store_id="s1", anki=anki, files=5)
     now = _row(ledger, row["id"])
     assert (now["state"], now["kind"], now["new_note"], now["wrote"]) == (swap.MADE, swap.IN_PLACE, 900, wrote)
+    assert now["job_id"] == row["job_id"] and [o["note_id"] for o in ledger.outcomes(other)] == [901]
     assert sorted(anki.notes_) == [900] and _fields(anki) == before
     assert (anki.cards_[9000]["queue"], anki.cards_[9000]["flags"]) == (0, 0), "back in reviews, as any swap made"
     anki.notes_[900]["fields"]["SentenceFurigana"]["value"] = ""

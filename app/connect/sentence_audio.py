@@ -347,11 +347,8 @@ def fill(anki, ledger, clips, field=FIELD, tag=TAG, by="connect", texts=None, ve
                     now = _look(anki, part)
                     since = {n: why for n in part for why in (_why_not(now.get(n), _field_of(field, n), full, marked) or (
                         CHANGED if _value_of(now[n], _field_of(field, n)) != prior.get(str(n), "") else None),) if why}
-                    if since:                                 # saved in Anki meanwhile: theirs, off the record
-                        skipped.update(since)
-                        todo = {n: v for n, v in todo.items() if n not in since}
-                        rec = _only(rec, todo)
-                        _write_record(ledger, rid, rec)
+                    skipped.update(since)                     # saved in Anki meanwhile: theirs (off the record below)
+                    todo = {n: v for n, v in todo.items() if n not in since}
                 for n in part:
                     if n in todo:
                         anki.update(n, {_field_of(field, n): rec["notes"][str(n)]})

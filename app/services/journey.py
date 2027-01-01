@@ -205,6 +205,10 @@ def moved_state(settings, language, plan_path=None):
             return None
         with store:
             inputs = moves.plan_inputs(language, settings, store)
+        # More than the order moved (a ✓), or a plan the engine can't redraw from (format 4): a Generate. Asked first:
+        # it knows after the first part that isn't the plan's, and every answer below but None needs its yes.
+        if not plan_engine.only_order(header, language, *inputs):
+            return None
         signature = plan_rules.signature_digest(inputs[2])
         marker = analyzer.redrawn_for(get_user_file("results"))
         if marker is not None and marker.get("plan") != header.get("run_signature"):
@@ -221,10 +225,7 @@ def moved_state(settings, language, plan_path=None):
         if signature == header.get("run_signature") and (marker is None if plan_rules.SENTENCE_TABLE < 2 else drawn):
             return None                     # nothing moved at all (a list file gone, the token store's run another's)
         # (release 2: the Generate writes its own marker, drawn for its order today — nothing moved since is no move
-        # either; no marker is a journey Generated before that build — not today's, owed a redraw once; a plan the
-        # engine can't redraw from, format 4, is a Generate: `only_order`)
-        if not plan_engine.only_order(header, language, *inputs):
-            return None
+        # either; no marker is a journey Generated before that build — not today's, owed a redraw once)
         return "drawn" if drawn else "owed"
     except Exception as e:
         print(f"Journey: whether only the order moved couldn't be told ({e}); generating to be sure")

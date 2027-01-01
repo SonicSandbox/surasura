@@ -291,9 +291,9 @@ SIGNATURE_ENCODER = json.JSONEncoder(sort_keys=True, ensure_ascii=False, default
 
 def signature_digest(parts, order_free=False, chunked=True):
     """sha256 of the signature's parts (`run_signature_parts`) as sorted-key JSON, or None for none. `chunked`: encoded
-    chunk by chunk into the hash (`iterencode`) — the same text `json.dumps` writes, so the same digest, but no single
-    call holds the interpreter: the journey check runs this on a worker, and one `json.dumps` of a 20,000-file list
-    held the dashboard's thread 42 ms. The analyzer's own run has no other thread to wait: one call, `json.dumps`' C
+    piece by piece into the hash (`_signature_text`) — the same text `json.dumps` writes, so the same digest, but no
+    single call holds the interpreter: the journey check runs this on a worker, and one `json.dumps` of a 20,000-file
+    list held the dashboard's thread 42 ms. The analyzer's own run has no other thread to wait: one call, `json.dumps`' C
     encoder (`chunked=False`).
 
     `order_free` (the plan file's, E1.1 01 §1): the files sorted by path, each without its label and weight — which
@@ -308,12 +308,29 @@ def signature_digest(parts, order_free=False, chunked=True):
         if not chunked:
             return hashlib.sha256(SIGNATURE_ENCODER.encode(parts).encode("utf-8")).hexdigest()
         digest = hashlib.sha256()
-        for chunk in SIGNATURE_ENCODER.iterencode(parts):
+        for chunk in _signature_text(parts):
             digest.update(chunk.encode("utf-8"))
         return digest.hexdigest()
     except Exception as e:
         print(f"Warning: could not compute run signature: {e}")
         return None
+
+
+def _signature_text(parts):
+    """`SIGNATURE_ENCODER`'s text of `parts` (a dict keyed by str), in pieces: a list's items 256 at a time through the
+    C encoder (well under 1 ms a call, where `iterencode`'s Python took ~150 ms for 20,000 files)."""
+    encode = SIGNATURE_ENCODER.encode
+    before = "{"
+    for name in sorted(parts):
+        yield before + encode(name) + ": "
+        before, value = ", ", parts[name]
+        if isinstance(value, list) and value:
+            for at in range(0, len(value), 256):
+                yield ("[" if at == 0 else ", ") + encode(value[at:at + 256])[1:-1]
+            yield "]"
+        else:
+            yield encode(value)
+    yield "}" if parts else "{}"
 
 
 def part_digests(parts):

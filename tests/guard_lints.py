@@ -566,6 +566,10 @@ SHARED_READERS = {
                                                                            "`review_on`",
     ("the review check", "modules/junban/ankiconnect.py", "_checked"): "順's due re-check: the same, through "
                                                                        "`review_on`",
+    ("the review check", "app/connect/sentence_audio.py", "AnkiConnectNotes.look"): "the field writer's last look "
+                                                                                    "before it writes: the review and "
+                                                                                    "the notes in one request, "
+                                                                                    "through `review_on`",
     ("the review check", "app/connect/setup.py", "<module>"): "`ANKI_ACTIONS`: the actions Connect's setup asks "
                                                               "AnkiConnect to allow — no review read",
 }

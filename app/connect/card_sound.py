@@ -517,16 +517,15 @@ def _flips(anki, ledger, language, nids, field, marks, records, ledger_path, sav
 
 def undo(anki, ledger, rid):
     """A run's one Undo -> {"emptied", "kept", "refused"?}: its records undone newest first (each only where the note
-    still holds what it wrote: an edit of yours since stays), then the run closed."""
+    still holds what it wrote: an edit of yours since stays), then the run closed — left open while Anki didn't change
+    a card (`sa.NOT_APPLIED`: open in its editor), so pressing again tries that one."""
     rec = run_record(ledger, rid)
     if rec is None or rec.get("state") == sa.UNDONE:
         return {"emptied": [], "kept": {}, "refused": "nothing to undo"}
-    emptied, kept = [], {}
-    for record_id in reversed(rec.get("records") or ()):
-        got = sa.undo(anki, ledger, record_id, verb=VERB)
-        emptied += [n for n in got.get("emptied") or () if n not in emptied]
-        kept.update(got.get("kept") or {})
-    _save_run(ledger, rid, dict(rec, state=sa.UNDONE, undone_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
+    got = sa.undo_all(anki, ledger, list(reversed(rec.get("records") or ())), verb=VERB)
+    emptied, kept = got["emptied"], got["kept"]
+    if sa.NOT_APPLIED not in kept.values():
+        _save_run(ledger, rid, dict(rec, state=sa.UNDONE, undone_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
     return {"emptied": sorted(emptied), "kept": kept}
 
 
@@ -1113,7 +1112,8 @@ def press(language, settings):
 
 
 def press_undo(language, rid, settings):
-    """(A worker.) The toast's *Undo* -> {"ok", "emptied", "kept", "say"}."""
+    """(A worker.) The toast's *Undo* -> {"ok", "emptied", "kept", "say"}, `again` when Anki didn't change a card (open
+    in its editor): the *Undo* is offered once more."""
     from app.cli.contract import CliError
     try:
         done = act(settings, language, undo_id=rid)
@@ -1124,6 +1124,9 @@ def press_undo(language, rid, settings):
     if done.get("refused"):
         return {"ok": False, "say": done.get("refused") if done.get("refused") != "nothing to undo" else None,
                 "emptied": 0, "kept": 0}
+    if sa.NOT_APPLIED in (done.get("kept") or {}).values():
+        return {"ok": False, "say": sa.NOT_APPLIED, "again": True, "emptied": len(done["emptied"]),
+                "kept": len(done["kept"])}
     return {"ok": True, "emptied": len(done.get("emptied") or ()), "kept": len(done.get("kept") or {}), "say": None}
 
 

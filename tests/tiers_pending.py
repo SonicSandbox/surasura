@@ -229,7 +229,6 @@ PENDING = {
     ('app/qt/needs.py', 'NeedsYou.generated', 'pool', 'run_in_worker', 'look'): (1, 'T1'),
     ('app/qt/needs.py', 'NeedsYou.opened', 'pool', 'run_in_worker', 'service.mark_all_seen'): (1, 'T1'),
     ('app/qt/needs.py', 'NeedsYou.refresh', 'pool', 'run_in_worker', 'gather'): (1, 'T1'),
-    ('app/qt/needs.py', 'sound_added', 'pool', 'run_in_worker', '<lambda>'): (1, 'T1'),
     ('app/qt/phase_strip.py', 'PhaseStrip.__init__', 'timer', 'QTimer', ''): (1, 'T1'),
     ('app/qt/press.py', 'begin', 'timer', 'QTimer.singleShot', '<lambda>'): (1, 'T1'),
     ('app/qt/press.py', 'run', 'pool', 'run_in_worker', 'fn'): (1, 'T1'),

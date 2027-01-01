@@ -707,15 +707,21 @@ def sound_added(win, got, say, undo, lang, read_settings, failed=None, back=None
 
     def undone(answer):
         answer = answer or {}
-        if not answer.get("ok"):
+        if answer.get("again"):                 # Anki didn't change a card (open in its editor): the same Undo again
+            offer(answer["say"])
+        elif not answer.get("ok"):
             say(answer.get("say") or strings.NEEDS_AUDIO_GONE)
         elif answer.get("kept"):
             say(words[1].format(n=answer["emptied"], k=answer["kept"]))
         else:
             say(words[0].format(n=answer["emptied"]))
     rid = got["id"]
-    win.toasts.show(text, undo=lambda: bridge.run_in_worker(lambda: undo(lang, rid, read_settings() or {}),
-                                                            then=undone, failed=failed))
+
+    def offer(message):
+        win.toasts.show(message, undo=lambda: bridge.run_in_worker(lambda: undo(lang, rid, read_settings() or {}),
+                                                                   then=undone, failed=failed,
+                                                                   tier=window_idle.T1))
+    offer(text)
 
 
 def _connect_callable(module, name):

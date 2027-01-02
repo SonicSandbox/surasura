@@ -249,3 +249,44 @@ def test_cards_are_left_to_study_once_counted_and_made_until_then_on_the_hover_a
     assert made.finished[0].rows[0].accessible.endswith(" · 7 cards made")
     for r in made.rows + made.finished[0].rows:
         assert "left to study" not in r.accessible + r.status.tip
+
+
+# --- the window's numbers and its reader ----------------------------------------------------------------------------- #
+def test_the_numbers_hand_the_new_words_only_of_a_plan_they_follow():
+    """The plan out of date, its figures kept faded (or none read): no words, so no line over another order's figure."""
+    import threading
+    import types
+
+    from app.services import moves
+    engine = types.SimpleNamespace(new_words=lambda item: [("手紙",)] if item == 5 else None)
+    numbers = moves.Numbers.__new__(moves.Numbers)
+    numbers._lock, numbers._engine, numbers._shown = threading.Lock(), engine, (engine, (1, 1))
+    assert numbers.new_words(5) == [("手紙",)] and numbers.new_words(6) is None
+    numbers._engine = None
+    assert numbers.new_words(5) is None
+    numbers._shown = None
+    assert numbers.new_words(5) is None
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_reader_tells_the_counter_of_new_numbers_even_where_no_mined_row_moved(language):
+    """A drop can trade a new word for another with every *N new* the same: no row is built again, and the counter must
+    still read its words again; with nothing moved it is asked nothing."""
+    from tests.test_view_rows_card_chip import _Counter, _reader, _wait
+    counter, told = _Counter(language), []
+    real = counter.want
+    counter.want = lambda asks, rows=(), numbers=None: (told.append(numbers), real(asks, rows))
+    _seed, reader, views = _reader(language, counter, {})
+    table, version = reader.numbers()[1], [1]
+    reader.numbers = lambda: (version[0], table)
+    reader.start()
+    try:
+        assert _wait(lambda: views and views[-1].state == "full" and told and told[-1] == 1)
+        asks = len(told)
+        reader.refresh()
+        version[0] = 2
+        reader.refresh()
+        assert _wait(lambda: told[-1] == 2)
+        assert len(told) == asks + 1, "once for the new version"
+    finally:
+        reader.stop()

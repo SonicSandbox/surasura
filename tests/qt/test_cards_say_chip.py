@@ -70,3 +70,10 @@ def test_the_closed_row_up_next_the_episodes_and_finished_draw_one_sign(qapp, mo
         p.end()
         lst.deleteLater()
         WORKS.clear()
+
+
+def test_the_windows_library_gives_its_counter_the_numbers_its_rows_show(qapp):
+    from app.qt import shell
+    from app.services import settings as settings_service
+    reader, _writer = shell.library_for("ja", settings_service.SettingsService())
+    assert reader.chips.new_words == reader.numbers.new_words

@@ -787,7 +787,7 @@ class _SentenceWords:
 
 
 def _ready_first_pass(cards, notes, rank_of, journey_of, order, language, settings, library=None, known=None,
-                      learning=None, tagger=None, round_of=None):
+                      learning=None, tagger=None, block=()):
     """The unlocking word first (Junban_Backlog_Spec §17, the user 2026-09-24; always since the mining model, Kyou-MO —
     no switch): a card placed with the list whose OWN sentence holds a word from the list that comes AFTER it is not
     i+1 when it comes up.
@@ -810,8 +810,8 @@ def _ready_first_pass(cards, notes, rank_of, journey_of, order, language, settin
     is read as the list reads it (`_learning`; `library`: what the last Generate counted; `known`: a job's known
     sets; `learning` / `tagger`: the run's own reading, `_SentenceWords`).
 
-    `round_of` (PRESTUDY-ORDER: {rank: its pre-studied round}): the order read here is the one Anki gets, the
-    pre-studied block first. A word the list has earlier, whose card is in no round or a later one, no longer comes
+    `block` (PRESTUDY-ORDER: the ranks of the pre-studied words): the order read here is the one Anki gets, the
+    pre-studied block first. A word the list has earlier, whose card is not in the block, no longer comes
     before a block's card by itself, so it is brought like any other. A word with no card counts as before, by the list.
 
     Returns `{"pulled", "kept", "helps"}` —
@@ -822,8 +822,7 @@ def _ready_first_pass(cards, notes, rank_of, journey_of, order, language, settin
 
     def place(key):
         sort = journey_sort(order, journey_of.get(key), rank_of[key])
-        n = (round_of or {}).get(rank_of[key]) if key in card_of else None
-        return sort if n is None else block_sort(n, sort)
+        return block_sort(sort) if key in card_of and rank_of[key] in block else sort
 
     def span_of(card):
         from modules.junban import connect
@@ -1184,27 +1183,25 @@ def _asked_first(language, cards):
                                                key=lambda card: (place[card["note"]], card["card_id"]))]
 
 
-def prestudied_rounds(language):
-    """PRESTUDY-ORDER: the words of each pre-studied episode, the first marked first -> [frozenset of words, …]: the
-    words the learner has gone through there (`Store.prestudy_rows`; one new in its list since, not looked at yet, is
-    not pre-studied). An episode marked by its end card and one marked by a press count alike: the store can't tell a
-    round read to its end from an end card landed on. Marks made while Surasura was closed arrive in the order made (the
-    page's queue), each with a later stamp (`library_store._now`), so the rounds keep it. Un-marked: its round is gone. [] without a store, or when it can't be read just now (as before the
-    block; the next run reads it again)."""
+def prestudied_words(language):
+    """PRESTUDY-ORDER: the words of the pre-studied episodes -> frozenset: the words the learner has gone through there
+    (`Store.prestudy_rows`; one new in an episode's list since, not looked at yet, is not pre-studied). An episode marked
+    by its end card and one marked by a press count alike, and so does when it was marked: the study list orders them.
+    Un-marked: its words are out again. Empty without a store, or when it can't be read just now (as before the block;
+    the next run reads it again)."""
     from modules.junban import pins
     try:
         store = pins._open_store(language)
         if store is None:
-            return []
+            return frozenset()
         with store, store._reading():
             marks = store.prestudied_marks()
             rows = store.prestudy_rows(list(marks)) if marks else {}
     except Exception:
         import logging
         logging.getLogger("surasura-cli").info("Junban: the pre-studied episodes weren't read this run", exc_info=True)
-        return []
-    return [frozenset(word for word, _reading in rows[item][0] if word)
-            for item in sorted(marks, key=lambda item: (marks[item], item)) if item in rows]
+        return frozenset()
+    return frozenset(word for seen, _waiting in rows.values() for word, _reading in seen if word)
 
 
 def _journey_pending(language, csv_path=None):
@@ -2206,17 +2203,16 @@ def _plan_scope(settings, decks, url, job=None, unattended=False, front=None, ou
         # order moves — then the mined source, and no count for the store, as `show_tags` labels nothing then)
         files = show_tags.file_items(language, current=getattr(job, "rows", None) is not None)
         weave = pin_feed.side_groups(language, cards, detail["notes"], side=side, files=files)
-    # PRESTUDY-ORDER: the pre-studied rounds, by list row — and by word, for one the list has no row for any more
-    round_of, off_round = {}, {}
-    for n, words in enumerate(prestudied_rounds(language) if preview else ()):
-        for word in map(match.normalize_word, words):
-            if word in rank_of:
-                round_of.setdefault(rank_of[word], n)
-            else:
-                off_round.setdefault(word, n)
+    # PRESTUDY-ORDER: the pre-studied words, by list row — and by word, for one the list has no row for any more
+    block, off_block = set(), set()
+    for word in map(match.normalize_word, prestudied_words(language) if preview else ()):
+        if word in rank_of:
+            block.add(rank_of[word])
+        else:
+            off_block.add(word)
 
-    def in_round(rank, sort):
-        return block_sort(round_of[rank], sort) if rank in round_of else sort
+    def in_its_block(rank, sort):
+        return block_sort(sort) if rank in block else sort
     suggestions = {}
     # The known words, read once for both passes below (KYOU-MO-HOLD: the unlocking word's read them again) — and
     # kept, with each card's answer, until their files change: a job's, and a run with none (KNOWN-AGREE: the preview
@@ -2246,7 +2242,7 @@ def _plan_scope(settings, decks, url, job=None, unattended=False, front=None, ou
                 continue
             key = found["found"].key
             rank = rank_of[key]
-            card["suggestion"] = (key, rank, in_round(rank, journey_sort(order, index.journey_of.get(key), rank)),
+            card["suggestion"] = (key, rank, in_its_block(rank, journey_sort(order, index.journey_of.get(key), rank)),
                                   f"list #{rank + 1:,}{MATCHED_BY_YOU}")
             entry = suggestions.setdefault(card["word"], {
                 "word": card["word"], "key": key, "rank": rank, "reading": found["found"].reading,
@@ -2254,23 +2250,21 @@ def _plan_scope(settings, decks, url, job=None, unattended=False, front=None, ou
                 "excerpt": found["excerpt"], "answer": found["answer"], "card_ids": []})
             entry["card_ids"].append(card["card_id"])
     # PRESTUDY-ORDER: a pre-studied word's card takes its place in the block — one you know already stays last. A card
-    # Surasura made for a word that has left the list since (it would go to the back) ends its round.
+    # Surasura made for a word that has left the list since (it would go to the back) ends the block.
     prestudied = set()
-    for card in cards if round_of or off_round else ():
+    for card in cards if block or off_block else ():
         if card.get("tier") == "known":
             continue
         key = card.get("key")
         if key:
-            if rank_of[key] not in round_of:
+            if rank_of[key] not in block:
                 continue
-            card["sort"] = in_round(rank_of[key], card.get("sort") or (rank_of[key],))
+            card["sort"] = block_sort(card.get("sort") or (rank_of[key],))
         elif card.get("tier") in ("back", "library", "phrase") and card["card_id"] in made_ids:
-            n = min((off_round[word] for word in (card["word"], match.normalize_word(made.get(card.get("note")) or ""))
-                     if word in off_round), default=None)
-            if n is None:
+            if off_block.isdisjoint((card["word"], match.normalize_word(made.get(card.get("note")) or ""))):
                 continue
             card.update(tier="library" if card["tier"] == "back" else card["tier"],
-                        sort=block_sort(n, card.get("sort") or (float("inf"),)))
+                        sort=block_sort(card.get("sort") or (float("inf"),)))
         else:
             continue
         card["why"] = PRESTUDIED_WHY + (f" · {card['why']}" if key and card.get("why") else "")
@@ -2281,7 +2275,7 @@ def _plan_scope(settings, decks, url, job=None, unattended=False, front=None, ou
     ready_first = (_ready_first_pass(cards, detail["notes"], rank_of, index.journey_of, order, language,
                                      settings, counted, known_memo[0] if known_memo else None, learning=learning,
                                      tagger=getattr(getattr(tokenize, "__self__", None), "tagger", None),
-                                     round_of=round_of)
+                                     block=block)
                    if first_applies(settings, language) else None)
     # HC-N54: the cards you mined yourself since Connect's first go ahead of every other, in the order you mined them.
     yours = (connect.mark_yours(cards, detail["notes"], connect.first_connect_note(url), connect.own_tag(settings))
@@ -2298,7 +2292,7 @@ def _plan_scope(settings, decks, url, job=None, unattended=False, front=None, ou
     # as unmatched — the same pass, so the run writes the order the preview showed (I5).
     excluded = _excluded(settings)
     number = _numbering(language, decks, job, front)
-    # A press chooses the sentence: it goes first only outside the pre-studied rounds (PRESTUDY-ORDER narrows D3)
+    # A press chooses the sentence: it goes first only outside the pre-studied block (PRESTUDY-ORDER narrows D3)
     asked = [i for i in _asked_first(language, cards) if i not in prestudied or i in outs] if preview else None
     writes, stats = plan(cards, rank_of, exclude=excluded, number=number, pins=pins, out=set(outs), weave=weave,
                          width=pin_feed.SIDE_WIDTH if weave else None,     # Kyou-B: two titles at a time

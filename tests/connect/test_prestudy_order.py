@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""PRESTUDY-ORDER (3.0.30): the cards of pre-studied episodes come first, round by round, whatever was pressed.
+"""PRESTUDY-ORDER (3.0.30): the cards of pre-studied episodes come first, in the study list's order, whatever was pressed.
 
 What went wrong: a learner pre-studied four chapters in one evening and pressed a sentence for some of the words. Every
 word got its card within a minute, but the pressed ones jumped the whole queue (`swap.asked_first`), and Anki's daily
@@ -10,11 +10,12 @@ So these tests walk the whole way, Japanese and Chinese: the page's own routes m
 (`episode/prestudied`, `episode/seen`), *Add now* asks through the door, Connect's look makes the card, Junban's run
 writes Anki's order, and a day's limit smaller than one round is studied off the front, day after day:
 
-- the rounds come in the order they were pre-studied (never the list's: here the later-listed one was first), each
-  round's words in the list's order, pressed or not, and only then the words of episodes never pre-studied;
-- a round half studied when the next one is marked is finished first;
-- a press in an episode not marked yet still goes first, and takes its place in the round once the mark comes;
-- un-marking an episode takes its round out again.
+- the pre-studied words come in the list's order, pressed or not, whichever episode was marked first (here the
+  later-listed one was), and only then the words of episodes never pre-studied. Ordered by the marks, a show marked
+  weeks ago but far down the list kept the list's first words waiting behind all of its cards;
+- an episode marked while another is half studied takes its list place too;
+- a press in an episode not marked yet still goes first, and takes its list place once the mark comes;
+- un-marking an episode takes its words out again.
 
 The library store, the ledger and the door are real; Anki is the Junban suite's fake collection.
 """
@@ -137,9 +138,9 @@ def _press_and_make(ledger, lang, item, fake, word, line, anki):
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
-def test_two_rounds_pre_studied_come_day_by_day_in_their_order_pressed_or_not(ledger, lang):  # noqa: F811
-    """The laptop's evening: two rounds, one word of each pressed, a limit of three. Every word of the first round is
-    shown before any of the second, the pressed ones in their places, the never pre-studied episode last."""
+def test_pre_studied_episodes_come_day_by_day_in_the_lists_order_whichever_was_marked_first(ledger, lang):  # noqa: F811
+    """The laptop's evening: two rounds, one word of each pressed, a limit of three. The episode marked last stands
+    first on the list, so its words come first; the pressed ones in their places, the never pre-studied episode last."""
     case, second, _never = _library(lang)
     fake, anki = _deck(lang), Anki()
     for word, line in PRESSED[lang]:
@@ -148,23 +149,23 @@ def test_two_rounds_pre_studied_come_day_by_day_in_their_order_pressed_or_not(le
     _prestudied(lang, case, FIRST[lang])
     _prestudied(lang, second, SECOND[lang])
 
-    whole = _words(FIRST[lang]) + _words(SECOND[lang]) + _words(NEVER[lang])
+    whole = _words(SECOND[lang]) + _words(FIRST[lang]) + _words(NEVER[lang])
     days = [_a_day(fake, lang) for _ in range(4)]
     assert days == [whole[0:3], whole[3:6], whole[6:9], whole[9:]]
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
-def test_a_round_left_unfinished_is_finished_before_the_next_one_starts(ledger, lang):  # noqa: F811
-    """Day one is studied before the second round exists. Its pressed word doesn't pass the first round's last one."""
+def test_an_episode_marked_later_but_earlier_on_the_list_goes_ahead_of_what_is_left(ledger, lang):  # noqa: F811
+    """Day one is studied before the second mark exists. Then the list decides, and the pressed word keeps its place."""
     case, second, _never = _library(lang)
     fake, anki = _deck(lang), Anki()
     _prestudied(lang, case, FIRST[lang])
-    first = _words(FIRST[lang])
+    first, second_words = _words(FIRST[lang]), _words(SECOND[lang])
     assert _a_day(fake, lang) == first[:3]
     word, line = PRESSED[lang][1]
     _press_and_make(ledger, lang, case, fake, word, line, anki)
     _prestudied(lang, second, SECOND[lang])
-    assert _a_day(fake, lang) == first[3:] + _words(SECOND[lang])[:2]
+    assert _a_day(fake, lang) + _a_day(fake, lang) == second_words + first[3:] + _words(NEVER[lang])[:1]
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
@@ -180,7 +181,7 @@ def test_a_press_goes_first_until_its_round_is_marked_then_joins_it(ledger, lang
     before = [word] + _words(FIRST[lang]) + rest
     assert _reordered(fake, lang) == before
     _prestudied(lang, second, SECOND[lang])
-    assert _reordered(fake, lang) == _words(FIRST[lang]) + _words(SECOND[lang]) + _words(NEVER[lang])
+    assert _reordered(fake, lang) == _words(SECOND[lang]) + _words(FIRST[lang]) + _words(NEVER[lang])
     prestudied.door_route({"id": second, "on": False, "why": "press", "lang": lang})
     assert _reordered(fake, lang) == before
 

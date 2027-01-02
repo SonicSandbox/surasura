@@ -89,15 +89,16 @@ TIERS["back"] = 4.5
 # Kyou-AF (journey v3 D3): an asked card's reason in the preview, ahead of the one its tier gives (Tidy's words, `tidy.ASKED`)
 ASKED_WHY = "you asked for it"
 # PRESTUDY-ORDER (3.0.30, PROVISIONAL): the cards of pre-studied episodes stand ahead of every other placed with the
-# list — the rounds in the order they were pre-studied, the study list's order inside a round. The block is the card's
-# own `sort` (`block_sort`), so the unlocking word's pass, the plan and a click in the preview all read one order.
+# list, in the study list's order (never the marks': a show marked first but far down the list kept the list's first
+# words waiting behind all its cards). The block is the card's own `sort` (`block_sort`), so the unlocking word's
+# pass, the plan and a click in the preview all read one order.
 PRESTUDIED_WHY = "pre-studied"
 _BLOCK = float("-inf")
 
 
-def block_sort(round_, natural):
-    """The place of a card in pre-studied round `round_` (0 the first), `natural` its place on the study list."""
-    return (_BLOCK, round_) + tuple(natural)
+def block_sort(natural):
+    """The place of a card in the pre-studied block, `natural` its place on the study list."""
+    return (_BLOCK,) + tuple(natural)
 
 
 def in_block(sort):
@@ -107,7 +108,7 @@ def in_block(sort):
 
 def list_place(sort):
     """`sort` as the study list alone places it (`block_sort` undone)."""
-    return tuple(sort[2:]) if in_block(sort) else sort
+    return tuple(sort[1:]) if in_block(sort) else sort
 
 
 def _exact_int(value):

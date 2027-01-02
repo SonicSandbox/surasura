@@ -184,3 +184,64 @@ def test_the_end_card_says_how_many_of_its_cards_are_left_to_study_and_when_thos
         e.evaluate("window.__J.go(0, 0), window.__J.markWord('known'), true")
         assert said({w[0]: 1, b: 3}, [], {"limit": 25, "ahead": 2}) == "★ 2 cards made 1 left to study · in about 3 days"
         assert not e.errors()
+
+
+HIDE = """Object.defineProperty(document, "visibilityState", { get: () => "hidden", configurable: true }), true"""
+SHOW = """delete document.visibilityState, document.dispatchEvent(new Event("visibilitychange")), true"""
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_tab_left_while_its_cards_are_made_asks_nothing_and_is_right_when_come_back_to(tmp_path, language):
+    # why: he leaves the end card for another window while its cards are made: a page no one sees asks nothing, and the
+    # count he comes back to is now's, never the one he left
+    rows, plan, w = _setup(language)
+    path = str(tmp_path / f"journey-{language}.html")
+    jr.write_page(jr.build(language, rows, facts=_facts(), plan=plan, pitch=_NoPitch(), stamp="1765300000000"),
+                  journey_template(), path)
+    with Edge() as e:
+        assert e.open("file:///" + path.replace("\\", "/"))
+        e.evaluate("localStorage.clear(), sessionStorage.clear()")
+        e.evaluate(FAKE + "; window.__pre = true; window.__J.go(0, 2), true")
+        e.evaluate("window.__J.hello(), true")
+        assert e.open_wait(f"{BOX} && {BOX}.innerText.includes('2 waiting')")
+        e.evaluate(HIDE)
+        e.evaluate("window.__made = true")
+        asks = e.evaluate("window.__asks")
+        e.evaluate("new Promise((r) => setTimeout(() => r(true), 5500))")      # past its next ask (EC_SOON, 4 s)
+        assert e.evaluate("window.__asks") == asks, "asked while nobody looks"
+        assert e.evaluate("window.__J.EC.get(0).next") == 8000, "each ask later than the one before"
+        e.evaluate("window.__J.EC.get(0).at -= 60000, true")                   # (a minute away)
+        e.evaluate(SHOW)
+        assert e.open_wait(f"{BOX}.innerText.includes('1 card made')", 8)
+        assert "1 waiting" in e.evaluate(f"{BOX}.innerText")
+        asks = e.evaluate("window.__asks")
+        e.evaluate("window.__J.go(0, 1), window.__J.EC.get(0).at -= 60000, true")      # off the end card: nothing asked there
+        e.evaluate(SHOW)
+        e.evaluate("new Promise((r) => setTimeout(() => r(true), 800))")
+        assert e.evaluate("window.__asks") == asks and not e.errors()
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_count_of_an_episode_not_in_line_yet_becomes_its_cards_by_itself(tmp_path, language):
+    # why: reaching the end card marks it, Connect queues it seconds later. The first answer is "not in line yet"; its cards
+    # came and the card went on saying 0 made. Made, the line says how many are left to study, and nothing more is asked
+    rows, plan, w = _setup(language)
+    path = str(tmp_path / f"journey-{language}.html")
+    jr.write_page(jr.build(language, rows, facts=_facts(), plan=plan, pitch=_NoPitch(), stamp="1765300000000"),
+                  journey_template(), path)
+    with Edge() as e:
+        assert e.open("file:///" + path.replace("\\", "/"))
+        e.evaluate("localStorage.clear(), sessionStorage.clear()")
+        e.evaluate(FAKE.replace('if (route !== "episode/cards")', 'if (route === "episode/cards") { window.__asks++; return { ok: true, '
+                   'queue: null, other: {}, left: {}, waits: [], again: [], off: false, ...window.__answer }; }\n  if (route !== "episode/cards")'))
+        e.evaluate('window.__answer = { cards: {}, learned: null, wait: "not in line for its cards yet", coming: true, open: true }, '
+                   "window.__J.go(0, 2), true")
+        e.evaluate("window.__J.hello(), true")
+        assert e.open_wait(f"{BOX} && {BOX}.innerText.includes('2 waiting')") and "0 cards made" in e.evaluate(SAID)
+        made = json.dumps({"cards": {w[0]: None, w[1]: None}, "learned": [w[0]], "wait": "x", "coming": False, "open": False})
+        e.evaluate(f"window.__answer = {made}, true")
+        assert e.open_wait(f"{BOX}.innerText.includes('2 cards made')", 12)
+        assert e.evaluate(SAID) == "★ 2 cards made 1 left to study" and "waiting" not in e.evaluate(f"{BOX}.innerText")
+        asks = e.evaluate("window.__asks")
+        e.evaluate("new Promise((r) => setTimeout(() => r(true), 5000))")      # past EC_SOON
+        assert e.evaluate("window.__asks") == asks and not e.errors()

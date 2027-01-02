@@ -641,7 +641,7 @@ def episode_cards(body, app):
               by itself (`_still_to_come`); the rest of `left` stays without one
       wait    why any other word has none yet: the episode's own wait (`feed`, what its row in the window says)
       coming  those words wait for a card (in line, or paused), not left without one
-      open    its cards are still to come: the page asks again
+      open    its cards are still to come (not in line yet too, or not known for a moment): the page asks again
       off     *Cards made for you* is off: nothing waits"""
     from app import door
     lang, item, words = body.get("lang"), body.get("id"), body.get("words")
@@ -658,6 +658,7 @@ def episode_cards(body, app):
         made = {w: [n for n in notes if isinstance(n, int)] for w, notes in store.made(item).items()}
         name = os.path.basename(row.get("rel_path") or "")
         rows = level.left_rows(lang, (item,), store, lambda _lang: (None, {(w, "") for w in words}, {name: words}))
+        out = _cards_wait(lang, item, row, store)
     finally:
         store.close()
     made = {w: notes for w, notes in made.items() if notes}
@@ -666,7 +667,6 @@ def episode_cards(body, app):
     days, queue = _new_days(lang, {w: notes for w, notes in made.items() if w not in (known or ())})
     days.update(dict.fromkeys(learned or ()))   # (no day either: a page drawn before reads a day only beside `queue`)
     left = {r["word"]: r["why"] for r in rows if not r["carded"]}
-    out = _cards_wait(lang, item, row)
     waits, again = _still_to_come(left, row)
     return {"cards": days, "learned": learned, "queue": queue, **out, "left": left, "waits": waits, "again": again,
             "other": {r["word"]: r["why"] for r in rows if r["carded"]}}
@@ -706,21 +706,23 @@ def _new_days(lang, made):
     return days, queue
 
 
-def _cards_wait(lang, item, row):
+def _cards_wait(lang, item, row, store):
     """{"wait", "coming", "open", "off"} of `episode_cards`: why its words with no card and no reason of their own have
     none, in the words its row in the window has (`feed`), and whether their cards are still to come."""
     def said(wait, coming, still=False, off=False):
         return {"wait": wait, "coming": coming, "open": still, "off": off}
     from app import settings_manager
-    from app.connect import feed as feeds, runner
+    from app.connect import feed as feeds, level, runner
     feed = feeds.Provider(lang, settings_manager.load_settings).feed()
     if not feed.on or feed.line == feeds.UNREADABLE:
-        return said(feed.line, True, off=feed.line == feeds.OFF_CONNECT)
+        return said(feed.line, True, feed.on, off=feed.line == feeds.OFF_CONNECT)
     got = feed.items.get(item)
     if got is None or got.kind in (feeds.NOTHING, feeds.WAITS):
         if row.get("mined_at") or got is not None:
+            if settings_manager.prestudied_only(settings_manager.load_settings()) and level.mark_waits(store, lang, row):
+                return said(feeds.NEXT_LOOK, True, True)    # mined before, marked now: its new words' cards come
             return said(CARDS_REST, False)
-        return said(CARDS_NOT_IN_LINE, True)
+        return said(CARDS_NOT_IN_LINE, True, True)
     if got.tip == runner.NOT_PRESTUDIED and row.get("prestudied_at"):
         return said(feeds.NEXT_LOOK, True, True)    # marked a moment ago: Connect hasn't looked since
     still = got.kind not in (feeds.FAILED, feeds.SKIPPED)

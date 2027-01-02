@@ -261,6 +261,8 @@ LEVEL_DROPPED = "a level job from before 3.0.18: Connect now tops up a mined epi
 FRONT = -1
 OFF_LIST = 10 ** 9
 YOURS, PINNED = "yours", "pinned"       # a counted card that isn't an episode's: yours first, a pinned show's first
+# VIDEO-SEASON (PROVISIONAL): a best sentence's job whose video isn't here, its words moved to lines that can be made
+REHOMED = "Its video isn't on this computer: its words' cards come from other episodes."
 LEVEL_NO_VIDEO = "Its video isn't on this computer: its new words' cards wait for it."
 # Alpha 4 M1 (Sonic 2026-10-27: "I honestly don't want to ever have to open anki miner. Ever."): until Anki Miner reads
 # books (`anki_miner.mines`: round 2's Z-9), a book's or a text's job — Connect's own, an ask, a gap's — is set
@@ -2223,7 +2225,10 @@ def _pick(steps, ledger, lang, job, record=True):
         # laptop round 8 #49 (LF4-1 ⭐ A): a level raise never asks for a video — an episode already mined whose video
         # is gone waits quietly (its own reason: never *Needs you*'s *No video*), and goes on at a start that finds the
         # video again (review A8: its new words aren't lost); your ask on it asks for the video as any (A1)
-        raise Wait(heard or LEVEL_NO_VIDEO, look=False)
+        if not _rehome(steps, ledger, lang, job):
+            raise Wait(heard or LEVEL_NO_VIDEO, look=False)
+        ledger.set_state(jid, "skipped", reason=REHOMED, skipped={"mining": REHOMED})
+        raise _Finished("skipped")
     if book is None and video is None and heard:
         raise Wait(heard, look=False)               # parked as *No video* is: looked at again at the next start
     if book is None and video is None:
@@ -2432,6 +2437,43 @@ class _VideosOnce:
 
     def __getattr__(self, name):
         return getattr(self._steps, name)
+
+
+def _rehome(steps, ledger, lang, job):
+    """VIDEO-SEASON: a best sentence's job (`level.BEST`: Surasura chose this episode's line, nobody asked) whose video
+    isn't here -> True when every word of it went to its best line that can be made now, each a job of its own on that
+    episode, in one write (`tidy.requeue`'s way). False, nothing moved: another level job, no such line for a word, an
+    open job in the way, or any failure — it waits quietly as before, and is asked again at the next start."""
+    from app.connect import level, sentences
+    keys = [tuple(k) for k in job.get("words") or ()]
+    if job.get("source") != level.BEST or not keys or ledger.outcomes(job["id"]):   # (one that made a card stays)
+        return False
+    mines = getattr(steps, "mines", None)
+    try:
+        found = sentences.choose(lang, keys, dial=sentences.BEST, top=1, used=ledger.used_lines(lang),
+                                 reach=lambda item_id: item_id != job["item_id"]
+                                 and steps.video(lang, {"item_id": item_id}) is not None,
+                                 books=bool(mines is not None and mines(lang, "books")))
+        there = {}
+        for key in keys:
+            top = next(iter(found.get(key) or ()), None)
+            if top is None or top.item_id in (None, job["item_id"]):
+                return False
+            there.setdefault(top.item_id, []).append(key)
+        with ledger.transaction():
+            for item_id, its in sorted(there.items()):
+                if ledger.queue_level(lang, item_id, its, source=level.BEST, store_id=job.get("store_id")) is None:
+                    raise _InTheWay()
+    except _InTheWay:
+        return False
+    except Exception as e:
+        log.info("Connect: job %s: its words' other lines not read (%s)", job["id"], e)
+        return False
+    return True
+
+
+class _InTheWay(Exception):
+    """`_rehome`: an episode whose own open job can't take the word now — the whole move is undone."""
 
 
 def _best(steps, ledger, lang, job, words, here):

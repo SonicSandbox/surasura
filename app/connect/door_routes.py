@@ -61,6 +61,7 @@ NO_LINE = "Surasura can't make a card from that line (it has no time in its file
 GONE = "Surasura can't find that line in its file now: the journey may be older than your library."
 BUSY = "Surasura's library is busy just now: press again in a moment."
 SAME = "That's the line your card already has: pick another one."
+OWN = "「{}」 has its card already, with this sentence."            # … to *Add now* (made since the page's list; PROVISIONAL)
 KNOWN = "「{}」 is known now: no card is made."
 IGNORED = "「{}」 is on your Ignore list: no card is made."
 NOT_READ = "Surasura couldn't read that."
@@ -326,6 +327,7 @@ def _asked(lang, word, line_id, picked, journey, page_line=None, at=None):
     from app import anki_sync, door
     from app.connect import ledger as ledger_mod, sentences, swap
     from app.services import journey_door
+    own = SAME if journey else OWN.format(word)     # (the page knew of no card: it says the word has one)
     try:
         with ledger_mod.Ledger() as ledger:
             swap.ensure(ledger)
@@ -335,7 +337,7 @@ def _asked(lang, word, line_id, picked, journey, page_line=None, at=None):
             if open_ is None and at is not None and at == swap.pressed_at(ledger, lang, word):
                 raise door.RouteError(TWICE.format(word), journey_door.STALE)
             if open_ is not None:
-                _not_its_own(swap, sentences, ledger, open_["old_note"], picked[1])
+                _not_its_own(swap, sentences, ledger, open_["old_note"], picked[1], own)
                 got = swap.move_ask(ledger, lang, word, line_id, line, page_line, at,
                                     swap.BY_JOURNEY if journey else swap.BY_ADD_NOW)
                 if got is not None:         # (None: over since the look: a press as any)
@@ -347,7 +349,7 @@ def _asked(lang, word, line_id, picked, journey, page_line=None, at=None):
             swapped = not journey and old_note is not None
             if swapped:
                 journey = True                  # *Add now* on a word with Connect's card: the press is ⇄ (`card_route`)
-            _not_its_own(swap, sentences, ledger, old_note, picked[1])
+            _not_its_own(swap, sentences, ledger, old_note, picked[1], own)
             got = swap.make_card(lang, word, old_note=old_note, line_id=line_id, ledger=ledger,
                                  by=swap.BY_JOURNEY if journey else swap.BY_ADD_NOW, line=line,
                                  page_line=page_line, open_ask=True, at=at)
@@ -358,13 +360,13 @@ def _asked(lang, word, line_id, picked, journey, page_line=None, at=None):
         raise door.RouteError(NOT_SAVED.format(e), "refused")
 
 
-def _not_its_own(swap, sentences, ledger, old_note, text):
-    """Refuses the line the word's card already has (SAME)."""
+def _not_its_own(swap, sentences, ledger, old_note, text, say=SAME):
+    """Refuses the line the word's card already has, in the words `say` (SAME, or OWN to *Add now*)."""
     from app import door
     lines = swap._old_lines(ledger, {"old_note": old_note}) if old_note is not None else None
     lines = swap._line_now(ledger, old_note, lines)     # (a line the card left is the learner's to pick again)
     if lines and sentences.same_line(text, lines):
-        raise door.RouteError(SAME, "refused")
+        raise door.RouteError(say, "refused")
 
 
 def _book_line(steps, lang, item, text):

@@ -156,12 +156,27 @@ def test_add_now_on_a_word_connect_has_a_card_for_is_a_swap_of_that_card(ledger,
     assert again["already"] and again["id"] == got["id"], "a second press answers the open ask"
 
 
-def test_add_now_on_a_word_connect_has_a_card_for_still_refuses_the_old_cards_own_line(ledger):
-    lang, (word, old, _other) = "ja", CASES["ja"]
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_add_now_on_a_word_connect_has_a_card_for_still_refuses_the_old_cards_own_line(ledger, lang):
+    # (LINE-TAKEN-SAYS: its card came since the page's list — the page shows none, so the answer says there is one)
+    word, old, _other = CASES[lang]
     item = _library(lang)
     _connects_card(ledger, lang, item)
     e = _refused("card/make", lang, word, _line(lang, item, old)[0])
-    assert e.message == door_routes.SAME and _asks(ledger) == []
+    assert e.message == door_routes.OWN.format(word) and _asks(ledger) == []
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_add_now_on_a_line_another_words_card_has_is_asked_as_any(ledger, lang):
+    # the line is that card's, not this word's: nothing here says that this word has a card
+    word, old, _other = CASES[lang]
+    item = _library(lang)
+    job = ledger.queue(lang, item, "user", None, store_id="s1")
+    ledger.end_batch(job, 1, "done", [{"word": "砂時計" if lang == "ja" else "沙漏", "reading": "", "outcome": "made",
+                                       "note_id": 901, "sentence": old}], deck=MINING)
+    ledger.set_state(job, "done")
+    got = _press("card/make", lang, word, _line(lang, item, old)[0])
+    assert got["asked"] and not got["swapped"] and [r["old_note"] for r in _asks(ledger)] == [None]
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])

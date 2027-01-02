@@ -67,6 +67,7 @@ from app.services import phase as phase_service
 from app.services import standing as standing_service
 from app.services import window_idle
 from app.qt import covers as qcovers                      # --- W3.2 Q6: the titles' own pictures
+from app.qt import first_covers
 
 TABS = ("current", "finished", "stats", "needs", "settings")
 STATE_FILE = "window_state.json"
@@ -116,6 +117,7 @@ REFRESH_CAP_S = 120.0                 # round 8 row 45: Refresh's press at most 
 # closed and the duties stopped, and for each of the ported 順 windows' own threads (`junban-*`): a worker still running
 # Python as the process ends can crash it (row 6's find).
 QUIT_WORKERS_MS = 3000
+COVERS_SETTLE_MS = 2000               # START-COVERS: the first screen's pictures are kept this long after the last change
 QUIT_THREAD_JOIN_S = 2.0
 
 
@@ -2329,7 +2331,13 @@ class ShellWindow(QMainWindow):
             qcovers.use_library(self.language, getattr(getattr(services.library, "opener", None), "data_dir", None),
                                 services.writer, self, self.moves)
             qcovers.follow(services.library, self.language, services.writer)     # Hon a7: what arrives from now on
+            qcovers.notifier().ready.connect(self._covers_moved)
         # --- end W3.2 Q6
+        # START-COVERS: the first screen's pictures kept for the next start, once they have settled
+        self._covers_settle = QTimer(self)
+        self._covers_settle.setSingleShot(True)
+        self._covers_settle.setInterval(COVERS_SETTLE_MS)
+        self._covers_settle.timeout.connect(self._keep_first_covers)
         # --- W3.2 L3: online covers — Q7's fetcher made with the library (`cover_fetcher`), asked for what shows
         self._fetcher = None
         self.cover_fetcher()
@@ -2591,12 +2599,29 @@ class ShellWindow(QMainWindow):
         star = getattr(self, "star_ask", None)      # Surasura's star ask: once, when your own cards first land
         if star is not None:
             star.view_shown(view, self.services.library)
+        self._covers_moved()
         if not getattr(view, "loading", False) and not self.services.boot.is_set():
             self._boot_after_idle()                 # Haya-LD: Current's list from disk drawn: booted at the next idle
         elif getattr(view, "cached", False) and not self._open_said:
             self._cache_shown = True                # UPDATE-START: the first screen's cache shown: the window is open
             if self._framed:
                 self._say_open()
+
+    def _covers_moved(self, _work=None):
+        if not self._covers_settle.isActive():              # (views that keep coming never put it off)
+            self._covers_settle.start()
+
+    def _keep_first_covers(self):
+        """The pictures a start from here would show first, kept (`first_covers.keep`): Current's top rows, Goal's and
+        New arrivals' small ones."""
+        page = self.page_widgets.get("current")
+        view = getattr(page, "view_model", None)
+        if self.services.library is None or view is None or view.loading or view.language != self.language:
+            return
+        works = page.list.first_works()
+        for refs in (getattr(view.goal, "cover_refs", ()), getattr(self.arrivals_inset, "refs", ())):
+            works += [tuple(ref)[0] for ref in refs if ref]
+        first_covers.keep(self.language, works, self.devicePixelRatioF() or 1.0)
 
     def _show_dock(self, view):
         """The Goal dock takes the reader's `view.goal`, repainted only when it changed; shown while there is a Goal and
@@ -2885,6 +2910,7 @@ class ShellWindow(QMainWindow):
         qcovers.use_library(self.language, getattr(getattr(reader, "opener", None), "data_dir", None), writer, self,
                             self.moves)
         qcovers.follow(reader, self.language, writer)                   # Hon a7: what arrives from now on
+        first_covers.read(self.language)
         if self._fetcher_for(reader, writer) is None and self._fetcher is not None:
             self._fetcher.stop(timeout=0)           # (no writer: nothing to record with, so no fetcher)
             if qcovers.fetcher() is self._fetcher:
@@ -5671,6 +5697,7 @@ class ShellWindow(QMainWindow):
         thread). -> the scan's thread, or None (no library or no writer)."""
         library, writer = self.services.library, self.services.writer
         if library is None or writer is None:
+            qcovers.recheck()                                 # (no scan to end in it: the kept pictures' files)
             return None
         listen = {k: v for k, v in (("progress", progress), ("then", then)) if v is not None}
         return qcovers.start_scan(getattr(library, "opener", None), self.language, writer, **listen)
@@ -5896,6 +5923,9 @@ class ShellWindow(QMainWindow):
             self._best = None
             held[1].close()
         qcovers.stop_scan()                               # --- W3.2 Q6: the disk scan stops between titles
+        if self._covers_settle.isActive():                # START-COVERS: changed just now: kept before the quit
+            self._covers_settle.stop()
+            self._keep_first_covers()
         if getattr(self, "_fetcher", None) is not None:  # --- W3.2 L3: the online covers stop (between requests)
             self._fetcher.stop(timeout=0)
             if qcovers.fetcher() is self._fetcher:
@@ -5983,6 +6013,7 @@ def open_window(app, services, state_file=None):
     icon = path_utils.get_icon_path()
     if os.path.exists(icon):
         app.setWindowIcon(QIcon(icon))
+    first_covers.read(language)                 # START-COVERS: before the window's making, so its rows find them
     hud.mark("look")
     window = ShellWindow(services, state_file=state_file)
     hud.mark("window")

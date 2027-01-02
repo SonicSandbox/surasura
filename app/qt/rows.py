@@ -4786,6 +4786,17 @@ class RowsView(QListView):
             self._touch.pop(key, None)
 
     # --- W3.2 Q6
+    def first_works(self):
+        """The works of the rows a start shows before any scroll, none open (the least tall fill the screen), in order."""
+        works, room = [], self.viewport().height()
+        for kind, payload, _lines in self.model().entries:
+            if room <= 0:
+                break
+            if kind in (HERO, ROW):
+                works.append(payload.work_id)
+                room -= self.delegate._line_h()
+        return works
+
     def _cover_ready(self, work_id):
         """A title's picture landed: only the rows showing that title are painted again (S19)."""
         self.delegate.drop_work(work_id)

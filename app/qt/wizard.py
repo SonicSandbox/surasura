@@ -4482,7 +4482,10 @@ class SetupWizard(QWidget):
             widget.raise_()
             widget.setFocus(Qt.FocusReason.OtherFocusReason)
         if old is not None and old is not widget and not sip.isdeleted(old):
-            old.hide()
+            held = self.focusWidget()
+            if widget is None and held is not None and (held is old or old.isAncestorOf(held)):
+                self.setFocus(Qt.FocusReason.OtherFocusReason)     # the keyboard to setup itself, whose Enter is *Next*:
+            old.hide()                                    # a hide gave it to *Finish later*, where Enter does nothing
             qpress.let_go(old)                            # (a sort screen hears its own DeferredDelete: Qt-C2)
         QApplication.postEvent(self, QEvent(QEvent.Type.LayoutRequest))   # the window's room asked again (`_Cover`)
 

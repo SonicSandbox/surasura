@@ -193,6 +193,7 @@ def world(qapp, tmp_path):
 @pytest.mark.parametrize("changes, text, look, enabled, bar, log", [
     (dict(state=G.IDLE), strings.GENERATE, "idle", True, False, False),
     (dict(state=G.CURRENT), strings.GENERATE_CURRENT, "current", True, False, False),
+    (dict(state=G.CURRENT, message=G.SAME), strings.GENERATE_SAME, "current", True, False, False),     # SAYS-SO
     (dict(state=G.STALE), strings.GENERATE, "stale", True, False, False),
     (dict(state=G.QUEUED, message="Waiting for another Generate to finish"), strings.GENERATE_QUEUED, "busy", True,
      False, False),

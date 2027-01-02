@@ -37,7 +37,7 @@ def generate_look(state, by_itself=False):
     out of date list is a calm *soon*, never the glow that asks for a press (the press still runs it now)."""
     s = state.state
     if s == gen.CURRENT:
-        return strings.GENERATE_CURRENT, strings.GENERATE_CURRENT_TIP, "current", True, None
+        return strings.GENERATE_SAME if state.message else strings.GENERATE_CURRENT, strings.GENERATE_CURRENT_TIP, "current", True, None
     if s == gen.STALE:
         if by_itself:
             return strings.GENERATE_SOON, strings.GENERATE_SOON_TIP, "idle", True, None

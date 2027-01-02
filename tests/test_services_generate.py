@@ -240,6 +240,40 @@ def test_a_run_past_writing_your_list_finishes_and_the_journey_is_current():
     assert controller.state().state == G.CURRENT
 
 
+@pytest.mark.parametrize("quiet, skipped, drawn, said", [(False, "nothing changed", None, G.SAME),
+                                                         (True, "nothing changed", None, None),
+                                                         (False, "nothing changed", True, None),
+                                                         (False, "report only", None, None), (False, None, None, None)])
+def test_only_your_own_run_with_nothing_to_do_says_nothing_changed(quiet, skipped, drawn, said):
+    """SAYS-SO: the press answered — never an automatic run's, nor one that drew the journey again."""
+    controller = GenerateController(JobRegistry(), settle=0)
+    holder, launcher = _scripted(controller, h.root())
+    controller.request("ja", argv=FLAGGED, launcher=launcher, **({"quiet": True} if quiet else {}))
+    assert h.until(lambda: "run" in holder, seconds=10)
+    record = {"type": "result", "contract": 1, "ok": True, "ran": skipped is None}
+    record.update({k: v for k, v in (("skipped", skipped), ("drawn", drawn)) if v is not None})
+    holder["run"].feed(json.dumps(record) + "\n")
+    holder["run"].ended(0)
+    assert (controller.state().state, controller.state().message) == (G.CURRENT, said)
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_second_press_says_nothing_changed_and_one_that_draws_the_journey_again_doesnt(lang):
+    # why: the child's own word for it (`skipped`) is said of a run that redrew the journey too: that one changed something
+    h.seed_library(lang)
+    controller = GenerateController(JobRegistry(), settle=0)
+
+    def press(**more):
+        controller.request(lang, settings=dict(_settings(lang), **more))
+        assert _settled(controller)
+        return controller.state().state, controller.state().message
+    assert press() == (G.CURRENT, None)
+    assert press() == (G.CURRENT, G.SAME)
+    os.remove(os.path.join(h.root(), "results", "reading_list_static.html"))
+    assert press() == (G.CURRENT, None), "the journey was drawn again"
+    assert press() == (G.CURRENT, G.SAME)
+
+
 def test_a_run_past_its_cancel_point_is_waited_for_when_the_window_closes():
     """E20 ("Generate is cancelled cleanly (the last good journey kept)"): before *Writing your list* closing the window
     cancels the run; from there it can't stop, so its job quits with `wait`, as an Anki write — said as soon as the

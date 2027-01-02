@@ -66,7 +66,7 @@ from collections import Counter
 from itertools import chain
 from operator import itemgetter
 
-from app import lock_times
+from app import __version__ as APP_VERSION, lock_times
 
 # Bump when the on-disk SHAPE changes — or when the tokenizer would now produce DIFFERENT sentences
 # for the same file, since the cached blobs would otherwise keep serving the old split. A mismatched
@@ -1136,16 +1136,18 @@ class Walk:
         """(classes, key numbers) of `ids`, a file's type ids — a type met first here decided now; None when an id names
         no token (a damaged vocabulary: the caller reads the file as tokens)."""
         np = self.np
-        own = ids >= _RUN
-        if own.any():
-            cls, kid = np.empty(len(ids), np.uint8), np.empty(len(ids), np.int32)
-            for part, of in ((~own, self._store_states), (own, self._own_states)):
-                got = of(ids[part])
-                if got is None:
-                    return None
-                cls[part], kid[part] = got
-            return cls, kid
-        return self._store_states(ids)
+        own = np.flatnonzero(ids >= _RUN)
+        if not len(own):
+            return self._store_states(ids)
+        if len(own) == len(ids):
+            return self._own_states(ids)
+        # (the few of the run's own read as some other token of the file's, then put right: no copy of all the rest)
+        rest = ids.copy()
+        rest[own] = ids.min()
+        got = self._store_states(rest)
+        if got is not None:
+            got[0][own], got[1][own] = self._own_states(ids[own])
+        return got
 
     def _store_states(self, ids):
         np = self.np
@@ -1366,6 +1368,15 @@ HOLDING_SIEVED_AT = 120            # paths `Store.holding` looks at before it as
                                    # whole store's sieves cost about what 500 files' counts do at 20,000)
 
 
+def _heaviest(lines, weights):
+    """{line: the highest of its weights} of two arrays side by side."""
+    out = {}
+    for line, w in zip(lines.tolist(), weights.tolist()):
+        if w > out.get(line, 0):
+            out[line] = w
+    return out
+
+
 class Store:
     _evidence = _EVIDENCE       # the name tables' evidence, as this store's columns can say it (`open_reader`)
 
@@ -1381,6 +1392,7 @@ class Store:
         self.songs_out = None       # are the songs out of the counts: a run's answer (True / False); None reads Settings
         self._songs_read = None     # (the store state read at, meta songs_counted parsed, the share): `_songs_share`
         self._songs_state_now = None    # the state a run's `keep_song_counts` kept its shares under (no settings read again)
+        self.marked = None          # some words' tokens, as a run's walk met them (`walk_core.MarkedTokens`)
         self._types = {}            # type id -> (lemma, reading, surface, orth): the vocabulary rows read so far
 
     def close(self):
@@ -1777,6 +1789,49 @@ class Store:
         if not row:
             return []
         return _read_texts(row[0]) if row[0] else None
+
+    def types_weighed(self, weights):
+        """The vocabulary's weights by type id, an array: a token's whose lemma `weights` ({lemma: weight}) names, else
+        0 — what `line_weights` reads a file's lines by."""
+        out, lemmas = _np().zeros((self.conn.execute("SELECT MAX(id) FROM types").fetchone()[0] or 0) + 1), list(weights)
+        for at in range(0, len(lemmas), 500):
+            batch = lemmas[at:at + 500]
+            for number, lemma in self.conn.execute(
+                    f"SELECT id, lemma FROM types WHERE lemma IN ({','.join('?' * len(batch))})", batch):
+                out[number] = weights[lemma]
+        return out
+
+    def line_weights(self, path, weights, by_type):
+        """{sentence number: the highest of `weights` among its tokens' lemmas} of `path`'s sentences holding one, as
+        `file_tokens` gives them (the name tables applied), read from the type ids alone: no text and no token made.
+        `by_type`: `types_weighed(weights)`. None when the file isn't indexed or its row can't be read."""
+        np, own = _np(), []
+        marked = self.marked            # (the walk of this run read the file: these words' tokens kept as they went by)
+        held = marked.lines.get(path) if marked is not None and marked.lemmas.issuperset(weights) else None
+        if held is not None:
+            lines, ids = held
+            weight = by_type.take(ids, mode="clip")
+            past = np.flatnonzero(ids >= len(by_type))
+            if len(past):
+                weight[past] = [weights.get(marked.own[i - _RUN][0], 0) if i >= _RUN else 0 for i in ids[past].tolist()]
+            at = np.flatnonzero(weight)
+            return _heaviest(lines[at], weight[at])
+
+        def intern(token):              # (a join's token may be in no vocabulary: weighed by its lemma)
+            own.append(weights.get(token[0], 0))
+            return _RUN + len(own) - 1
+        held = self.file_ids(path, intern, words=False)
+        if held is None:
+            return None
+        ids = np.frombuffer(held[1], np.int32) if len(held[1]) else np.zeros(0, np.int32)
+        weight = by_type.take(ids, mode="clip")
+        past = np.flatnonzero(ids >= len(by_type))
+        if len(past):
+            weight[past] = [own[i - _RUN] if i >= _RUN else 0 for i in ids[past].tolist()]
+        at = np.flatnonzero(weight)
+        if not len(at):
+            return {}
+        return _heaviest(np.searchsorted(np.frombuffer(held[0], np.int32), at, side="right") - 1, weight[at])
 
     def some_texts(self, asked):
         """{path: sentence numbers} -> {path: {number: text}} — `file_texts`' texts of those sentences alone (sliced
@@ -2266,9 +2321,11 @@ class Store:
         reconcile changed something. `build_signature`: the tokenizer identity the files were just
         read with (reconcile's), for `_names_adjust`'s per-file memory."""
         from app import analyzer, names
-        row = cur.execute("SELECT value FROM meta WHERE key='names_tables'").fetchone()
+        kept = dict(cur.execute("SELECT key, value FROM meta WHERE key IN ('names_tables', 'names_words', "
+                                "'names_settled')").fetchall())
+        text = kept.get("names_tables")
         try:
-            previous = json.loads(row[0]) if row else None
+            previous = json.loads(text) if text else None
         except Exception:
             previous = None
         # In the table's own order (rowid, as a scan reads it): the tables and the adjustments sum the files in it. The
@@ -2276,25 +2333,53 @@ class Store:
         # is); the adjustment to the running totals from the counted files alone, as the totals hold them.
         rows = cur.execute(f"SELECT path, mtime, size, names, counted FROM files WHERE names IS NOT NULL AND "
                            f"{_EVIDENCE} ORDER BY rowid").fetchall()
-        records = [_decode_counts(row[3]) for row in rows]
+        counted = [i for i, row in enumerate(rows) if row[4] == 1]
+        # The same candidates and the same last tables give the same tables and names again (a file finished, a mark
+        # moved: only what counts changed) — they stand as they are; the dictionaries they are checked against, a second
+        # of a Chinese run, are not read (GENERATE-5X). `names_settled`: what they were made of when that was so.
+        def made_of(tables_text):
+            seen = hashlib.sha256()
+            for part in (self.language, tables_text, build_signature, analyzer.ENGINE_REVISION, SCHEMA_VERSION,
+                         analyzer.SANITIZE_JA, APP_VERSION,
+                         cur.execute("SELECT count(*), max(rowid) FROM types").fetchone()):
+                seen.update(repr(part).encode("utf-8"))
+            for _path, _mtime, _size, blob, _counted in rows:
+                seen.update(b"%d:" % len(blob))
+                seen.update(blob)
+            return seen.hexdigest()
+        if previous is not None and "names_words" in kept and kept.get("names_settled") == made_of(text):
+            adjust = self._names_adjust(cur, previous, [rows[i][:4] for i in counted],
+                                        [_decode_counts(rows[i][3]) for i in counted], build_signature)
+            self._keep_meta(cur, "names_adjust", json.dumps(adjust, ensure_ascii=False))
+            self._names = None
+            return
+        records, unsettled = [_decode_counts(row[3]) for row in rows], []
         if self.language == "zh":
             # Chinese (app/names.py § Chinese): the show's names and terms; the names Ignore names hides are read off
             # the vocabulary (one pass, set lookups), never off the table's joins.
-            tables = names.zh_tables(records, previous)
+            tables = names.zh_tables(records, previous, unsettled)
             words = names.zh_name_words([row[0] for row in cur.execute("SELECT DISTINCT lemma FROM types")], tables)
         else:
             tables = names.compute_tables(records, previous, analyzer._sanitize_term)
             words = None
-        counted = [i for i, row in enumerate(rows) if row[4] == 1]
         adjust = self._names_adjust(cur, tables, [rows[i][:4] for i in counted], [records[i] for i in counted],
                                     build_signature)
         if words is None:
             words = names.name_words(records, tables, analyzer._sanitize_term)
-        for key, value in (("names_tables", tables), ("names_adjust", adjust), ("names_words", words)):
-            value = json.dumps(value, ensure_ascii=False)
-            cur.execute("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=?",
-                        (key, value, value))
+        made = json.dumps(tables, ensure_ascii=False)
+        for key, value in (("names_tables", made), ("names_adjust", json.dumps(adjust, ensure_ascii=False)),
+                           ("names_words", json.dumps(words, ensure_ascii=False)),
+                           # (settled: made again from the same candidates and these tables, they come out the same.
+                           # A spelling stays by being in the last tables, so each one of these stays; only a Chinese
+                           # one held for that alone and then left to a longer one moves the next: `zh_tables`)
+                           ("names_settled", made_of(made) if made == text or not unsettled else "")):
+            self._keep_meta(cur, key, value)
         self._names = None
+
+    @staticmethod
+    def _keep_meta(cur, key, value):
+        cur.execute("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=?",
+                    (key, value, value))
 
     def _names_adjust(self, cur, tables, files, records, build_signature=None):
         """What the name tables change in the running totals, for each way the three switches can be set. The

@@ -416,8 +416,16 @@ def _check_progressive_lines(case, monkeypatch, seen):
     root = os.environ["SURASURA_TEST_ROOT"]
     cases.build(root, case)
     run = _spy_run(monkeypatch)
+    # (the caches are the walk's a word at a time; the walk on arrays keeps none, and writes the same lines)
+    from app import walk_core
     _run_in_process(root, case)
+    on_arrays = load_plan(os.path.join(root, "results", analyzer.PLAN_FILE))["per_file"]
+    with monkeypatch.context() as off:
+        off.setattr(walk_core, "ON", False)
+        off.setenv("SURASURA_FORCE_RUN", "1")
+        _run_in_process(root, case)
     plan = load_plan(os.path.join(root, "results", analyzer.PLAN_FILE))
+    assert plan["per_file"] == on_arrays
     keys = [tuple(k[:2]) for k in plan["keys"]]
     index = {key: k for k, key in enumerate(keys)}
     lemmas = {key[0] for key, k in zip(keys, plan["keys"]) if not k[2]}

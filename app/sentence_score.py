@@ -229,7 +229,10 @@ def cost(columns, moment, low, high, r=None, kept=None):
     mine = placed[row]
 
     # Other new words: a co-word that is not the word itself (`_cost_free`) and not known above it
-    words = np.bincount(line_x[~(moment["known_at"][cow_x] < mine[line_x])], minlength=n)
+    at, place = moment["known_at"], mine
+    if all(not len(a) or -2 ** 31 <= int(a.min()) and int(a.max()) < 2 ** 31 for a in (at, place)):
+        at, place = at.astype(np.int32), place.astype(np.int32)
+    words = np.bincount(line_x[~(at[cow_x] < place[line_x])], minlength=n)
     # New set phrases: a phrase row that is not the word's own and not taught above it
     crowd, crowd_line = free["crowd"], free["crowd_line"]
     new_phrase = free["not_own_phrase"] & ~(placed_now[crowd] < mine[crowd_line])
@@ -288,11 +291,13 @@ def _cost_free(columns, moment, low, high, r, kept):
     lines = np.arange(n, dtype=np.int64)
     cow = columns["cow"].astype(np.int64, copy=False)
     ncow = columns["ncow"].astype(np.int64, copy=False)
-    cow_line = np.repeat(lines, ncow)
-    other = np.flatnonzero(moment["own"][cow] != row[cow_line])      # (a co-word that is its line's own word: never)
-    narrow = np.int32 if n < 2 ** 31 and (not len(cow) or int(cow.max()) < 2 ** 31) else np.int64
-    cow_x, line_x = cow[other].astype(narrow), cow_line[other].astype(narrow)
-    del cow_line, other
+    own = moment["own"]
+    # (32 bits a value from the start where they fit: millions of co-words, and this is the run's peak of memory)
+    narrow = np.int32 if n < 2 ** 31 and all(not len(a) or int(a.max()) < 2 ** 31 for a in (cow, own, row)) else np.int64
+    cow_x, line_x = cow.astype(narrow), np.repeat(lines.astype(narrow), ncow)
+    other = own.astype(narrow)[cow_x] != row.astype(narrow)[line_x]  # (a co-word that is its line's own word: never)
+    cow_x, line_x = cow_x[other], line_x[other]
+    del other
     cow_at = np.zeros(n + 1, np.int64)
     np.cumsum(ncow, out=cow_at[1:])
     crowd = columns["crowd"].astype(np.int64, copy=False)
@@ -734,6 +739,22 @@ def _ranked(total, number, tie, src, a, b, within=None, first=_RANK_FIRST):
         yield from (at[by] + a).tolist()
 
 
+_ORDER_ALL = 400_000        # lines `_ranked_all` puts in order at once, at most: past it, a row at a time costs less
+
+
+def _ranked_all(total, number, tie, src, row, can):
+    """The same order for every row at once: {row: its lines that `can` be chosen, as `_ranked` yields them} — or None
+    with too many lines to be worth it."""
+    import numpy as np
+    cand = np.flatnonzero(can & np.isfinite(total))
+    if len(cand) > _ORDER_ALL:
+        return None
+    of = row[cand]
+    cand = cand[np.lexsort((number[cand], tie[src[cand]], np.round(total[cand], _RANK_DIGITS), of))]
+    lines = cand.tolist()
+    return {k: lines[a:b] for k, (a, b) in _spans(row[cand]).items()}
+
+
 def choose(language, keys, *, n=1, moment, length, never=None, order=None, only=None, heard_first=False,
            clean_only=False, shown=None, whole=False, table=None, memo=None, store=None):
     """The best `n` sentences of each list row asked, at `moment` -> {(lemma, reading): [Line, …]}, best first ([] for
@@ -813,7 +834,8 @@ def _choose(tab, language, keys, n, moment, length, never, order, only, heard_fi
 
     tokens = [lent]             # (the caller's store, left open; else one of its own, opened at the first text, closed)
     # (a file's text, its check and its stamp: the same for every ask of one pick)
-    read, there, stamps, part = (shared.setdefault(name, {}) for name in ("read", "there", "stamps", "part"))
+    read, there, stamps, part, weighed = (shared.setdefault(name, {}) for name in ("read", "there", "stamps", "part",
+                                                                                   "weighed"))
 
     def store():
         if tokens[0] is None:
@@ -919,7 +941,23 @@ def _choose(tab, language, keys, n, moment, length, never, order, only, heard_fi
 
     def young_in(src, number):
         """The youngest word the line holds that is no row of the list, read from the token store: a word known before
-        the Generate is no co-word of the table (a row's young weight is the cost's, by its place)."""
+        the Generate is no co-word of the table (a row's young weight is the cost's, by its place). Read from the
+        file's type ids (`Store.line_weights`: no text, no token made); where they can't be, from its tokens (`held`)."""
+        at = files[src][1]
+        lines = weighed.get(at, _LATER)
+        if lines is _LATER:
+            lines, cache = None, store()
+            if at not in read and getattr(cache, "line_weights", None) is not None:
+                try:
+                    if None not in weighed:         # (no file's path: the words that are no row, and their type ids)
+                        words = {lemma: weight for lemma, weight in young_of.items() if lemma not in by_lemma}
+                        weighed[None] = words, cache.types_weighed(words)
+                    lines = cache.line_weights(at, *weighed[None])
+                except Exception:
+                    lines = None
+            weighed[at] = lines
+        if lines is not None:
+            return lines.get(number, 0.0)
         weights = held(src)[1]
         return weights[number] if weights is not None and 0 <= number < len(weights) else 0.0
 
@@ -956,6 +994,28 @@ def _choose(tab, language, keys, n, moment, length, never, order, only, heard_fi
         # (an ask inside some files — the mined episode's own — ranks only their lines: the walk skipped the rest)
         within = None if inside is None else np.array(sorted(s for s in srcs if files[s][1] in inside), np.int64)
 
+        # (*Only i+1* passes over every line with another new word: left out before anything is put in order)
+        can = ~(words > 0) if clean_only else np.ones(len(total), bool)
+        if within is not None:
+            can &= np.isin(src_a, within)
+        youngest = r.young * max(young_of.values(), default=0.0)
+        # (the same rows asked again in another order — *Only i+1*'s rounds: a row whose every line costs what it did is
+        # answered as it was, and only the others' lines are put in order and walked)
+        same, answered = {}, None
+        if kept is not None and clean_only and not never_rows:
+            was, asks = shared.get("answered"), (n, tuple(length), heard_first)
+            now = (total, others, words, co_young, line_code)
+            if was is not None and was[0] is columns and was[1] is shown and was[2] == (asks, inside):
+                moved = np.zeros(len(total), bool)
+                for a, b in zip(was[3], now):
+                    moved |= a != b
+                moved = np.unique(columns["row"][moved])
+                gone = set(moved.tolist())
+                same = {k: lines for k, lines in was[4].items() if k not in gone}
+                can &= np.isin(columns["row"], moved) | ~np.isin(columns["row"], list(same))
+            answered = shared["answered"] = (columns, shown, (asks, inside), now, {})
+        ranked = _ranked_all(total, num_a, tie, src_a, columns["row"], can) if len(asked) > 1 else None
+
         def walk(k, lazy):
             """Row `k`'s lines -> (the best `n`, the lines it took before their text was read: [`_Later`]). `lazy`:
             a line whose text isn't known yet is taken as one that has a text — with no line barred by its text, a
@@ -975,9 +1035,9 @@ def _choose(tab, language, keys, n, moment, length, never, order, only, heard_fi
             # most, so once a line's cost less that floor is above the nth best read so far, neither it nor any line
             # after it can be among the n returned — its file is not read for it; the answer is the same. One tie's
             # width more: a line after it, equal to 9 decimals, may be a hair cheaper before the rounding)
-            floor = r.young * max(young_of.values()) if young_of and 0 < n < YOUNG_LINES and not heard_ask else None
+            floor = youngest if young_of and 0 < n < YOUNG_LINES and not heard_ask else None
             enough = max(n, YOUNG_LINES if young_of else 0)
-            for i in _ranked(total, num_a, tie, src_a, a, b, within):
+            for i in _ranked(total, num_a, tie, src_a, a, b, within) if ranked is None else ranked.get(k, ()):
                 if len(taken) >= enough and (not heard_ask or heard_one):
                     break
                 if (floor is not None and len(taken) >= n
@@ -1026,10 +1086,12 @@ def _choose(tab, language, keys, n, moment, length, never, order, only, heard_fi
                     ordered = [first] + [line for line in ordered if line is not first]
             return ordered[:n], later
 
-        lazy = not young_of
         waiting = {}
         for key, k in asked.items():
-            out[key], later = walk(k, lazy)
+            if k in same:
+                out[key] = list(same[k])
+                continue
+            out[key], later = walk(k, True)
             if later:
                 waiting[key] = (k, later)
         if waiting:
@@ -1044,6 +1106,8 @@ def _choose(tab, language, keys, n, moment, length, never, order, only, heard_fi
                 else:
                     out[key] = [line._replace(text=peek(*line.text)) if type(line.text) is _Later else line
                                 for line in out[key]]
+        if answered is not None:
+            answered[4].update((k, out[key]) for key, k in asked.items())
     finally:
         if tokens[0] and tokens[0] is not lent:      # (`held` below is the text reader)
             try:

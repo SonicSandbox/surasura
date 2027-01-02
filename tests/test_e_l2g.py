@@ -272,24 +272,48 @@ def counted_some(self, asked):
     n["texts"] += len(asked)
     return some(self, asked)
 token_index.Store.some_texts = counted_some
+weights = token_index.Store.line_weights
 tab = sentence_table.open_table(os.path.join(results, sentence_table.TABLE_FILE), language=language)
 _lo, _hi, low, high = sentence_corpus.length_range(settings_manager.load_settings())
-moment = sentence_score.Moment(young={keys[1][0]: 1.0}, root=get_data_path(language))
-got = sentence_score.choose(language, keys[:5], n=3, length=(low, high), moment=moment, table=tab)
-print(json.dumps({"n": n, "rows": sum(1 for v in got.values() if v)}))
+# young words that are no row of the list: only the token store says which lines hold them (a row's are the table's)
+rows, st = {k[0] for k in tab.head["keys"]}, token_index.open_reader(language)
+young, found = {}, {}
+for path in [r[0] for r in st.conn.execute("SELECT path FROM files")]:
+    for _text, line in tokens(st, path):
+        for t in line:
+            if t[0] not in rows:
+                found[t[0]] = found.get(t[0], 0) + 1
+for i, lemma in enumerate(sorted(found, key=lambda w: (-found[w], w))[:12]):
+    young[lemma] = 1.0 - i / 20
+n.update(tokens=0, texts=0, weighed=0, lines=0)
+def pick(read):
+    token_index.Store.line_weights = read
+    moment = sentence_score.Moment(young=young, root=get_data_path(language))
+    return sentence_score.choose(language, keys, n=3, length=(low, high), moment=moment, table=tab)
+def counted_weights(self, *asked):
+    got = weights(self, *asked)
+    n["weighed"] += 1
+    n["lines"] += len(got)
+    return got
+got = pick(counted_weights)
+read = dict(n)
+by_tokens = pick(lambda self, *asked: None)         # (in doubt: the file's tokens, as every pick read before)
+print(json.dumps({"n": read, "rows": sum(1 for v in got.values() if v), "tokens": n["tokens"] - read["tokens"],
+                  "same": got == by_tokens}))
 """
 
 
-def test_a_pick_that_weighs_a_young_word_still_reads_each_files_tokens(gen):
-    # why: E-L2G — `file_texts` stands in for a file's tokens only when no young word is weighed: a young word is found
-    # in a line's tokens (Connect's pick weighs a card's young co-words), so with one weighed every file the walk reads
-    # decodes its tokens, and none is read as text alone
+def test_a_pick_that_weighs_a_young_word_finds_it_in_each_files_tokens(gen):
+    # why: E-L2G — a young word that is no row of the list is found in a line's tokens (Connect's pick weighs a card's
+    # young co-words). They are read as type ids (`Store.line_weights`, GENERATE-5X), no token made: the same lines, in
+    # the same order at the same cost, as when every file's tokens are decoded for it
     language, root = gen
     results = os.path.join(root, "results")
     keys = json.dumps([list(k) for k in _columns(results)], ensure_ascii=False)
     got = _child(root, _YOUNG_READER, language, results, keys)
-    assert got["rows"] > 0 and got["n"]["tokens"] > 0, got
-    assert got["n"]["texts"] == 0, f"a pick weighing a young word read {got['n']['texts']} files' texts alone"
+    assert got["rows"] > 0 and got["n"]["weighed"] > 0 and got["n"]["lines"] > 0 and got["tokens"] > 0, got
+    assert got["same"], "the type ids and the tokens weigh a line's young words differently"
+    assert got["n"]["tokens"] == 0, f"{got['n']['tokens']} files' tokens decoded to weigh a young word"
 
 
 _ALL_TEXTS = r"""
@@ -510,8 +534,9 @@ def test_a_reader_asked_again_after_it_kept_its_lines_keeps_the_new_ones(gen, tm
 # the child's exit how many passes ran and how many `files` were built for them.
 _PASSES = r"""
 import atexit, json, os, sys
-from app import plan_rules
+from app import plan_rules, walk_core
 _pass, _files = plan_rules.progressive_pass, []
+_rounds = walk_core.FilesRead.rounds
 
 
 def _counted(files, *args, **kwargs):
@@ -524,7 +549,12 @@ def _said():
         json.dump({"passes": len(_files), "built": len({id(files) for files in _files})}, f)
 
 
-plan_rules.progressive_pass = _counted
+def _counted_rounds(self, *args):           # (the pass on the walk's arrays: a `FilesRead` is every file read once)
+    _files.append(self)
+    return _rounds(self, *args)
+
+
+plan_rules.progressive_pass, walk_core.FilesRead.rounds = _counted, _counted_rounds
 if os.path.basename(sys.orig_argv[1]) == "analyzer.py":  # (the analyzer's main only: the store's helper it starts, a
     atexit.register(_said)                              # child with its env, loads this too and would write last)
 """

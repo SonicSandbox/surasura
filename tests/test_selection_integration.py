@@ -625,8 +625,9 @@ def test_every_files_counts_share_each_words_one_key(samples_env, monkeypatch):
     the key lives changes. (Since the walk on ids, a file's counts are made by the token store's walk: one key a word
     for the run, `Walk.keys`.)"""
     from collections import Counter
-    from app import token_index
+    from app import token_index, walk_core
 
+    monkeypatch.setattr(walk_core, "ON", False)     # (the walk on arrays makes no Counter a file: numbers alone)
     made = []
 
     class Recorded(Counter):

@@ -155,7 +155,8 @@ def test_a_store_whose_last_table_kept_counted_files_alone_reads_the_finished_on
 # The finished walk counted in the child: PhraseSet.find calls and each walked file's mask (WalkFile.sentences).
 _COUNT_HOOK = r"""
 import atexit, json, os
-from app import phrases as _ph, token_index as _ti
+from app import phrases as _ph, token_index as _ti, walk_core as _core
+_core.ON = bool(os.environ.get("DSA_PHRASE_CORE"))     # the walk a word at a time, whose reads are counted, or the core's
 _c = {"find": 0, "masked": 0}
 _find, _sentences = _ph.PhraseSet.find, _ti.WalkFile.sentences
 
@@ -187,8 +188,8 @@ def _child_counts(base):
 
 
 def _generate_twice(tmp_path, root, language):
-    """Generate (min-freq 1) as it ships, then as before (a finished file's kept matches hidden: searched sentence by
-    sentence) — ([the two runs' lists], [their counts]). The first Generate indexes the child's own token store, its
+    """Generate (min-freq 1) by the walk a word at a time, then as before (a finished file's kept matches hidden:
+    searched sentence by sentence), then as it ships (`walk_core`) — ([the three runs' lists], [their counts]). The first Generate indexes the child's own token store, its
     finished files' phrases found then: neither listed nor counted."""
     from tests.plan_file_cases import REPO, child_env
     from tests.test_generate_missing_item import COMPARED
@@ -196,11 +197,13 @@ def _generate_twice(tmp_path, root, language):
     hook.mkdir()
     (hook / "sitecustomize.py").write_text(_COUNT_HOOK, encoding="utf-8")
     lists, counts = [], []
-    for search in (None, False, True):
+    for search in (None, False, True, "core"):
         env = child_env(root)
         env.update(SURASURA_FORCE_RUN="1", DSA_PHRASE_COUNT=str(tmp_path / "count"),
                    PYTHONPATH=str(hook) + os.pathsep + env["PYTHONPATH"])
-        if search:
+        if search == "core":
+            env["DSA_PHRASE_CORE"] = "1"
+        elif search:
             env["DSA_PHRASE_SEARCH"] = "1"
         p = subprocess.run([sys.executable, os.path.join(REPO, "app", "analyzer.py"), f"--language={language}",
                             "--static", "--no-open", "--min-freq", "1"], cwd=REPO, env=env, capture_output=True,
@@ -243,7 +246,8 @@ def test_generate_searches_no_finished_sentence_for_set_phrases_and_walks_its_ma
     lists, counts = _generate_twice(tmp_path, root, language)
     assert len(lists[0]["priority_learning_list.csv"].splitlines()) > 5, "some words listed"
     assert lists[0] == lists[1], "the kept matches list what a search lists"
-    shipped, searched = counts
+    assert lists[2] == lists[0] and counts[2]["find"] == 0, f"nor does the walk on arrays search one: {counts[2]}"
+    shipped, searched = counts[:2]
     assert shipped["find"] == 0, f"no sentence searched for set phrases at Generate: {shipped}"
     assert shipped["masked"] >= len(show), f"each finished file walked on its mask: {shipped}"
     if language == "ja":
@@ -273,8 +277,8 @@ def test_a_finished_sentence_whose_only_unknown_is_a_listed_set_phrase_is_still_
     with open(os.path.join(root, "User Files", "ja", "KnownWord.json"), "w", encoding="utf-8") as f:
         json.dump({"words": [{"dictForm": w, "knownStatus": "KNOWN"} for w in sorted(words)]}, f, ensure_ascii=False)
     lists, counts = _generate_twice(tmp_path, root, "ja")
-    shipped, searched = lists
-    assert shipped == searched, "the kept matches list what a search lists"
+    shipped, searched, on_arrays = lists
+    assert shipped == searched == on_arrays, "the kept matches list what a search lists"
     assert "先生の説明、やっと腑に落ちた。" in shipped["priority_learning_list.csv"].decode("utf-8"), (
         "the finished line, all its words known, is its set phrase's example")
     assert counts[0]["find"] == 0, counts

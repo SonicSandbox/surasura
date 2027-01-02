@@ -1009,7 +1009,11 @@ def test_a_mark_made_while_a_run_reads_is_still_one_alone_after_it(monkeypatch):
         keeper.changed("marked")
         pressed = keeper._pressed_at
         time.sleep(0.05)
-        keeper.changed("marked", again=True)                    # the look its end owes: told before, no second press
+        keeper._again = "marked"
+        keeper._look_again()                                    # the look its end owes: told before, no second press
         assert keeper._pressed_at == pressed and not keeper._follows
+        time.sleep(0.05)
+        keeper.changed("marked")                                # ... and a press after it is one
+        assert keeper._pressed_at > pressed and keeper._follows
     finally:
         keeper.close()

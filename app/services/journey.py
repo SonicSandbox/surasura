@@ -333,6 +333,7 @@ class JourneyKeeper:
         self._whole = False         # ... and one of them owes a whole Generate for sure (`WHOLE`)
         self._pressed_at = float("-inf")    # ... time.monotonic() of the newest change that is a press, not a look
         self._follows = False       # ... which came within CALM_S of the one before it
+        self._retold = False        # ... the next `changed` is the look a run's end owes: told before, no new press
         self._held = None           # ... time.monotonic() a hold began (its one log line), None while none
         self._timer = None
         self._armed = 0             # which arming the timer is: a timer already firing as it was cancelled is stale
@@ -367,12 +368,12 @@ class JourneyKeeper:
             subscribe(self._state_changed)
 
     # --- the window's calls -------------------------------------------------------------------------------------- #
-    def changed(self, reason="move", again=False):
+    def changed(self, reason="move"):
         """The order, the pins or the level moved (or an arrival was placed): the quiet time starts again. A Generate
         running or waiting its turn (any asker's) is never withdrawn for it (a7, S19): the change marks it, and once the
         last one has ended the keeper looks once (`_look_again`) — however many changes came meanwhile. Reads nothing
         but the controller's state (no settings, no battery, no journey check): the timer's thread does, and waits the
-        rest of the quiet time they ask for. `again`: a change told before, looked at after a run: no new press."""
+        rest of the quiet time they ask for."""
         with self._lock:
             if self._closed:
                 return
@@ -382,6 +383,7 @@ class JourneyKeeper:
             self._whole = self._whole or reason in WHOLE
             self._last_change = time.monotonic()
             since = self._last_change - self._pressed_at
+            again, self._retold = self._retold, False
             if not again and not is_look(reason) and since > SAME_S:
                 self._follows, self._pressed_at = since <= CALM_S, self._last_change
             if reason == "marked":
@@ -523,8 +525,9 @@ class JourneyKeeper:
         controller's state leaving a run) calls `changed` with it."""
         with self._lock:
             reason, self._again = self._again, None
+            self._retold = reason is not None
         if reason is not None:
-            self.changed(reason, again=True)
+            self.changed(reason)
 
     def _settle_now(self):
         """(`changed`, nothing in flight.) The quiet time, from the last change — a change during a run that took

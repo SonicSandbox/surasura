@@ -194,6 +194,6 @@ def test_its_undo_never_says_the_suspended_card_is_back_in_reviews(monkeypatch, 
     monkeypatch.setattr(swap, "act_undo", lambda *a: {})
     told = []
     me = SimpleNamespace(language="ja", read_settings=dict, refresh=lambda: None, _say=told.append, _stays=told.append,
-                         _press=lambda name, entry, work, then, busy: then(work()))
+                         _press_undo=lambda name, entry, work, then: then(work()))
     host._do_undo_swap(me, SimpleNamespace(data={"id": 1, "word": CASES["ja"][0], "why": why}), None)
     assert len(told) == 1 and says in told[0]

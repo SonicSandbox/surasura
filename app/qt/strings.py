@@ -34,6 +34,8 @@ FINISHED_HELP_TIP = ("<b>A record of what you've worked through.</b> Your list i
                      "<br>• Click: its help card")
 FINISHED_EMPTY = ("Nothing finished yet", "What you finish is kept here: a record, and a source of sentences")
 # --- W3.2 Q4: Finished's actions (app/qt/finished.py): Put back, ⋯, *What if I added it back?*, the importer -------- #
+FIN_GREW = "{then} → {now} % known"                  # FIN-WALL (PROVISIONAL): when it came in, when it was finished
+FIN_KNOWN = "{pct} % known"
 FIN_PUT_BACK = "Put back"
 FIN_PUT_BACK_TIP = ("Put back: to the top of Current, its cards back in your order\n"
                     "• Click to put it back (Undo takes it back to Finished)")

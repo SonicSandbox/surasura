@@ -1,0 +1,689 @@
+"""The wall (FIN-WALL): Finished's titles as their covers side by side, a title opening in place.
+
+`Wall` is the rows' list (`rows.RowsView`: its model, picks, presses' marks, ⋯, tooltips, dropped files) with another
+geometry: `visualRect` and `indexAt` answer a cover's place. The model's entries are Finished's as before; a month has no
+place of its own (its name shows beside the scroll bar while it moves).
+
+- **Fast by how it draws:** covers are opaque pictures of whole device pixels (`covers.Tiles`), copied as they are under
+  an unscaled painter; every place lies on a whole device pixel (`rows.whole_step`). A cover not read yet is an empty
+  place, never a stand-in drawn to be thrown away; a title with no picture gets its two-colour cover a few a frame.
+- **Loading:** what is in sight is read first, from the eye outward; then the rows a scroll comes to. `motion.Usher`
+  lights it in, only while something is really loading.
+- **A title opens in place** (`_Panel`, one clock): the rows part, its cover goes to the panel's left. At rest nothing runs.
+"""
+import math
+
+from PyQt6.QtCore import QModelIndex, QPoint, QPointF, QRect, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPen, QTransform
+from PyQt6.QtWidgets import QAbstractItemView
+
+from app import theme
+from app.qt import covers, motion, rows, stones, strings, style
+from app.services import view_rows
+
+CELL, CELL_H, GAP, TOP, PANEL_H = 106, 150, 8, 6, 268      # px at 100 %, times the text size (the approved picture's)
+AHEAD = 2                                                  # screens read ahead of a scroll
+DRAW_MS = 5                                                # a frame's room for two-colour covers
+
+
+class _Panel:
+    __slots__ = ("key", "k", "start", "to")
+
+    def __init__(self, key):
+        self.key, self.k, self.start, self.to = key, 0.0, 0.0, 1.0
+
+
+class WallDelegate(rows.RowDelegate):
+    def parts(self, entry, rect, near=None):
+        if entry[0] != rows.FINISHED:
+            return super().parts(entry, rect, near)
+        row, out = entry[1], []
+        panel = self.view.panel_rect(row.key)
+        if panel is not None:
+            g = self.view.panel_parts(row, panel)
+            out += [("put-back", g["back"], strings.FIN_PUT_BACK_TIP, None), ("more", g["more"], strings.ROWS_MORE_TIP, None)]
+            out += [("fin-ep", r, self.view.ep_tip(ep), ep) for ep, _at, r in g["eps"]]
+            out += [("open", g["cover"], None, None), ("panel", panel, None, None)]
+        back, more = self.tile_acts(rect)
+        return out + [("put-back", back, strings.FIN_PUT_BACK_TIP, None), ("more", more, strings.ROWS_MORE_TIP, None),
+                      ("open", rect, self.view.tile_tip(row), None)]
+
+    @staticmethod
+    def tile_acts(r):
+        """(*Put back*'s rect, ⋯'s) at a cover's foot."""
+        f = rows.fz()
+        side, inset = round(24 * f), round(5 * f)
+        more = QRect(r.right() + 1 - inset - side, r.bottom() + 1 - inset - side, side, side)
+        return QRect(r.left() + inset, more.top(), more.left() - 4 - r.left() - inset, side), more
+
+    def paint(self, p, option, index):
+        entry = self._entry(index)
+        if entry[0] != rows.FINISHED:
+            return super().paint(p, option, index)
+        from PyQt6.QtWidgets import QStyle
+        lit = bool(option.state & QStyle.StateFlag.State_MouseOver) or self.view.focus_visible
+        self.view.dress(p, entry[1], option.rect, 1.0 if lit else 0.0, self.view.focus_visible)
+
+
+class Wall(rows.RowsView):
+    add_requested = pyqtSignal()                    # the first empty place: *Add what you finished before…*
+    at = {}                                         # entry index -> its place (class defaults: Qt asks while it is made)
+    order, panels, months, cols, q, dpr, cw, ch, xs, step, head, ph = (), (), (), 1, 1, 1.0, CELL, CELL_H, (0,), 158, TOP, 0
+
+    def __init__(self, name, tooltips=None, parent=None):
+        super().__init__(name, tooltips, parent)
+        self.delegate = WallDelegate(self)
+        self.setItemDelegate(self.delegate)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)       # (a bar come or gone moves no cover)
+        self.ground = QColor(rows.c("bg")).rgb()
+        self.tiles = covers.Tiles(self._covers_in)
+        self.large = covers.Tiles(lambda _refs: self.viewport().update(), room_mb=8)
+        self.usher = motion.Usher(self, self.viewport().update)
+        self.ghosts, self.figures = (), {}          # Goal's covers for the empty places · `stats.finished_page`'s answer
+        self.panels = []
+        self.picked_ep = None                       # the open title's episode the ring is on (its id)
+        self.glow = {}                              # row key -> how far its hover look is in
+        self._glowing = set()
+        self._anim = None
+        self._drawn = {}                            # a title with no picture -> its two-colour cover at this size
+        self._to_draw = []
+        self._month = 0.0                           # the month's name beside the bar, how far it shows
+        self._draw_timer = QTimer(self)
+        self._draw_timer.setSingleShot(True)
+        self._draw_timer.timeout.connect(self._draw_some)
+        self.verticalScrollBar().valueChanged.connect(self._month_shows)
+
+    # --- where everything is ---------------------------------------------------------------------------------------- #
+    def doItemsLayout(self):
+        self._lay()
+        QAbstractItemView.doItemsLayout(self)
+
+    def resizeEvent(self, event):
+        QAbstractItemView.resizeEvent(self, event)
+        self._lay()
+        self.updateGeometries()
+
+    def _lay(self):
+        self.dpr = self.viewport().devicePixelRatioF() or 1.0
+        q = self.q = rows.whole_step(self.dpr)
+        f = rows.fz()
+        snap = lambda v: max(q, round(v / q) * q)
+        w, gap = self.viewport().width(), snap(GAP * f)
+        self.cols = max(2, round((w + gap) / (CELL * f + gap)))
+        self.cw = max(q, int((w - gap * (self.cols - 1)) / self.cols) // q * q)
+        self.ch = snap(self.cw * CELL_H / CELL)
+        self.xs = [round(i * (w - self.cw) / (self.cols - 1) / q) * q for i in range(self.cols)]
+        self.step, self.ph = self.ch + gap, snap(PANEL_H * f) + gap
+        self.head, self.order, self.months, month = snap(TOP), [], [], ""
+        for i, (kind, payload, _l) in enumerate(self.model().entries):
+            if kind == rows.FINISHED:
+                self.order.append(i)
+                self.months.append(month)
+            elif kind == rows.MONTH:
+                month = payload
+            elif kind == rows.EMPTY:
+                self.head = snap(self.delegate.sizeHint(None, self.model().index(i, 0)).height())
+        self.at = {i: n for n, i in enumerate(self.order)}
+        d = self.dpr
+        look = ((round(self.cw * d), round(self.ch * d)), theme.RADII["cover-tile"] * d, self.ground)
+        if look[0] != self.tiles.size:
+            self._drawn.clear()
+        self.tiles.set_look(*look)
+        big = self.ph - gap
+        self.large.set_look((round(snap(big * CELL / CELL_H) * d), round(big * d)), theme.RADII["cover-tile"] * d, self.ground)
+        keys = {self.model().entries[i][1].key for i in self.order}
+        self.panels = [x for x in self.panels if x.key in keys]
+        if self.model().open_key not in keys:
+            self.model().open_key = None
+
+    def _place_of(self, key):
+        row = self._row_of_key(key)
+        return self.at.get(row)
+
+    def _y(self, line):
+        """A line of covers' top in the whole wall, the open panels above it counted as far as they are open."""
+        y = self.head + line * self.step
+        for x in self.panels:
+            n = self._place_of(x.key)
+            if n is not None and n // self.cols < line:
+                y += self._h(x)
+        return y
+
+    def _h(self, panel):
+        return round(panel.k * self.ph / self.q) * self.q
+
+    def places(self):
+        """Every place: the titles', *Add…*'s, and Goal's faint ones to the end of its line."""
+        return (len(self.order) // self.cols + 1) * self.cols
+
+    def place_rect(self, n):
+        return QRect(self.xs[n % self.cols], self._y(n // self.cols) - self.verticalScrollBar().value(), self.cw, self.ch)
+
+    def panel_rect(self, key):
+        x = next((x for x in self.panels if x.key == key), None)
+        n = self._place_of(key)
+        if x is None or n is None:
+            return None
+        return QRect(0, self.place_rect(n).top() + self.step, self.xs[-1] + self.cw, max(0, self._h(x) - self.step + self.ch))
+
+    def visualRect(self, index):
+        entries, i = self.model().entries, index.row()
+        n = self.at.get(i) if index.isValid() else None
+        if n is not None and self.xs:
+            return self.place_rect(n)
+        if index.isValid() and i < len(entries) and entries[i][0] == rows.EMPTY:
+            return QRect(0, -self.verticalScrollBar().value(), self.viewport().width(), self.head)
+        return QRect()
+
+    def indexAt(self, pos):
+        for x in self.panels:
+            r = self.panel_rect(x.key)
+            if r is not None and r.contains(pos):
+                return self.model().index(self._row_of_key(x.key), 0)
+        n = self._place_at(pos)
+        return self.model().index(self.order[n], 0) if n is not None and n < len(self.order) else QModelIndex()
+
+    def _place_at(self, pos):
+        line = self._line_at(pos.y())
+        for k in range(self.cols):
+            if line >= 0 and self.place_rect(line * self.cols + k).contains(pos):
+                return line * self.cols + k
+        return None
+
+    def _line_at(self, y):
+        """The last line whose top is at or above `y` (the viewport's)."""
+        y += self.verticalScrollBar().value()
+        line = (y - self.head) // self.step
+        while line > 0 and self._y(line) > y:
+            line -= 1
+        return line
+
+    def updateGeometries(self):
+        bar, h = self.verticalScrollBar(), self.viewport().height()
+        last = (self.places() - 1) // self.cols
+        bar.setRange(0, max(0, math.ceil((self._y(last + 1) - h) / self.q) * self.q))
+        bar.setPageStep(h)
+        bar.setSingleStep(max(self.q, round(self.step / 3 / self.q) * self.q))
+
+    def scrollContentsBy(self, _dx, dy):
+        if self._moving():
+            self.viewport().update()
+        else:
+            self.viewport().scroll(0, dy)
+
+    def scrollTo(self, index, hint=QAbstractItemView.ScrollHint.EnsureVisible):
+        r = self.visualRect(index)
+        if r.isValid():
+            whole = self.panel_rect(self.model().entries[index.row()][1].key) if self.panels else None
+            bottom, h, bar = (whole or r).bottom() + 1, self.viewport().height(), self.verticalScrollBar()
+            if r.top() < 0 or hint == QAbstractItemView.ScrollHint.PositionAtTop:
+                bar.setValue(bar.value() + r.top() - self.head)
+            elif bottom > h:
+                bar.setValue(bar.value() + min(-(-(bottom - h) // self.q) * self.q, r.top()))
+
+    def moveCursor(self, action, _modifiers):
+        A, n, last = QAbstractItemView.CursorAction, self.at.get(self.currentIndex().row(), -1), len(self.order) - 1
+        if last < 0:
+            return QModelIndex()
+        page = max(1, self.viewport().height() // self.step) * self.cols
+        by = {A.MoveLeft: -1, A.MovePrevious: -1, A.MoveRight: 1, A.MoveNext: 1, A.MoveUp: -self.cols,
+              A.MoveDown: self.cols, A.MovePageUp: -page, A.MovePageDown: page}
+        to = 0 if action == A.MoveHome or n < 0 else last if action == A.MoveEnd else n + by.get(action, 0)
+        if to < 0:
+            to = 0 if action in (A.MoveLeft, A.MovePrevious, A.MovePageUp) else n
+        return self.model().index(self.order[min(to, last)], 0)
+
+    # what the rows' list asks of its own geometry
+    def _in_sight(self, screens=0):
+        """(first, past the last) place on screen, with `screens` more each way."""
+        h = self.viewport().height()
+        a, b = self._line_at(-screens * h), self._line_at(h + screens * h)
+        return max(0, a) * self.cols, min(self.places(), (b + 1) * self.cols)
+
+    def _on_screen(self):
+        a, b = self._in_sight()
+        return [(self.order[n], self.place_rect(n)) for n in range(a, min(b, len(self.order)))]
+
+    def _near(self):
+        a, b = self._in_sight(1)
+        return (self.order[a], self.order[min(b, len(self.order)) - 1]) if a < len(self.order) else (0, 0)
+
+    def _anchor(self):
+        on = next(((i, r) for i, r in self._on_screen() if r.bottom() > 0), None)
+        return None if on is None else (self.model().keys[on[0]], on[1].top())
+
+    def _repaint_spliced(self, _shown):
+        return False
+
+    def _warm_hovered(self):
+        pass
+
+    def _warm_one(self):
+        """At rest: the covers a scroll comes to next; hidden, the first screen's, so the page is simply there."""
+        if self.isVisible():
+            a, b = self._in_sight(AHEAD)
+            self.tiles.ask(self._refs(a, b), pressed=False)
+            if self._month:
+                motion.clock().animate(theme.MOTION["month-stays"], self._month_goes, points="linear", kind="fade", owner=self)
+
+    def _month_goes(self, k):
+        self._month = 1.0 - k
+        self.viewport().update(self._month_rect())
+
+    def _month_shows(self):
+        if not self._moving():
+            self._month = 1.0
+            self.viewport().update(QRect(self.viewport().width() - 170, 0, 170, self.viewport().height()))
+
+    def _month_rect(self):
+        bar, h = self.verticalScrollBar(), self.viewport().height()
+        y = round((h - 30) * bar.value() / max(1, bar.maximum()))
+        return QRect(self.viewport().width() - 158, y, 154, 28)
+
+    # --- the covers ------------------------------------------------------------------------------------------------- #
+    def _refs(self, a, b):
+        entries = self.model().entries
+        return [r for r in (entries[self.order[n]][1].cover for n in range(a, min(b, len(self.order)))) if r is not None]
+
+    def _covers_in(self, refs):
+        self.usher.land(refs)                       # (its frame repaints them)
+
+    def _eye(self):
+        at = self.viewport().mapFromGlobal(self.cursor().pos())
+        return at if self.viewport().rect().contains(at) else QPoint(self.viewport().width() // 4, 0)
+
+    def _ask(self, missing):
+        """(A paint found places without their picture.) Read now, nearest the eye first."""
+        eye, mid = self._eye(), QPoint(self.cw // 2, self.ch // 2)
+        near = sorted(missing, key=lambda m: (m[0].topLeft() + mid - eye).manhattanLength())
+        fresh = [ref for _r, ref in near if (ref, False) not in self.tiles.waiting]
+        if fresh:
+            self.usher.begin((eye.x(), eye.y()), math.hypot(self.viewport().width(), self.viewport().height()))
+            QTimer.singleShot(0, lambda: self.tiles.ask(fresh, pressed=True))     # (after this frame: never beside it)
+
+    def _plain(self, title):
+        """The two-colour cover of a title with no picture, or None: drawn a few a frame (`_draw_some`)."""
+        pix = self._drawn.get(title)
+        if pix is None and title not in self._to_draw:
+            self._to_draw.append(title)
+            if not self._draw_timer.isActive():
+                self._draw_timer.start(0)
+        return pix
+
+    def _draw_some(self):
+        until, done = motion.clock().now() + DRAW_MS, []
+        while self._to_draw:
+            title = self._to_draw.pop(0)
+            self._drawn[title] = rows.cover(title, self.cw, self.ch, self.dpr, large=True)
+            done.append(title)
+            if motion.clock().now() >= until:
+                break
+        if len(self._drawn) > 400:                  # (the oldest go: each is drawn again in a fraction of a frame)
+            for title in list(self._drawn)[:200]:
+                del self._drawn[title]
+        self.usher.land(done)
+        if self._to_draw:
+            self._draw_timer.start(0)
+
+    # --- the drawing ------------------------------------------------------------------------------------------------ #
+    def paintEvent(self, event):
+        self._follow_ratio()
+        p, clip, d = QPainter(self.viewport()), event.region(), self.dpr
+        p.fillRect(event.rect(), rows.c("bg"))
+        entries, n_titles = self.model().entries, len(self.order)
+        if entries and entries[0][0] == rows.EMPTY:
+            option = self.viewOptions() if hasattr(self, "viewOptions") else None
+            self._paint_empty(p, option)
+        a, b = self._in_sight()
+        missing, dressed = [], []
+        p.setWorldTransform(QTransform.fromScale(1 / d, 1 / d))      # one unit = one device pixel: covers are copied
+        opening = {x.key: x.k for x in self.panels}
+        y0, line = 0, None
+        for n in range(a, b):
+            if n // self.cols != line:
+                line = n // self.cols
+                y0 = self._y(line) - self.verticalScrollBar().value()
+            r = QRect(self.xs[n % self.cols], y0, self.cw, self.ch)
+            if not clip.intersects(r):
+                continue
+            if n >= n_titles:
+                self._paint_place(p, r, n - n_titles, d)
+                continue
+            row = entries[self.order[n]][1]
+            ref = row.cover
+            pix, name = self.tiles.get(ref) if ref is not None else None, ref
+            if pix is None:
+                if ref is not None and self.tiles.coming(ref):
+                    missing.append((r, ref))
+                else:
+                    name = row.cover_title
+                    pix = self._plain(name)
+            light = self.usher.light(name) if pix is not None else 0.0
+            if light < 1.0:
+                self._paint_slot(p, r, d)
+            if pix is not None:
+                light *= 1.0 - 0.65 * opening.get(row.key, 0.0)
+                if light < 1.0:
+                    p.setOpacity(light)
+                p.drawPixmap(QRect(round(r.x() * d), round(r.y() * d), *self.tiles.size), pix)
+                if light < 1.0:
+                    p.setOpacity(1.0)
+            if row.key in self.glow or row.key in self.picked_rows or row.studying or self.marked:
+                dressed.append((row, r))
+        p.resetTransform()
+        for row, r in dressed:
+            self.dress(p, row, r, self.glow.get(row.key, 0.0), self._focus_key() == row.key)
+        for x in self.panels:
+            self._paint_panel(p, x, clip)
+        if self._month > 0 and clip.intersects(self._month_rect()):
+            self._paint_month(p)
+        p.end()
+        if missing:
+            self._ask(missing)
+
+    def _paint_empty(self, p, _option):
+        from PyQt6.QtWidgets import QStyleOptionViewItem
+        option = QStyleOptionViewItem()
+        option.rect = self.visualRect(self.model().index(0, 0))
+        rows.RowDelegate.paint(self.delegate, p, option, self.model().index(0, 0))
+
+    def _paint_slot(self, p, r, d):
+        k = self.usher.place(r.center().x(), r.center().y())
+        a, b, k = rows.c("bg"), rows.c("slab"), 0.35 + 0.65 * k      # (mixed here: a plain fill, nothing blended)
+        c = QColor(*(round(x + (y - x) * k) for x, y in zip(a.getRgb()[:3], b.getRgb()[:3])))
+        p.fillRect(round(r.x() * d), round(r.y() * d), *self.tiles.size, c)
+
+    def _paint_place(self, p, r, k, d):
+        """An empty place: *Add…* in the first, a Goal title's cover, faint, in the next ones."""
+        p.save()
+        p.scale(d, d)
+        ref = self.ghosts[k - 1] if 0 < k <= len(self.ghosts) else None
+        pix = self.tiles.get(ref, dim=True) if ref is not None else None
+        if pix is not None:
+            p.drawPixmap(r, pix)
+        elif ref is not None and self.tiles.coming(ref, dim=True):
+            self.tiles.ask([ref], pressed=False, dim=True)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setPen(QPen(rows.c("line"), 1, Qt.PenStyle.DashLine))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(QRectF(r).adjusted(.5, .5, -.5, -.5), theme.RADII["cover-tile"], theme.RADII["cover-tile"])
+        if k == 0:
+            p.setFont(rows.TEXT.font("row-sub", dpr=d))
+            p.setPen(rows.c("ink-dim"))
+            p.drawText(QRectF(r).adjusted(6, 6, -6, -6), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+                       "＋\n" + strings.FIN_IMPORT)
+        p.restore()
+
+    def dress(self, p, row, r, k, focused=False):
+        """What a cover shows over itself: under the hand or the keyboard (`k` of it) its title, *Put back* and ⋯; its
+        ring when picked; the arrow while its cards are studied first; a press's arc."""
+        f, d = rows.fz(), self.dpr
+        marked = self.marked_part(row.episodes) if self.marked else None
+        k = 1.0 if marked else k
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        radius = theme.RADII["cover-tile"]
+        if k > 0:
+            p.setOpacity(k)
+            g = QLinearGradient(0, r.top() + r.height() * .25, 0, r.bottom())
+            g.setColorAt(0, QColor(4, 7, 12, 0))
+            g.setColorAt(.55, QColor(4, 7, 12, 215))
+            g.setColorAt(1, QColor(4, 7, 12, 245))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(g)
+            p.drawRoundedRect(QRectF(r), radius, radius)
+            back, more = self.delegate.tile_acts(r)
+            p.setBrush(rows.c("raised"))
+            p.drawRoundedRect(QRectF(back), theme.RADII["button-sm"], theme.RADII["button-sm"])
+            rows.TEXT.draw(p, back.left(), back.center().y() + .5, strings.FIN_PUT_BACK, "button-sm", back.width(),
+                           rows.c("ink"), weight=550, align="centre", dpr=d)
+            if marked:
+                self.delegate._paint_marked(p, more)
+            else:
+                rows.icon(p, "more", QRectF(more).adjusted(4, 4, -4, -4), rows.c("ink-dim"))
+            p.setFont(rows.TEXT.font("row-sub", 600, d))
+            p.setPen(rows.c("ink"))
+            p.drawText(QRectF(r.left() + 7, back.top() - 40 * f, r.width() - 14, 36 * f),
+                       Qt.AlignmentFlag.AlignBottom | Qt.TextFlag.TextWrapAnywhere, rows.heard_title(row))
+        picked = row.key in self.picked_rows
+        if picked or focused or k > 0:
+            p.setOpacity(1.0 if picked or focused else k)
+            p.setPen(QPen(rows.c("ring" if focused else "accent"), 2.5 if picked else 1.5))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(QRectF(r).adjusted(1, 1, -1, -1), radius, radius)
+        p.setOpacity(1.0)
+        if row.studying:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(4, 7, 12, 200))
+            box = QRectF(r.left() + 5, r.top() + 5, 20 * f, 20 * f)
+            p.drawEllipse(box)
+            rows.icon(p, "up", box.adjusted(4, 4, -4, -4), rows.c("accent"), width=1.6)
+        p.restore()
+
+    # --- an open title ---------------------------------------------------------------------------------------------- #
+    def tile_tip(self, row):
+        pct, _tone = view_rows.shown(row, self.delegate.score)
+        return " · ".join(t for t in (row.title, row.line, row.date, f"{round(pct)} %" if pct is not None else "") if t)
+
+    def ep_tip(self, ep):
+        pct, _tone = view_rows.shown(ep, self.delegate.score)
+        return " · ".join(t for t in (ep.label, ep.title, strings.FIN_KNOWN.format(pct=round(pct)) if pct is not None else "") if t)
+
+    def title_line(self, row):
+        """*12 episodes · 4.9 h · 71 → 94 % known · Nov 2* — what isn't known is left out."""
+        hours, grew = self.figures.get("hours") or {}, self.figures.get("grew") or {}
+        h = sum(hours.get(e.id, 0.0) for e in row.episodes)
+        had = [grew[e.id] for e in row.episodes if e.id in grew]
+        out = [row.line] + ([strings.STATS_HOURS_VALUE_ROW.format(h=h)] if h else [])
+        if had:
+            then, now = (round(100 * sum(x[i] for x in had) / sum(x[i + 1] for x in had)) for i in (0, 2))
+            out.append(strings.FIN_GREW.format(then=then, now=now) if now > then else strings.FIN_KNOWN.format(pct=now))
+        return " · ".join(t for t in out + [row.date] if t)
+
+    def panel_parts(self, row, r):
+        f = rows.fz()
+        cw = round(self.large.size[0] / self.dpr)
+        x, side = cw + round(24 * f), round(30 * f)
+        more = QRect(r.right() - round(12 * f) - side, r.top() + round(12 * f), side, side)
+        w = round(rows.TEXT.metrics("button-sm", 550).horizontalAdvance(strings.FIN_PUT_BACK) + 24 * f)
+        y, room = r.top() + round(84 * f), r.right() - x - round(40 * f)
+        eps, most = row.episodes, max(1, int(room // (18 * f)) + 1)
+        first = 0
+        if len(eps) > most:                         # more than the line holds: the picked one's stretch of it
+            k = next((n for n, e in enumerate(eps) if e.id == self.picked_ep), 0)
+            first = min(max(0, k - most // 2), len(eps) - most)
+        shown = eps[first:first + most]
+        gap = min(64 * f, room / max(1, len(shown) - 1)) if len(shown) > 1 else 0
+        half = max(9 * f, min(gap, 40 * f) / 2)
+        line = [(e, QPointF(x + 10 * f + n * gap, y), QRect(round(x + 10 * f + n * gap - half), round(y - 16 * f),
+                                                           round(2 * half), round(50 * f))) for n, e in enumerate(shown)]
+        return {"cover": QRect(r.left(), r.top(), cw, r.height()), "x": x, "more": more, "y": y,
+                "back": QRect(more.left() - 8 - w, more.top(), w, side), "eps": line, "first": first}
+
+    def _paint_panel(self, p, panel, clip):
+        r, i = self.panel_rect(panel.key), self._row_of_key(panel.key)
+        if r is None or i is None or not clip.intersects(r.adjusted(0, -self.step, 0, 0)):
+            return
+        row, k, d, f = self.model().entries[i][1], panel.k, self.dpr, rows.fz()
+        g, full = self.panel_parts(row, r), round(self.large.size[1] / d)
+        p.save()
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+        radius = theme.RADII["cover-tile"]
+        p.setPen(QPen(rows.c("line-hi"), 1))
+        p.setBrush(rows.c("slab"))
+        p.drawRoundedRect(QRectF(r).adjusted(.5, .5, -.5, -.5), radius, radius)
+        p.setClipRect(r)
+        p.setOpacity(max(0.0, (k - .3) / .7))
+        title = rows.heard_title(row)
+        room = g["back"].left() - g["x"] - 16
+        rows.TEXT.draw(p, g["x"], r.top() + 24 * f, title, "hero-title", room, rows.c("ink"), dpr=d)
+        rows.TEXT.draw(p, g["x"], r.top() + 50 * f, self.title_line(row), "row-sub", room, rows.c("ink-dim"), dpr=d)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(rows.c("raised"))
+        p.drawRoundedRect(QRectF(g["back"]), 7, 7)
+        rows.TEXT.draw(p, g["back"].left(), g["back"].center().y() + .5, strings.FIN_PUT_BACK, "button-sm", g["back"].width(),
+                       rows.c("ink"), weight=550, align="centre", dpr=d)
+        if self.marked and self.marked_part(row.episodes):
+            self.delegate._paint_marked(p, g["more"])
+        else:
+            rows.icon(p, "more", QRectF(g["more"]).adjusted(7, 7, -7, -7), rows.c("ink"))
+        p.setOpacity(1.0)
+        eps, sheet = g["eps"], stones.get(d, style.current()[1])
+        end = eps[0][1].x() + (eps[-1][1].x() - eps[0][1].x()) * k      # the stones run out along their line
+        p.setPen(QPen(style.qcolor(theme.ROW_COLOURS["string"]), 1.5))
+        p.drawLine(QPointF(eps[0][1].x(), g["y"]), QPointF(end, g["y"]))
+        every = max(1, math.ceil(26 * f / max(1.0, eps[1][1].x() - eps[0][1].x()))) if len(eps) > 1 else 1
+        for n, (ep, at, _r) in enumerate(eps):
+            here = QPointF(min(at.x(), end), at.y())
+            if sheet is not None:
+                sheet.draw(p, here, ("stone", "cut", "sapphire", (g["first"] + n) % 8, "watched"))
+            if k == 1.0 and (n % every == 0 or ep.id == self.picked_ep):
+                rows.TEXT.draw(p, at.x() - 20, at.y() + 24 * f, str(g["first"] + n + 1), "row-sub", 40,
+                               rows.c("ink" if ep.id == self.picked_ep else "ink-dim"), align="centre", dpr=d)
+            if k == 1.0 and ep.id == self.picked_ep:
+                p.setPen(QPen(rows.c("ring"), 2))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawEllipse(at, 14 * f, 14 * f)
+                rows.TEXT.draw(p, g["x"], at.y() + 56 * f, self.ep_tip(ep), "row-title", room, rows.c("ink"), dpr=d)
+        p.setClipping(False)
+        tile = self.place_rect(self._place_of(panel.key))            # its cover on its way from the wall
+        big = self.large.get(row.cover) if row.cover is not None else None
+        pix = big or (self.tiles.get(row.cover) if row.cover is not None else None) or self._drawn.get(row.cover_title)
+        if big is None and row.cover is not None and self.large.coming(row.cover):
+            self.large.ask([row.cover], pressed=True)
+        if pix is not None:
+            to = QRectF(r.left(), r.top(), g["cover"].width(), full)
+            at = QRectF(*(a + (b - a) * k for a, b in zip((tile.x(), tile.y(), tile.width(), tile.height()),
+                                                          (to.x(), to.y(), to.width(), to.height()))))
+            p.drawPixmap(at, pix, QRectF(pix.rect()))
+        p.restore()
+
+    def _paint_month(self, p):
+        a, _b = self._in_sight()
+        if a >= len(self.months) or not self.months[a]:
+            return
+        r = self._month_rect()
+        p.save()
+        p.setOpacity(self._month)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(rows.c("raised"))
+        p.drawRoundedRect(QRectF(r), 9, 9)
+        rows.TEXT.draw(p, r.left(), r.center().y() + .5, self.months[a], "row-sub", r.width(), rows.c("ink"), align="centre",
+                       dpr=self.dpr)
+        p.restore()
+
+    # --- opening and closing ------------------------------------------------------------------------------------------ #
+    def _moving(self):
+        return self._anim is not None and self._anim.alive
+
+    def toggle(self, index):
+        entry = self.model().entries[index.row()]
+        if entry[0] == rows.FINISHED:
+            self.open_title(None if self.model().open_key == entry[1].key else entry[1].key)
+
+    def open_title(self, key):
+        """`key`'s title opens in place, the open one closes (None: that alone), both on one clock; asked again half-way
+        it goes on from where it stands. What was pressed stays under the hand, its panel whole in the window."""
+        model, bar = self.model(), self.verticalScrollBar()
+        held = key if key is not None else model.open_key
+        if held is None or self._place_of(held) is None:
+            return
+        if self._moving():
+            self._anim.stop()
+        model.open_key, self.picked_ep = key, None
+        if key is not None and all(x.key != key for x in self.panels):
+            self.panels.append(_Panel(key))
+        line, was = self._place_of(held) // self.cols, self.place_rect(self._place_of(held)).top()
+        for x in self.panels:
+            x.start, x.to = x.k, 1.0 if x.key == key else 0.0
+            x.k = x.to
+        top = self._y(line)
+        room = self.viewport().height()
+        end = max(0, self._y((self.places() - 1) // self.cols + 1) - room)
+        go = top - was
+        if key is not None:
+            go = min(max(go, top + self.step + self.ph - room), top)
+        go, start = max(0, min(end, go)), bar.value()
+        for x in self.panels:
+            x.k = x.start
+
+        def frame(v):
+            for x in self.panels:
+                x.k = x.start + (x.to - x.start) * v
+            self.updateGeometries()
+            bar.setValue(round((start + (go - start) * v) / self.q) * self.q)
+            self.viewport().update()
+
+        def done():
+            self.panels = [x for x in self.panels if x.to]
+            self._anim = None
+            self.updateGeometries()
+            self.viewport().update()
+        self._anim = motion.clock().animate(theme.MOTION["title-open"], frame, on_done=done, owner=self)
+        self.opened.emit(key)
+
+    def pick_ep(self, ep):
+        self.picked_ep = None if self.picked_ep == ep.id else ep.id
+        self.viewport().update(self.panel_rect(self.model().open_key) or QRect())
+
+    def _act(self, idx, part):
+        if part[0] == "fin-ep":
+            self.pick_ep(part[3])
+        elif part[0] != "panel":
+            super()._act(idx, part)
+
+    # --- the hand and the keyboard ------------------------------------------------------------------------------------ #
+    def part_at(self, pos):
+        n = self._place_at(pos)
+        if n is not None and n == len(self.order) and not self.indexAt(pos).isValid():
+            return QModelIndex(), ("add", self.place_rect(n), strings.FIN_IMPORT_TIP, None)
+        return super().part_at(pos)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._press is None:
+            part = self.part_at(event.pos())[1]
+            if part is not None and part[0] == "add":
+                self.add_requested.emit()
+        super().mouseReleaseEvent(event)
+
+    def _focus_key(self):
+        row = self._focus_row()
+        return None if row is None else getattr(self.model().entries[row][1], "key", None)
+
+    def _retouch(self):
+        entries = self.model().entries
+        want = {entries[r][1].key for r in (self._hover, self._focus_row())
+                if r is not None and r < len(entries) and entries[r][0] == rows.FINISHED}
+        for key, to in [(k, 1.0) for k in want - self._glowing] + [(k, 0.0) for k in self._glowing - want]:
+            motion.clock().animate(theme.MOTION["hover"], lambda v, key=key, a=self.glow.get(key, 0.0), to=to:
+                                   self._glow_to(key, a + (to - a) * v, to), kind="fade", owner=self)
+        self._glowing = want
+
+    def _glow_to(self, key, value, to):
+        if (key in self._glowing) != bool(to):
+            return                                  # (the hand came back, or left, meanwhile: the newer one has it)
+        self.glow[key] = value
+        if not value:
+            self.glow.pop(key)
+        self._repaint_key(key)
+
+    def keyPressEvent(self, event):
+        idx, key = self.currentIndex(), event.key()
+        entry = self.model().entries[idx.row()] if idx.isValid() else None
+        if entry is not None and entry[0] == rows.FINISHED and \
+                not event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier:
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+                self._show_focus(True)
+                self.toggle(idx)
+                event.accept()
+                return
+            if key in (Qt.Key.Key_Left, Qt.Key.Key_Right) and self.model().open_key == entry[1].key:
+                eps, step = entry[1].episodes, 1 if key == Qt.Key.Key_Right else -1
+                at = next((n for n, e in enumerate(eps) if e.id == self.picked_ep), None)
+                to = (0 if step > 0 else len(eps) - 1) if at is None else min(max(0, at + step), len(eps) - 1)
+                if to != at:
+                    self.pick_ep(eps[to])
+                event.accept()
+                return
+        super().keyPressEvent(event)

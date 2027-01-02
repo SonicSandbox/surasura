@@ -216,7 +216,7 @@ class Page(QWidget):
         self.state_bar.dismissed.connect(lambda: self.state_dismissed.emit(state_key(self.view_model) or ""))
         self.state_bar.repair.clicked.connect(lambda _c=False: self.repair_asked.emit(self.state_bar.repair))
         box.addWidget(self.state_bar)
-        self.list = rows.RowsView(strings.LIST_NAMES.get(name, heading), tooltips=tooltips, parent=self)
+        self.list = self.make_list(strings.LIST_NAMES.get(name, heading), tooltips=tooltips, parent=self)
         self.list.play_requested.connect(self._play)
         box.addWidget(self.list, 1)
         # --- a4 (A2): the view the list's entries were made from, and a hidden page's view still to list (`set_view`)
@@ -227,6 +227,8 @@ class Page(QWidget):
         self._owed_timer.setInterval(rows.WARM_IDLE_MS)
         self._owed_timer.timeout.connect(self.list_owed)
         # --- end a4
+
+    make_list = rows.RowsView                       # the painted list a page shows its entries in
 
     def entries(self, view):
         raise NotImplementedError
@@ -392,8 +394,13 @@ class CurrentPage(Page):
 class FinishedPage(Page):
     defer_hidden = True                             # a4 (A2): its list follows the views once it shows (or at rest)
 
+    def make_list(self, *args, **kw):               # FIN-WALL: its titles as a wall of covers
+        from app.qt import wall
+        return wall.Wall(*args, **kw)
+
     def __init__(self, tooltips=None, language="ja", parent=None):
         super().__init__("finished", strings.FINISHED_HEADING, tooltips, language, parent)
+        self.list.add_requested.connect(lambda: self._ask(self.on_import))
         from app.qt import help_card                # help cards (§6.4): the ? is a press now — Finished's card
         self.help = help_card.help_mark("finished", self)
         self.help.setToolTip(strings.FINISHED_HELP_TIP)

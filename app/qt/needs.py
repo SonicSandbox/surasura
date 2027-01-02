@@ -1163,7 +1163,8 @@ class NeedsYou(QObject):
         self.entries = ()
         self._toasted = set()                    # C5 / UXC 1 / UXC 7: the news keys toasted (`_news`), once each
         self._undo_up = None                     # UNDO-AGAIN: the words of the swap's (or mend's) toast shown last ...
-        self._undoing = False                    # ... and whether a toast's Undo is at work (`_undo_stands`)
+        self._undoing = 0                        # ... how many swaps' Undos are at work, a toast's or a card's
+        self._undo_asked = set()                 # UNDO-FROM-CARD: the swaps whose Undo was pressed on their card
         self._news_next = QTimer(self)           # the news that waited for that toast: looked at again once it is gone
         self._news_next.setSingleShot(True)
         self._news_next.timeout.connect(self.refresh)
@@ -1669,8 +1670,10 @@ class NeedsYou(QObject):
         and Automatic's level move leave *Needs you* (answered). A toast waits for a window the learner can see (shown,
         not minimised): until then it is its card, as before. A swap's card seen before and never toasted stays (its
         Undo has no other home; a Tidy's has *Put back…*). While a swap's toast stands, or its Undo is at work, all
-        news waits as its card too (UNDO-AGAIN). -> the entries to paint."""
-        fresh = [e for e in entries if service.toasted(e) is not None and e.unseen and e.key not in self._toasted]
+        news waits as its card too (UNDO-AGAIN). One whose Undo was pressed on its card is no news: a refused one keeps
+        its card (UNDO-FROM-CARD). -> the entries to paint."""
+        fresh = [e for e in entries if service.toasted(e) is not None and e.unseen and e.key not in self._toasted
+                 and self._undo_asked.isdisjoint(service.answer_keys(e))]
         if fresh and self._undo_stands():
             if not self._undoing:                                  # (an Undo at work looks again once it answers)
                 self._news_next.start(max(0, self.win.toasts.life.remainingTime()) + 50)
@@ -1685,11 +1688,11 @@ class NeedsYou(QObject):
                      or (e.key not in self._toasted and (e.unseen or e.kind == service.SWAPPED)))
 
     def _undo_stands(self):
-        """UNDO-AGAIN: a swap's toast (or the mend's, its *Undo all*) is up, or an Undo pressed on one is at work
-        (refused, it is offered again): another toast now would put another card's *Undo* under the hand, and take this
-        one's only home."""
+        """UNDO-AGAIN: a swap's toast (or the mend's, its *Undo all*) is up, or an Undo pressed on one, or on a swap's
+        card, is at work (refused, it is offered again): another toast now would put another card's *Undo* under the
+        hand, and take this one's only home."""
         toasts = getattr(self.win, "toasts", None)
-        return self._undoing or (self._undo_up is not None and toasts is not None and toasts.alive
+        return self._undoing > 0 or (self._undo_up is not None and toasts is not None and toasts.alive
                                  and toasts.text == self._undo_up)
 
     def _seen_window(self):
@@ -1741,7 +1744,7 @@ class NeedsYou(QObject):
                                 if (got or {}).get("why") else undone)
 
         def told(got):
-            self._undoing, offer = False, again
+            self._undoing, offer = self._undoing - 1, again
             if entry.kind == service.SWAPPED and data.get("ids"):
                 n, why, error, left = got
                 got = (n + undone, why or kept, error, left)
@@ -1755,10 +1758,10 @@ class NeedsYou(QObject):
             self.refresh()
 
         def failed(info):
-            self._undoing = False
+            self._undoing -= 1
             self._failed(info, lambda text: self._alive() and self._offer_undo(entry, text, again, entry.title))
             self.refresh()
-        self._undoing = True
+        self._undoing += 1
         bridge.run_in_worker(work, then=told, failed=failed)
 
     def _let_go(self, asked):
@@ -3723,6 +3726,21 @@ class NeedsYou(QObject):
 
     # Kantan-SL (PROVISIONAL): Swap, said — *Undo* deletes the new card with a backup and puts the old one back to study
     # (`swap.act_undo`: Anki's write lock, waiting up to its 10 s; on a worker)
+    def _press_undo(self, name, entry, fn, then, line=None, goes=True):
+        """UNDO-FROM-CARD: a swap's *Undo* pressed on its card: until it has answered no news is toasted (`_news`: the
+        very swap being undone was, with an *Undo* that did nothing), and one refused stays the card it is."""
+        def done(got):
+            self._undoing -= 1
+            then(got)
+
+        def failed(info):
+            self._undoing -= 1
+            self._failed(info)
+            self.refresh()                           # (the news that waited)
+        if self._press(name, entry, fn, then=done, line=line, goes=goes, failed=failed, busy=strings.UNDOING) is not None:
+            self._undoing += 1
+            self._undo_asked.update(service.answer_keys(entry))
+
     def _do_undo_swap(self, entry, _line, name="undo_swap", undone=strings.NEEDS_SWAP_UNDONE):
         from app.connect import swap
         lang, read_settings = self.language, self.read_settings
@@ -3738,8 +3756,7 @@ class NeedsYou(QObject):
             else:
                 self._say(undone)
             self.refresh()
-        self._press(name, entry, lambda: swap.act_undo(read_settings() or {}, lang, swap_id), then=done,
-                    busy=strings.UNDOING)
+        self._press_undo(name, entry, lambda: swap.act_undo(read_settings() or {}, lang, swap_id), done)
 
     def _do_undo_swap_row(self, entry, line):
         """RR-G2HMMV (2): one row of the many-swaps card — its own swap undone its own way (`swap.act_undo`: the
@@ -3752,8 +3769,8 @@ class NeedsYou(QObject):
             self._say(strings.NEEDS_SWAP_NOT_UNDONE.format(why=got["why"]) if got.get("why") else
                       strings.NEEDS_SWAP_ROW_UNDONE.format(word=word))
             self.refresh()
-        self._press("undo_swap_row", entry, lambda: swap.act_undo(read_settings() or {}, lang, swap_id), then=done,
-                    line=line, goes=False, busy=strings.UNDOING)
+        self._press_undo("undo_swap_row", entry, lambda: swap.act_undo(read_settings() or {}, lang, swap_id), done,
+                         line=line, goes=False)
 
     def _do_undo_swap_all(self, entry, _line):
         """RR-G2HMMV (2): *Undo all* — each swap of the card undone its own way, one after another on the worker
@@ -3766,8 +3783,7 @@ class NeedsYou(QObject):
                 self._stays("undo_swap_all", entry)
             self._say(_swaps_said(got, len(ids)))
             self.refresh()
-        self._press("undo_swap_all", entry, lambda: _swaps_undo(read_settings, lang, ids), then=done,
-                    busy=strings.UNDOING)
+        self._press_undo("undo_swap_all", entry, lambda: _swaps_undo(read_settings, lang, ids), done)
 
     def _do_leave_swap_all(self, entry, _line):
         """RR-G2HMMV (2): *Keep all* — each row's own key answered (`answer_keys`), so none comes back alone."""
@@ -3808,12 +3824,12 @@ class NeedsYou(QObject):
                 self._undo_up = text
 
         def undo():
-            self._undoing = True
+            self._undoing += 1
             bridge.run_in_worker(lambda: self.mend_back(read_settings() or {}, lang), then=back, failed=failed,
                                  tier=window_idle.T1)
 
         def back(got):
-            self._undoing, got = False, got or {}
+            self._undoing, got = self._undoing - 1, got or {}
             if got.get("again"):            # (you're reviewing, Anki is in use or closed: the same Undo again)
                 offer(got["why"])
             else:
@@ -3821,7 +3837,7 @@ class NeedsYou(QObject):
             self.refresh()
 
         def failed(info):
-            self._undoing = False
+            self._undoing -= 1
             self._failed(info, offer)
             self.refresh()
         self._press("swap_mend", entry, lambda: self.mend(read_settings() or {}, lang, ids), then=done,

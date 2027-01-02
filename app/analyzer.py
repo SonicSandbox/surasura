@@ -369,16 +369,30 @@ LOGIC = {
     }
 }
 
-try:
-    full_settings = settings_manager.load_settings()
-    LOGIC.update(full_settings.get("logic", {}))
-    
-    # Update global weights for backward compatibility in the script
-    WEIGHT_HIGH = LOGIC["weights"].get("high", 10)
-    WEIGHT_LOW = LOGIC["weights"].get("low", 5)
-    WEIGHT_GOAL = LOGIC["weights"].get("goal", 2)
-except Exception as e:
-    print(f"Warning: Could not load logic settings: {e}")
+def _read_logic():
+    """LOGIC and its weights from settings.json. -> False where the file was there and couldn't be opened: they are the
+    defaults then, and `main` reads them again before it makes a list (READ-TRIES)."""
+    global WEIGHT_HIGH, WEIGHT_LOW, WEIGHT_GOAL
+    read = True
+    try:
+        try:
+            full_settings = settings_manager.load_settings(strict=True)
+        except settings_manager.SettingsError as e:
+            read = not isinstance(e.__cause__, OSError)
+            full_settings = settings_manager.load_settings()
+        LOGIC.update(full_settings.get("logic", {}))
+
+        # Update global weights for backward compatibility in the script
+        WEIGHT_HIGH = LOGIC["weights"].get("high", 10)
+        WEIGHT_LOW = LOGIC["weights"].get("low", 5)
+        WEIGHT_GOAL = LOGIC["weights"].get("goal", 2)
+    except Exception as e:
+        print(f"Warning: Could not load logic settings: {e}")
+    return read
+
+
+_LOGIC_READ = _read_logic()
+SETTINGS_WAIT = 3.0             # s: how long a run waits for a settings.json that is there and can't be opened
 
 # Paths - Now determined dynamically in main()
 # RESULTS_DIR remains shared for the "Active" analysis result
@@ -8576,6 +8590,14 @@ def main():
     if not library_available():
         print("Error: your library folder isn't available, so nothing was run. Reconnect it, or choose it again.")
         return LIBRARY_MISSING
+
+    # Never a list made with the default settings because the learner's couldn't be opened just now (it would be signed
+    # as theirs, and stand): the run waits, then stops and leaves the list as it was (READ-TRIES; PROVISIONAL words).
+    if not settings_manager.readable(SETTINGS_WAIT):
+        raise settings_manager.SettingsError("your settings can't be read just now. Your list is as it was: try again "
+                                             "in a moment.")
+    if not _LOGIC_READ:
+        _read_logic()
 
     # --- VISUALIZER REMOVED ---
     # Legacy interactive visualizer logic removed.

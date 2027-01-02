@@ -81,6 +81,39 @@ def test_the_analyzers_own_copy_is_the_learners_too(lang):
 
 
 @LANGS
+def test_held_longer_as_it_starts_a_run_reads_them_again_before_it_makes_the_list(lang):
+    # the import's two reads give up (a virus scan on the new file); the run waits, then has the learner's own
+    h.seed_library(lang)
+    _settings(lang)
+    got, seen = _child(12, "--language", lang, "--progress-json")
+    assert got.returncode == 0, got.stderr[-800:]
+    assert seen == [3, [11, 22, 33, 44], 77] and _list()
+
+
+@LANGS
+def test_settings_that_stay_refused_stop_the_run_and_the_list_stands(lang):
+    h.seed_library(lang)
+    _settings(lang)
+    assert _child(0, "--language", lang, "--progress-json")[0].returncode == 0
+    before = _list()
+    os.utime(os.path.join(h.root(), "settings.json"), (1, 1))
+    _settings(lang)
+    got, _seen = _child(10 ** 6, "--language", lang, "--progress-json")
+    last = json.loads([x for x in got.stdout.splitlines() if not x.startswith("LOOK")][-1])
+    assert got.returncode == 1 and last["type"] == "error" and "your settings can't be read" in last["message"], last
+    assert before and _list() == before, "never a list made with the default settings"
+
+
+def test_no_settings_file_is_the_defaults_at_once(monkeypatch):
+    path = settings_manager.get_settings_path()
+    if os.path.exists(path):
+        os.remove(path)
+    monkeypatch.setattr(settings_manager.time, "sleep", lambda _s: pytest.fail("waited for a file that isn't there"))
+    assert settings_manager.readable(5)
+    assert settings_manager.load_settings()["target_language"] == settings_manager.DEFAULT_SETTINGS["target_language"]
+
+
+@LANGS
 def test_a_damaged_file_reads_as_the_defaults_as_ever(lang):
     with open(os.path.join(h.root(), "settings.json"), "w", encoding="utf-8") as f:
         f.write('{"target_language": "' + lang)

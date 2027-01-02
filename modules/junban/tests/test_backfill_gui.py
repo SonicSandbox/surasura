@@ -111,7 +111,7 @@ class BackfillGuiTestCase(unittest.TestCase):
     def setUp(self):
         # Settings live in a dict for the test: nothing reaches the sandboxed settings.json either.
         self.saved = dict(junban.SETTINGS_DEFAULTS, target_language="ja")
-        patcher = mock.patch("app.settings_manager.load_settings", side_effect=lambda: dict(self.saved))
+        patcher = mock.patch("app.settings_manager.load_settings", side_effect=lambda **_kw: dict(self.saved))
         patcher.start()
         self.addCleanup(patcher.stop)
         saver = mock.patch("app.settings_manager.save_settings",

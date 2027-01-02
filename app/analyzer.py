@@ -369,16 +369,47 @@ LOGIC = {
     }
 }
 
-try:
-    full_settings = settings_manager.load_settings()
-    LOGIC.update(full_settings.get("logic", {}))
-    
-    # Update global weights for backward compatibility in the script
-    WEIGHT_HIGH = LOGIC["weights"].get("high", 10)
-    WEIGHT_LOW = LOGIC["weights"].get("low", 5)
-    WEIGHT_GOAL = LOGIC["weights"].get("goal", 2)
-except Exception as e:
-    print(f"Warning: Could not load logic settings: {e}")
+def _read_logic(full_settings=None):
+    """LOGIC and its weights from settings.json (`full_settings`: a run's own read of it). -> False where the file was
+    there and couldn't be opened: they are the defaults then, and `main` takes them from its own read (READ-TRIES)."""
+    global WEIGHT_HIGH, WEIGHT_LOW, WEIGHT_GOAL
+    read = True
+    try:
+        if full_settings is None:
+            try:
+                full_settings = settings_manager.load_settings(strict=True)
+            except settings_manager.SettingsError as e:
+                read = not isinstance(e.__cause__, OSError)
+                full_settings = settings_manager.load_settings()
+        LOGIC.update(full_settings.get("logic", {}))
+
+        # Update global weights for backward compatibility in the script
+        WEIGHT_HIGH = LOGIC["weights"].get("high", 10)
+        WEIGHT_LOW = LOGIC["weights"].get("low", 5)
+        WEIGHT_GOAL = LOGIC["weights"].get("goal", 2)
+    except Exception as e:
+        print(f"Warning: Could not load logic settings: {e}")
+    return read
+
+
+_LOGIC_READ = _read_logic()
+SETTINGS_WAIT = 3.0             # s: how long a run waits for a settings.json that is there and can't be opened
+
+
+def _run_settings():
+    """settings.json for a run, tried again for SETTINGS_WAIT while it is there and can't be opened; still refused:
+    `SettingsError` in a learner's words, never the defaults (READ-TRIES). A damaged file reads as the defaults."""
+    until = time.monotonic() + SETTINGS_WAIT
+    while True:
+        try:
+            return settings_manager.load_settings(strict=True)
+        except settings_manager.SettingsError as e:
+            if not isinstance(e.__cause__, OSError):
+                return settings_manager.load_settings()
+            if time.monotonic() >= until:
+                raise settings_manager.SettingsError("your settings can't be read just now. Your list is as it was: "
+                                                     "try again in a moment.") from e
+        time.sleep(0.05)
 
 # Paths - Now determined dynamically in main()
 # RESULTS_DIR remains shared for the "Active" analysis result
@@ -8577,6 +8608,19 @@ def main():
         print("Error: your library folder isn't available, so nothing was run. Reconnect it, or choose it again.")
         return LIBRARY_MISSING
 
+    # The run's settings, read once here at its start and handed to every step that reads them (ONE-READ): fresh, so a
+    # change between two runs made in one process is seen — never LOGIC, the import's copy. None (unreadable): each
+    # step reads them itself, as before. Never the defaults because the learner's couldn't be opened just now (the list
+    # would be signed as theirs, and stand): the run waits, then stops and leaves the list as it was (READ-TRIES).
+    try:
+        _settings = _run_settings()
+    except settings_manager.SettingsError:
+        raise
+    except Exception:
+        _settings = None
+    if not _LOGIC_READ:
+        _read_logic(_settings)
+
     # --- VISUALIZER REMOVED ---
     # Legacy interactive visualizer logic removed.
 
@@ -8670,14 +8714,6 @@ def main():
 
     print(f"\nLoading resources...")
     
-    # The run's settings, read once here at its start and handed to every step that reads them (ONE-READ): fresh, so a
-    # change between two runs made in one process is seen — never LOGIC, the import's copy. None (unreadable): each
-    # step reads them itself, as before.
-    try:
-        _settings = settings_manager.load_settings()
-    except Exception:
-        _settings = None
-
     # Resolve Paths based on Language
     data_dir = get_data_path(language)
     user_files_dir = get_user_files_path(language)

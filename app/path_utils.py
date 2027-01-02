@@ -1196,17 +1196,35 @@ def decode_text(raw, language=None, errors="replace", name=None, head=False):
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def read_text(path, language=None, errors="replace"):
+# A file being replaced this moment (`os.replace`: the known words by a sync, a ✓, Connect) can't be opened on Windows
+# until the new one stands there: a PermissionError for a few ms, which stopped a Generate (READ-TRIES). The waits
+# before each further try, in seconds: 0.15 in all, what a file that truly can't be read costs more.
+READ_WAITS = (0.01, 0.02, 0.04, 0.08)
+
+
+def _read_bytes(path, waits=READ_WAITS):
+    """A file's bytes, tried again (`waits`) while it is being replaced. One that isn't there, and a folder, raise
+    at once; one still refused after the last wait raises its own PermissionError."""
+    for wait in waits + (None,):
+        try:
+            with open(path, "rb") as f:
+                return f.read()
+        except PermissionError:
+            if wait is None or os.path.isdir(path):
+                raise
+            time.sleep(wait)
+
+
+def read_text(path, language=None, errors="replace", waits=READ_WAITS):
     """The text of a file the user supplies or can edit — content, KnownWord.json, the word lists, a
     frequency list — decoded by the rule above for `language` ("ja" / "zh"; None tries no legacy
     encoding): `decode_text` on its bytes.
 
     A file no encoding reads whole (damaged) is read as its BOM, else UTF-8, says, every bad sequence
     marked U+FFFD — never dropped — with a warning. errors="strict" raises UnicodeDecodeError instead:
-    for a caller that writes the file back, where nothing may be lost to a guess."""
-    with open(path, "rb") as f:
-        raw = f.read()
-    return decode_text(raw, language, errors, name=os.path.basename(path))
+    for a caller that writes the file back, where nothing may be lost to a guess. A file being replaced this moment is
+    read once the new one is there (`_read_bytes`; `waits=()`: one try, for a window's own thread)."""
+    return decode_text(_read_bytes(path, waits), language, errors, name=os.path.basename(path))
 
 
 # Adding to such a file is done in its own encoding — the one read_text reads it in — and with its own line ends:

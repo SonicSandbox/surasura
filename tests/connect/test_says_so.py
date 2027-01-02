@@ -10,10 +10,11 @@ no card and that there is one. Real Japanese and Chinese lines; the ledger and t
 """
 import pytest
 
-from app import door
+from app import anki_connect, door
 from app.connect import door_routes, ledger as ledger_mod, swap
 from app.services import journey_door, needs
 from tests.connect.test_ask_move import LANGS, _line, _library, _look, _press, _quiet, _third, _undo  # noqa: F401
+from tests.connect.test_j_swap_door import _made_journey_swap
 from tests.connect.test_kantan_sl_swap import CASES, _make_the_job, _row, ledger  # noqa: F401
 
 
@@ -43,6 +44,34 @@ def test_an_undo_too_late_says_whether_the_card_is_being_made_is_made_or_the_ask
     assert _refused(lang, word, second) == door_routes.TOO_LATE_MADE.format(way)
     swap._set(ledger, a["id"], state=swap.UNDONE)
     assert _refused(lang, word, second) == door_routes.TOO_LATE_OVER
+
+
+@LANGS
+def test_the_pages_undo_of_a_made_card_leaves_the_windows_own_undo_which_works_once_pressed_again(ledger, lang, monkeypatch, tmp_path):  # noqa: F811
+    """A ⇄'s card made while the page's toast still offers its *Undo*, and the window's toast another (UNDO-AGAIN: refused
+    during a review, offered again). Cost: a card deleted or a swap half undone by the button that said *too late*."""
+    swap_id, anki = _made_journey_swap(ledger, lang, [{"reps": 3, "type": 2, "queue": 2}])
+    made = _row(ledger, swap_id)
+    word, line = made["word"], made["line_id"]
+    assert made["state"] == swap.MADE and anki.cards_[9000]["queue"] == -1
+
+    monkeypatch.setattr(swap, "AnkiSwap", lambda url: anki)
+    monkeypatch.setattr("app.connect.undo.owe_sync", lambda settings: None)
+    monkeypatch.delenv("SURASURA_NO_ANKI_SYNC", raising=False)
+    too_late = door_routes.TOO_LATE_MADE.format(door_routes.WAY_SWAP)
+    assert _refused(lang, word, line) == too_late
+    monkeypatch.setattr(anki, "reviewing", lambda: True)
+    for _ in range(2):                                      # refused, offered again, and the page asked in between
+        assert swap.act_undo({}, lang, swap_id) == {"why": anki_connect.REVIEWING, "again": True}
+        assert _refused(lang, word, line) == too_late
+    assert _row(ledger, swap_id)["state"] == swap.MADE and 950 in anki.notes_ and anki.cards_[9000]["queue"] == -1
+
+    monkeypatch.setattr(anki, "reviewing", lambda: False)
+    assert swap.act_undo({}, lang, swap_id)["undone"] is True
+    assert 950 not in anki.notes_ and anki.cards_[9000]["queue"] == 2
+    assert _refused(lang, word, line) == door_routes.TOO_LATE_OVER      # nothing is *made already* any more
+    assert swap.act_undo({}, lang, swap_id) == {"why": swap.ALREADY}  # ... and no third press is offered
+    assert _press("swap/queue", lang, word, line)["already"] is False, "the same sentence can be asked again"
 
 
 def test_no_answer_names_an_undo_that_is_gone_when_the_learner_gets_there():

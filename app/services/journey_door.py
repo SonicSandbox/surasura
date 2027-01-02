@@ -83,7 +83,8 @@ READERS = {
     "helps": ("app.journey_render", "helps_door_state"),                # 順's unlocking words (JOURNEY-STUDY-ORDER s2)
 }
 
-# The newest render's stamp for `hello` (J-DATA): `fn(lang)` -> its write time in ms since the epoch, or None
+# The stamp of the journey in place for `hello` (JOURNEY-NEWER): `fn(lang, library)` -> ms since the epoch, or None (no
+# page, or another language's or library's): an open page older than it says so, and the learner brings it in
 RENDER_STAMP = ("app.journey_render", "render_stamp")
 
 
@@ -189,17 +190,17 @@ def _built(spec, app):
 
 def hello(body, app):
     """Once, after the page's first word is drawn: the door's version, the window's language, the page's library (its
-    name, as the render wrote it in the page's head: the page sends only to its own library, D31), the newest
-    render's stamp, and the routes that are built (the page hides the others)."""
+    name, as the render wrote it in the page's head: the page sends only to its own library, D31), the stamp of that
+    library's journey in place now, and the routes that are built (the page hides the others)."""
     from app import door
     lang = _lang(body)
-    stamp = None
+    stamp, library = None, library_id(lang)
     try:
         fn = resolve(RENDER_STAMP)
-        stamp = fn(lang) if fn is not None else None
+        stamp = fn(lang, library) if fn is not None else None
     except Exception as e:
         app.log("journey_door.hello", e)
-    return {"version": door.VERSION, "lang": app.language(), "library": library_id(lang), "render_stamp": stamp,
+    return {"version": door.VERSION, "lang": app.language(), "library": library, "render_stamp": stamp,
             "routes": sorted(name for name, spec in ROUTES.items() if _built(spec, app) and _shown(name, app))}
 
 

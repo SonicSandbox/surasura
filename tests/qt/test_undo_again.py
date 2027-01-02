@@ -241,3 +241,28 @@ def test_a_toast_of_your_own_press_ends_the_wait(world, monkeypatch, language):
     win.toasts.show("Moved")
     _more(ny, anki.connect, language, 2)
     assert wait_until(lambda: _up(win) == _title(language, 1), 5), _up(win)
+
+
+def _switch(win, ny, language):
+    win.language = language                                      # (`ShellWindow._library_switched`, as its page hears it)
+    ny._switched()
+
+
+@LANGS
+@pytest.mark.parametrize("n", [1, 3])
+@pytest.mark.parametrize("when", ["refused", "before the press"])
+def test_an_undo_is_of_its_own_library_whichever_language_the_window_shows_by_now(world, monkeypatch, language, n, when):
+    # before (UNDO-OTHER-LANGUAGE): asked of the library shown, which has no such swap — *That swap can't be undone
+    # now.*, the offer gone and the card swapped for good
+    win, ny, anki = _start(world, monkeypatch, language, n, open_={A} if when == "refused" else ())
+    other = "zh" if language == "ja" else "ja"
+    if when == "refused":
+        _undo_button(win).click()
+        assert wait_until(lambda: EDITOR in (_up(win) or ""), 5), _up(win)
+    _switch(win, ny, other)
+    anki.open_.clear()
+    _undo_button(win).click()
+    done = strings.NEEDS_SWAP_SAME_UNDONE if n == 1 else strings.NEEDS_SWAPS_UNDONE.format(n=n)
+    assert wait_until(lambda: win.bar_line.full() == done, 5), win.bar_line.full()
+    assert {lang for lang, _i, _off in anki.calls} == {language} and not win.toasts.alive
+    assert set(anki.ids()) == {A, B, C} if n == 3 else set(anki.ids()) == {A}

@@ -1712,7 +1712,8 @@ class NeedsYou(QObject):
             label, tip = strings.NEEDS_ACTIONS["auto_level"]
             toasts.show(entry.title, buttons=[(label, tip, lambda: self._do_auto_level(entry, None))], tip=about)
         else:
-            self._offer_undo(entry, entry.title, lambda: self._undo_news(entry), about)
+            lang = self.language                     # (its *Undo* may be pressed in another language's window)
+            self._offer_undo(entry, entry.title, lambda: self._undo_news(entry, lang), about)
         return True
 
     def _offer_undo(self, entry, text, undo, tip):
@@ -1721,14 +1722,15 @@ class NeedsYou(QObject):
         self.win.toasts.show(text, undo=undo, tip=tip, long=mine)
         self._undo_up = text if mine else None
 
-    def _undo_news(self, entry, ids=None, undone=0, kept=None):
+    def _undo_news(self, entry, lang, ids=None, undone=0, kept=None):
         """A toasted Tidy's or swap's *Undo*: the card's own work (`tidy.act_undo`, `swap.act_undo`) on a worker, said
         in the bar as its card says it. One refused, or stopped by an error, where a second try can work (`again`): said
         in a toast with the same *Undo* again (UNDO-AGAIN, as `sound_added`) — for several swaps, of those still to undo
-        (`ids`), counted with the ones `undone` and the reason `kept` of one that can't be."""
+        (`ids`), counted with the ones `undone` and the reason `kept` of one that can't be. `lang`: the library it is of,
+        whichever language the window shows by now (UNDO-OTHER-LANGUAGE)."""
         from app.connect import swap
-        lang, read_settings, data = self.language, self.read_settings, entry.data or {}
-        again = lambda: self._undo_news(entry, ids, undone, kept)     # noqa: E731
+        read_settings, data = self.read_settings, entry.data or {}
+        again = lambda: self._undo_news(entry, lang, ids, undone, kept)     # noqa: E731
         if entry.kind == service.TIDIED:
             work, said = (lambda: _tidy_undo(read_settings, lang, data.get("id"))), tidy_back_said
         elif data.get("ids"):
@@ -1748,7 +1750,7 @@ class NeedsYou(QObject):
             if entry.kind == service.SWAPPED and data.get("ids"):
                 n, why, error, left = got
                 got = (n + undone, why or kept, error, left)
-                offer = (lambda: self._undo_news(entry, list(left), got[0], got[1])) if left else None
+                offer = (lambda: self._undo_news(entry, lang, list(left), got[0], got[1])) if left else None
             elif not (got or {}).get("again"):
                 offer = None
             if offer is None:

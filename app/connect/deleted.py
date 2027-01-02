@@ -40,6 +40,11 @@ Qt-free; the window calls `answer` / `undo` on a worker, `status_of` reads the l
 import datetime
 import json
 import logging
+import os
+import re
+import sqlite3
+
+from app.unicode_ranges import HAN
 
 log = logging.getLogger("surasura-cli")
 
@@ -313,8 +318,6 @@ def report_rows(language, notes=()):
     why_at}], {note: the sentence Connect made it from} for `notes`, the review loop's red cards); ([], {}) with no
     ledger. Read only: a read-only connection, as `swap._report_rows`. Raises sqlite3.Error when it can't be read
     now."""
-    import os
-    import sqlite3
     from pathlib import Path
     from app.connect import ledger as ledger_mod
     db_path = ledger_mod.path()
@@ -388,6 +391,85 @@ def _newer_cards(conn, language, words, current=None):
             word = now                                  # edited to another word: that word's card
         if word in words:
             out.setdefault(word, set()).add(note)
+    return out
+
+
+_HAN = re.compile(f"[{HAN}]")
+
+
+def edited_away(store):
+    """The made words (`made_words`) whose every card the learner corrected to a longer word the parser had missed
+    (棘's card, cut from 毒棘が射出され, now 毒棘): they have no card, so they count as made no more
+    (`library.made_words_all`) -> a set. Read each time from the sync's record, never written: a card corrected back,
+    or the word made again, is made again.
+
+    Here a doubt keeps the word made — the other way than `_same_word`, whose doubt makes a press's new card: freed by
+    itself, a word gets a second card. So only a card whose word now holds a spelling Connect knows the made word by
+    and a kanji (hanzi) none of them has, is not one Connect sent for it (Anki Miner's own 息をのむ for 息を飲む),
+    and isn't the same word by `_same_word`; never a word with a deleted card (G1.3-4), one the sync hasn't read, or
+    one whose making the ledger doesn't hold. On a real library that is 1 of the 33 cards that read otherwise."""
+    try:
+        return _edited_away(store)
+    except Exception:
+        log.warning("Connect: the made words' corrected cards couldn't be read: every word stays made", exc_info=True)
+        return set()
+
+
+def _edited_away(store):
+    from app import anki_sync
+    if not store.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'made_words'").fetchone():
+        return set()
+    language = store.language
+    notes = {}
+    for word, raw in store.conn.execute("SELECT word, note_ids FROM made_words"):
+        ids = json.loads(raw or "[]")
+        notes.setdefault(word, []).extend(int(n) for n in ids or (0,))      # 0: a deleted card's row
+    now = anki_sync.card_words(language)
+    maybe = {word: ids for word, ids in notes.items()
+             if all(any(_HAN.search(card) for card in now.get(n, ())) and word not in now[n] for n in ids)}
+    if not maybe:
+        return set()
+    sent = _sent(language, [n for ids in maybe.values() for n in ids])
+    return {word for word, ids in maybe.items()
+            if all((word, n) in sent and all(_longer_word(card, word, *sent[word, n], language) for card in now[n])
+                   for n in ids)}
+
+
+def _longer_word(card, made, orth, reading, spellings, language):
+    """Is `card` another, longer word than `made` for certain (`edited_away`)? `spellings`: every way Connect wrote or
+    sent the made word."""
+    from app.connect import sentences
+    han = set(_HAN.findall("".join(spellings)))
+    if card in spellings or not any(s in card and _HAN.search(s) for s in spellings) or not set(
+            _HAN.findall(card)) - han:
+        return False
+    return sentences.card_tokenize(language) is not None and not _same_word(card, made, orth, reading, language)
+
+
+def _sent(language, note_ids):
+    """{(word, note id): (orth, reading, {every spelling of it Connect wrote or sent to Anki Miner})} for the cards
+    Connect made among `note_ids`. Read-only, without the ledger's own open (`ledger.left_of`); {} with no ledger."""
+    from pathlib import Path
+    from app.connect import ledger as ledger_mod
+    path, out = ledger_mod.path(), {}
+    if not os.path.exists(path):
+        return out
+    conn = sqlite3.connect(Path(os.path.abspath(path)).as_uri() + "?mode=rw", uri=True, timeout=2.0)
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        for i in range(0, len(note_ids), 500):
+            part = note_ids[i:i + 500]
+            for word, note, orth, reading, picked in conn.execute(
+                    "SELECT o.word, o.note_id, o.orth, o.reading, j.picked FROM outcomes o JOIN jobs j ON j.id = "
+                    "o.job_id WHERE j.language = ? AND o.outcome = 'made' AND o.note_id IN "
+                    f"({','.join('?' * len(part))})", [language] + part):
+                spellings = {word, orth}
+                for w in (json.loads(picked or "{}") or {}).get("words") or ():
+                    if w.get("word") == word:
+                        spellings |= {w.get("orth"), w.get("surface"), *(w.get("sent") or ())}
+                out[word, int(note)] = (orth, reading, spellings - {None, ""})
+    finally:
+        conn.close()
     return out
 
 

@@ -35,6 +35,9 @@ mark_new_files`, taken here) get their newly listed words as `NEW_FILES` jobs, a
   never your history); switched on again, `forget` makes the next look a first look. A look at the same run signature
   does nothing.
 
+- **A made word freed** (`library.edited_away`: 棘, whose card the learner corrected to 毒棘) was on the list all along:
+  the first look after it counts it as newly listed, once (the ledger's `freed`), whatever becomes of its job.
+
 Pure apart from the ledger and the store it is handed; the caller reads the list under `results`
 (`app/cli/connect_verbs.py`). Light: the standard library only.
 """
@@ -74,6 +77,7 @@ def check(store, language, listed, signature, file_words, ledger=None, waiting=N
     ledger = ledger or Ledger()
     try:
         now = {(str(w), str(r)) for w, r in listed}
+        freed = library.edited_away(store)              # (read before the transaction: it may build the tokenizer)
         with ledger.transaction():
             recorded_signature, recorded = ledger.recorded_list(language)
             if recorded_signature == signature:
@@ -81,17 +85,20 @@ def check(store, language, listed, signature, file_words, ledger=None, waiting=N
             if recorded_signature is None:
                 ledger.take_new_files(language)  # a first look (Connect on again too) lists every word: none lacks its own
                 ledger.record_list(language, signature, now)
+                ledger.record_freed(language, freed)
                 out["first"] = True
                 return out
             if ledger.in_flight(language):
                 out["waiting"] = True
                 return out
-            new = now - recorded
+            fresh = freed - ledger.recorded_freed(language)
+            new = (now - recorded) | {key for key in now if key[0] in fresh}
             out["new"] = len(new)
             marked = ledger.take_new_files(language)    # taken whatever the raise: a mark is one look's
             if new:                              # TOP-UP: each mined episode ahead of you, its new words (the cap's)
                 out["queued"] = _queue(store, language, ledger, new - set(waiting or ()), file_words or {}, marked)
             ledger.record_list(language, signature, now)
+            ledger.record_freed(language, freed)
             ledger.owe_resort(language)
         return out
     finally:

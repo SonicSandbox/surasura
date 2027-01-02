@@ -1262,6 +1262,17 @@ class Ledger:
                               [(language, str(w), str(r)) for w, r in keys])
         self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (f"listed:{language}", signature))
 
+    def recorded_freed(self, language):
+        """The made words the last look at the list found freed (`library.edited_away`): never new a second time."""
+        row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (f"freed:{language}",)).fetchone()
+        return set(json.loads(row[0])) if row else set()
+
+    def record_freed(self, language, words):
+        """... as this look found them (inside the caller's transaction)."""
+        if set(words) != self.recorded_freed(language):
+            self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                              (f"freed:{language}", json.dumps(sorted(words), ensure_ascii=False)))
+
     def forget_list(self, language):
         """Connect switched on again: the next look records the list and mines nothing (inside the caller's
         transaction)."""

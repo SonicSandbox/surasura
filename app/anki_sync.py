@@ -1778,6 +1778,16 @@ def note_words(language):
     return out
 
 
+def card_words(language):
+    """{note id: {every word the last sync read its card to hold}} — the studied cards' (the state's `note_terms`: the
+    mature ones too, which `note_words` doesn't name), the young ones' and the new ones'. More than one: the records
+    disagree, or the card holds several. Read-only, no Anki call; {} for anyone who never synced."""
+    out = {n: {k for k in keys if k} for n, keys in _note_terms(load_state(language).get("note_terms")).items()}
+    for n, word in note_words(language).items():
+        out.setdefault(n, set()).add(word)
+    return out
+
+
 def _note_word(note, fields, language):
     """A notesInfo note's word, or None when it holds none: the known sync's WORD field (`word_field`: Auto = the
     first; never the "Also read" field, even on a note type that lacks the word field), read the way Junban reads it

@@ -1185,6 +1185,11 @@ class Ledger:
                                  store_id, asked_at))
         return cur.lastrowid
 
+    def keep_words(self, job_id, words):
+        """VIDEO-SEASON: a waiting level job keeps only `words` (the others moved to jobs of their own)."""
+        self.conn.execute("UPDATE jobs SET words = ?, updated_at = ? WHERE id = ?",
+                          (json.dumps(sorted(set(words)), ensure_ascii=False), _now(), job_id))
+
     def waiting_words(self, language, whys=(LEFT_WAITS,), needs=False):
         """SPOILER-SAFE: `waiting_of` for the items no open job of their own holds (it picks them again itself)."""
         found = waiting_of(self.conn, language, whys, needs)

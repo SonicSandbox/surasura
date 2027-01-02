@@ -1,8 +1,8 @@
 """A word Surasura moved to another episode's line never waits for that episode's video (VIDEO-SEASON).
 
 A best sentence's job is Surasura's own choice, nobody asked for it: found to have no video, it waited in silence at
-every start, and the word had no card though other episodes say it. Its words go to their best line that can be made
-now, by themselves, a job waiting from before this too. A word the learner asked for still asks for its video.
+every start, and the word had no card though other episodes say it. Each word goes to its best line that can be made
+now, by itself, a job waiting from before this too; one with none waits alone. A word the learner asked for still asks for its video.
 
 `FakeSteps` and a real ledger; the picker's answer is a stand-in (its own tests: `test_sentences.py`).
 """
@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app import library_store
 from app.connect import level, runner, sentences
 from app.connect.ledger import Ledger
 from tests.connect.fake_steps import FakeSteps
@@ -23,12 +24,15 @@ def ledger(tmp_path):
         yield led
 
 
-def _picker(monkeypatch, lines):
+def _picker(monkeypatch, lines, crowded=()):
+    # (`crowded`: the episodes whose line holds another new word)
     asked = []
 
     def choose(lang, keys, reach=None, **_):
         asked.append((lang, keys))
-        return {k: [SimpleNamespace(item_id=i, text="…") for i in lines.get(k, ()) if reach(i)][:1] for k in keys}
+        assert library_store._span() is not None, "every episode asked for its video in one open of the store"
+        return {k: [SimpleNamespace(item_id=i, text="…", others=int(i in crowded))
+                    for i in lines.get(k, ()) if reach(i)][:1] for k in keys}
     monkeypatch.setattr(sentences, "choose", choose)
     return asked
 
@@ -57,13 +61,63 @@ def test_its_words_go_to_lines_that_can_be_made_and_nothing_waits(tmp_path, ledg
     assert jobs[14]["state"] == jobs[15]["state"] == "done" and mined == sorted([one[0], two[0]])
 
 
-def test_a_word_with_no_other_line_waits_as_before_and_none_of_its_job_moves(tmp_path, ledger, monkeypatch):
-    one, two = WORDS["ja"]
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_word_with_no_other_line_waits_as_before_and_never_holds_the_others_back(tmp_path, ledger, monkeypatch, lang):
+    one, two = WORDS[lang]
     _picker(monkeypatch, {one: [14]})
-    _queue(ledger, "ja", 13, [one, two])
-    jobs, mined = _run(tmp_path, ledger, "ja", gone=(13,))
+    _queue(ledger, lang, 13, [one, two])
+    jobs, mined = _run(tmp_path, ledger, lang, gone=(13,))
     assert (jobs[13]["state"], jobs[13]["reason"]) == ("waiting", runner.LEVEL_NO_VIDEO)
-    assert list(jobs) == [13] and not mined
+    assert jobs[13]["words"] == [two] and jobs[14]["words"] == [one] and mined == [one[0]]
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_line_with_another_new_word_is_none_a_card_can_be_made_from(tmp_path, ledger, monkeypatch, lang):
+    # why: the gate refuses it there (every card i+1), so the word left its own good line for no card at all
+    one, _two = WORDS[lang]
+    _picker(monkeypatch, {one: [14]}, crowded=(14,))
+    _queue(ledger, lang, 13, [one])
+    jobs, mined = _run(tmp_path, ledger, lang, gone=(13,))
+    assert list(jobs) == [13] and jobs[13]["state"] == "waiting" and not mined
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_the_real_picker_passes_over_a_crowded_line_and_asks_for_each_video_once(tmp_path, ledger, monkeypatch, lang):
+    from app import sentence_score
+    from tests.connect.test_e_connect_score import World
+    from tests.connect.test_e_fast_reads import LINES
+    from tests.test_sentence_score import L as Line
+    word = {"ja": ("文化祭", "ぶんかさい"), "zh": ("夜市", "yèshì")}[lang]
+    monkeypatch.setattr(sentences, "young_weights", lambda language, read=None: {})
+    w = World(monkeypatch, lang)
+    episodes = [(f"ep{n:02d}", [text]) for n, text in enumerate(LINES[lang][:3], 1)]
+    tab = w.lib.table([word, ("老婆", "")], episodes, lambda f, n, t: Line(
+        0, f, n, t, word[0], cow=(0,) if f == 1 else ()), cowords=[(-1, [])], folder="HighPriority/show")
+    monkeypatch.setattr(sentence_score, "_table", lambda language: tab)
+    for n, (name, texts) in enumerate(episodes, 1):
+        w.tokens[w.path(name)] = [(t, []) for t in texts]
+        w.place(name, 12 + n, ctx=1.0 - n / 10)         # 13: its own; 14: the next best, crowded; 15: clean
+    _queue(ledger, lang, 13, [word])
+    asked, steps = [], FakeSteps(str(tmp_path), {"line": {lang: []}, "videos": {"13": None}})
+    real = steps.video
+    monkeypatch.setattr(steps, "video", lambda la, job: asked.append(job["item_id"]) or real(la, job))
+    job = ledger.job_by_id(ledger.jobs(lang)[0]["id"])
+    assert runner._rehome(steps, ledger, lang, job) is True
+    assert {j["item_id"]: j["state"] for j in ledger.jobs(lang)} == {13: "skipped", 15: "queued"}
+    assert len(asked) == len(set(asked)) and 13 not in asked
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_word_that_got_its_card_meanwhile_gets_no_second_one_and_its_job_ends(tmp_path, ledger, monkeypatch, lang):
+    # why: a job waiting since weeks; its word made elsewhere, or swapped to another line since
+    one, two = WORDS[lang]
+    _picker(monkeypatch, {one: [14], two: [14]})
+    _queue(ledger, lang, 13, [one, two])
+    steps = FakeSteps(str(tmp_path), {"line": {lang: []}, "videos": {"13": None}})
+    steps.anki.add(one[0], "the learner's own")
+    runner.run({}, [lang], steps=steps, ledger=ledger, sleep=lambda s: None, looks=1)
+    assert [w for e in steps.log if e[0] == "mine" for w in e[3]] == [two[0]]
+    assert {j["item_id"]: j["state"] for j in ledger.jobs(lang)} == {13: "skipped", 14: "done"}
 
 
 def test_another_level_job_and_one_the_learner_asked_for_keep_their_episode(tmp_path, ledger, monkeypatch):
@@ -76,14 +130,22 @@ def test_another_level_job_and_one_the_learner_asked_for_keep_their_episode(tmp_
     assert not asked and 14 not in jobs
 
 
-def test_a_picker_that_fails_or_an_open_job_in_the_way_moves_nothing(tmp_path, ledger, monkeypatch):
+def test_a_picker_or_a_ledger_that_fails_moves_nothing_and_an_open_job_keeps_only_its_own_word(
+        tmp_path, ledger, monkeypatch):
     one, two = WORDS["ja"]
     _picker(monkeypatch, {one: [14], two: [15]})
     _queue(ledger, "ja", 13, [one, two])
     _queue(ledger, "ja", 15, [("老婆", "ロウバ")], source=level.TOP_UP)          # the raise's own: it takes no other word
     job = next(j for j in (ledger.job_by_id(x["id"]) for x in ledger.jobs("ja")) if j["item_id"] == 13)
     steps = FakeSteps(str(tmp_path), {"line": {"ja": []}, "videos": {"13": None}})
-    assert runner._rehome(steps, ledger, "ja", job) is False
-    assert {j["item_id"] for j in ledger.jobs("ja")} == {13, 15}, "the one that could go is taken back too"
-    monkeypatch.setattr(sentences, "choose", lambda *a, **k: (_ for _ in ()).throw(OSError("busy")))
-    assert runner._rehome(steps, ledger, "ja", job) is False
+    def words():
+        return {j["item_id"]: ledger.job_by_id(j["id"])["words"] for j in ledger.jobs("ja")}
+    was = words()
+    with monkeypatch.context() as m:        # the ledger fails at the last write: the move is undone whole
+        m.setattr(ledger, "keep_words", lambda *a: (_ for _ in ()).throw(OSError("disk")), raising=False)
+        assert runner._rehome(steps, ledger, "ja", job) is False and words() == was
+    with monkeypatch.context() as m:
+        m.setattr(sentences, "choose", lambda *a, **k: (_ for _ in ()).throw(OSError("busy")))
+        assert runner._rehome(steps, ledger, "ja", job) is False and words() == was
+    assert runner._rehome(steps, ledger, "ja", job) is False, "one still waits"
+    assert words() == {13: [two], 14: [one], 15: [("老婆", "ロウバ")]}

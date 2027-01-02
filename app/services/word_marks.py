@@ -201,7 +201,7 @@ def marks_digest(path):
     _data, words = anki_sync._read_known_file(None, path)
     held = sorted({(_norm(e.get("dictForm")), "known" if _ours(e) else "learning") for e in words or ()
                    if _ours(e) or _turned(e)})
-    return hashlib.sha256(json.dumps(held).encode("ascii")).hexdigest()[:16] if held else "none"
+    return hashlib.sha256(json.dumps(held).encode("ascii")).hexdigest() if held else "none"
 
 
 def marks(language, known=None):

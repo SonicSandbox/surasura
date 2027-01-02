@@ -230,7 +230,7 @@ class SettingsService:
         with self._lock:
             if self._base is not None:
                 return
-            self._base = self._started_on = settings_manager.load_settings()
+            self._base = self._started_on = settings_manager.load_settings(waits=())    # (the window's thread)
             self._failing_since, self._held_said, self.started_unread = time.monotonic(), True, True
         window_idle.thread(self._read_late, name="settings-read", tier=window_idle.T1).start()
 
@@ -274,7 +274,7 @@ class SettingsService:
     def _now(self):
         """(Holding `_lock`.) `get()`'s answer."""
         if self._frozen is None:
-            base = copy.deepcopy(self._base) if self._base is not None else settings_manager.load_settings()
+            base = copy.deepcopy(self._base) if self._base is not None else settings_manager.load_settings(waits=())
             for key, (value, _seq) in self._pending.items():
                 _lay(base, key, value, self._seen.get(key, _READ))
             self._frozen = freeze(base)

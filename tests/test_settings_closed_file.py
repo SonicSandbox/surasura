@@ -197,6 +197,17 @@ def test_a_file_closed_past_the_start_is_known_as_unread_and_read_once_it_opens(
     assert h.read_settings() == {**LEARNER, "words_per_day": 7}
 
 
+def test_a_window_that_shows_its_defaults_meanwhile_does_not_wait_for_them(learner):
+    """Before the first read, and once the start's own wait is over: the defaults at once, on the window's thread."""
+    with h.Closed(learner):
+        service = SettingsService(delay=0.0, load=False)
+        with never_waits():
+            assert service.get()["target_language"] == "ja"
+            service._start_unread()
+        assert service.unread
+    assert h.until(lambda: not service.unread, 10) and service.get()["target_language"] == "zh"
+
+
 def test_a_change_made_while_the_file_is_unread_joins_what_the_file_holds(monkeypatch):
     """The window shows the defaults then: a press writes a whole list or table made from them. Only what the press
     changed may reach the learner's own, whichever way it was given, and the window shows the same at once."""

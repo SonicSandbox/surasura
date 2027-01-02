@@ -2881,7 +2881,7 @@ class _Wanted:
         number = its[1:] == want[1:] if want and its else view_rows.episode_number(name) == self.number
         season, known = season_of(path)
         fits = number and self.sure and known and (None in (season, self.season) or season == self.season)
-        named = number and (want is None or (its[0] if its else season) in (None, want[0]))
+        named = number and (want is None or (its[0] if its else season) in (None, want[0], self.season))
         return fits, number if fits else named, season if known and isinstance(season, int) else None
 
 

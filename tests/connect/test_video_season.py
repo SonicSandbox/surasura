@@ -206,6 +206,14 @@ def test_find_videos_shows_another_seasons_as_a_question_never_as_found(show):
     assert _same(path, second) and "found" in why
 
 
+def test_the_very_number_looked_for_in_another_seasons_folder_is_asked_about_never_said_to_be_nowhere(show):
+    # why: the card said *nothing with "S02E10" in its name* of a file named just so
+    odd = _video(os.path.join(os.path.dirname(show.first), os.path.basename(show.second)))
+    asked = needs.STRINGS["why_season_unsure"].format(name=os.path.basename(odd))
+    assert _find(show)[1:] == (None, asked)
+    assert needs.find_in_folder(_card(show, 10), str(show.videos))[0][1:] == (None, asked)
+
+
 def test_find_videos_finds_a_later_season_numbered_plainly_and_asks_about_the_first(tmp_path, show):
     show.rel = show.rel.rsplit("/", 1)[0] + "/10.srt"            # no season written beside its number
     _video(show.first)

@@ -278,7 +278,14 @@ def test_the_reader_tells_the_counter_of_new_numbers_even_where_no_mined_row_mov
     counter.want = lambda asks, rows=(), numbers=None: (told.append(numbers), real(asks, rows))
     _seed, reader, views = _reader(language, counter, {})
     table, version = reader.numbers()[1], [1]
-    reader.numbers = lambda: (version[0], table)
+
+    class _Numbers:                                          # (its `changed`: no row's figures moved)
+        def __call__(self):
+            return version[0], table
+
+        def changed(self, _since):
+            return set()
+    reader.numbers = _Numbers()
     reader.start()
     try:
         assert _wait(lambda: views and views[-1].state == "full" and told and told[-1] == 1)

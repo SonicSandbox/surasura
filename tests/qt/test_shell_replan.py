@@ -286,3 +286,39 @@ def test_closing_with_no_settle_pending_closes_at_once(qapp):
         assert not win.isVisible() and win._quit is None
     finally:
         services.shutdown(0.05)
+
+
+# --- a setting written (GENERATE-OWES) ------------------------------------------------------------------------------ #
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_every_setting_a_run_reads_tells_the_keeper_once_and_no_other_does(qapp, tmp_path, monkeypatch, language):
+    # Why: *Spoilers* chosen, and the later episodes' sentences stayed (walk J3): only the level's own keys were told
+    from app import settings_placement
+    from tests.qt.test_jobs_bar import World
+    w = World(qapp, logs_folder=str(tmp_path / "logs"))
+    try:
+        w.services.settings.set({"target_language": language}, now=True)
+        w.win._language_asked = language
+        told = []
+        monkeypatch.setattr(w.services, "replan", SimpleNamespace(
+            settings_changed=lambda: told.append("setting"), level_changed=lambda: told.append("level"),
+            report_changed=lambda: told.append("report"), list_owed=lambda: None, generate_coming=lambda: True))
+        seen = set()
+        for key in settings_placement.PLACED:
+            if key == "target_language":
+                continue
+            del told[:]
+            w.win._duty_settings([key])
+            kind = settings_placement.kind(key, language)
+            want = ["level"] if w.services.level_moved([key]) else ["setting"] if kind == "analysis" else []
+            want += ["report"] if kind == "report" else []
+            assert told == want, key
+            seen.update(want)
+        assert seen == {"setting", "level", "report"}
+        del told[:]
+        w.win._duty_settings(["logic.spoilers", "logic.sentence_sources", "logic.context.max_chars"])
+        assert told == ["setting"], "several at once (an import) are one look"
+        del told[:]
+        w.win._duty_settings(["logic.spoilers", "logic.selection.band"])
+        assert told == ["level"]
+    finally:
+        w.close()

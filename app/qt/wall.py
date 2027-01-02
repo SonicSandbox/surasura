@@ -821,6 +821,13 @@ class Wall(rows.RowsView):
         self.picked_ep = None if self.picked_ep == ep.id else ep.id
         self.viewport().update(self.panel_rect(self.model().open_key) or QRect())
 
+    def mark_ids(self, *args, **kw):
+        """(A press's mark: on its cover at once, and on the open title's ⋯.)"""
+        shown = super().mark_ids(*args, **kw)
+        if self.panels:
+            self.viewport().update(self.panel_rect(self.panels[-1].key) or QRect())
+        return shown
+
     def _act(self, idx, part):
         if part[0] == "fin-ep":
             self.pick_ep(part[3])

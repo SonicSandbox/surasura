@@ -9,6 +9,7 @@ from PyQt6.QtTest import QTest
 from app.qt import covers as qcovers
 from app.qt import freeze, motion, rows, strings
 from app.qt import wall as wall_module
+from app.qt.wall import WallDelegate
 from app.qt.screens import FinishedPage
 from app.services import stats, view_rows
 from tests.qt.conftest import wait_until
@@ -414,6 +415,27 @@ def test_put_back_on_a_cover_and_in_an_open_title_is_that_titles(wall, language)
     lst.open_title(_row(lst, 1).key)
     press(1)
     assert asked == [_row(lst, 2).key, _row(lst, 1).key, _row(lst, 1).key]
+
+
+def test_a_presss_mark_turns_on_its_cover_and_on_the_open_titles_options_and_leaves_both(wall, monkeypatch):
+    _seed, _win, lst = wall()
+    row, drawn = _row(lst), []
+    monkeypatch.setattr(WallDelegate, "_paint_marked", lambda self, p, rect, place="button": drawn.append(QRect(rect)))
+    lst.open_title(row.key)
+    settle()
+    painted, real = [], wall_module.Wall.paintEvent
+    monkeypatch.setattr(wall_module.Wall, "paintEvent", lambda self, e: painted.append(e.region()) or real(self, e))
+    ids = [row.episodes[0].id]
+    lst.mark_ids(ids)
+    settle()
+    on = {(r.x(), r.y()) for r in drawn}
+    more = [p[1] for p in lst.delegate.parts(lst.model().entries[lst.order[0]], lst.visualRect(_index(lst))) if p[0] == "more"]
+    assert len(more) == 2 and on == {(r.x(), r.y()) for r in more}
+    assert all(any(region.contains(r.center()) for region in painted) for r in more), "drawn where it can be seen"
+    drawn.clear()
+    lst.unmark(ids)
+    lst.viewport().repaint()
+    assert not drawn and not lst.marked
 
 
 def test_adding_what_was_finished_before_takes_a_press_that_began_there(wall):

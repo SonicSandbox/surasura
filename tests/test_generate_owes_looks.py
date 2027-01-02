@@ -10,12 +10,11 @@ One real Generate per language on the plan file's small Japanese and Chinese lib
 """
 import json
 import os
-import threading
 import time
 
 import pytest
 
-from app import analyzer, anki_sync, path_utils, run_args, settings_manager, settings_placement
+from app import analyzer, anki_sync, run_args, settings_manager, settings_placement
 from app.services import journey as J
 from app.services import replan_host as R
 from app.services import word_marks

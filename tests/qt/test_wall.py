@@ -258,6 +258,16 @@ def test_a_longer_wait_lights_the_places_from_the_eye_outward(clock):
     assert u.place(0, 0) > u.place(60, 0) >= 0.33
 
 
+def test_the_frames_edges_fall_on_the_ground_of_the_page_that_shows(wall):
+    """A black band lay between the frame and the stone, above and below the covers."""
+    _seed, win, lst = wall()
+    below = [w for w in win.page_widgets["finished"].children() if w.objectName() == "edge-bottom"]
+    assert win.edge_top.ground == win.page_widgets["finished"].ground == "case-stone"
+    assert [w.ground for w in below] == ["case-stone"] and lst.ground == rows.c("case-stone").rgb()
+    win.show_tab("current")
+    assert win.edge_top.ground == "bg"
+
+
 # --- another language's library ------------------------------------------------------------------------------------------ #
 @pytest.mark.parametrize("language, other", (("ja", "zh"), ("zh", "ja")))
 def test_a_language_switch_leaves_no_title_standing_open_on_the_other_librarys_wall(opened, language, other):

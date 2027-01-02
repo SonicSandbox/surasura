@@ -393,6 +393,7 @@ class CurrentPage(Page):
 
 class FinishedPage(Page):
     defer_hidden = True                             # a4 (A2): its list follows the views once it shows (or at rest)
+    ground = "case-stone"                           # the stone its covers lie in (the frame's edges fall on it too)
 
     def make_list(self, *args, **kw):               # FIN-WALL: its titles as a wall of covers
         from app.qt import wall
@@ -403,7 +404,7 @@ class FinishedPage(Page):
         self.list.add_requested.connect(lambda: self._ask(self.on_import))
         self.setAutoFillBackground(True)            # (the stone the covers lie in)
         palette = self.palette()
-        palette.setColor(self.backgroundRole(), rows.c("case-stone"))
+        palette.setColor(self.backgroundRole(), rows.c(self.ground))
         self.setPalette(palette)
         from app.qt import help_card                # help cards (§6.4): the ? is a press now — Finished's card
         self.help = help_card.help_mark("finished", self)

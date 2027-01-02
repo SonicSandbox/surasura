@@ -167,23 +167,30 @@ class EdgeStrip(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setFixedHeight(F["edge-strip"])
-        self._pix = self._key = None
-        self.pictures = 0                                   # pictures built (tests: once per width × ratio)
+        self._pix, self._key, self.ground = {}, None, "bg"  # (the ground of the page it lies on: Finished's is its own)
+        self.pictures = 0                                   # pictures built (tests: once per width × ratio × ground)
+
+    def set_ground(self, name):
+        if name != self.ground:
+            self.ground = name
+            self.update()
 
     def paintEvent(self, _event):
         dpr = self.devicePixelRatioF() or 1.0
         key = (self.width(), self.height(), dpr, style.current()[0])
         if key != self._key:
-            self._pix, self._key = self._picture(self.width(), self.height(), dpr), key
+            self._pix, self._key = {}, key
+        if self.ground not in self._pix:
+            self._pix[self.ground] = self._picture(self.width(), self.height(), dpr)
             self.pictures += 1
         p = QPainter(self)
-        p.drawPixmap(0, 0, self._pix)
+        p.drawPixmap(0, 0, self._pix[self.ground])
         p.end()
 
     def _picture(self, w, h, dpr):
         pix = QPixmap(max(1, math.ceil(w * dpr)), max(1, math.ceil(h * dpr)))
         pix.setDevicePixelRatio(dpr)
-        pix.fill(rows.c("bg"))
+        pix.fill(rows.c(self.ground))
         q = QPainter(pix)
         wide = 4 * h                                        # the band reaches past both sides: no side edges
         if self.side == "top":

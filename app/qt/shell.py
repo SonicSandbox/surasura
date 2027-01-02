@@ -2054,6 +2054,8 @@ class ShellWindow(QMainWindow):
         root.addWidget(self.edge_top)
         self.pages = QStackedWidget(central)
         self.pages.setObjectName("pages")
+        self.pages.currentChanged.connect(                    # (the edge falls on the ground of the page that shows)
+            lambda i: self.edge_top.set_ground(getattr(self.pages.widget(i), "ground", "bg")))
         self.page_widgets = {}
         self.standing = standing_service.Hidden()             # round 8 row 54: the run lines ✕ hid (this session)
         self.offline_hidden = set()                           # ... the offline line's (the seen file's, and ✕ since)
@@ -2999,7 +3001,9 @@ class ShellWindow(QMainWindow):
         other pages out again). -> the dock, or None."""
         dock = None
         for name, page in self.page_widgets.items():
-            page.layout().addWidget(frame.EdgeStrip("bottom", page))
+            edge = frame.EdgeStrip("bottom", page)
+            edge.set_ground(getattr(page, "ground", "bg"))
+            page.layout().addWidget(edge)
             if name == "current" and self.services.library is not None:
                 dock = frame.GoalDock(page)
                 dock.setVisible(False)                         # until the reader's first view says Goal

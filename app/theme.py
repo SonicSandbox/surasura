@@ -120,6 +120,9 @@ MIXES = {
     "cut-wall-top": ("brief §5", ("mix", "cut", 40, "#000000", None)),
     "cut-wall-low": ("brief §5", ("mix", "line-hi", 55, "frame", None)),
     "well-lit": ("brief §2, the buckets", ("mix", "ok", 12, "cut", None)),
+    # Finished's wall, a case cut into the stone: the stone, the bottom of a hole, and the lower edge's light (its bright part)
+    "case-stone": ("FIN-LOOK B", "#0d131c"), "case-hole": ("FIN-LOOK B", "#05080d"),
+    "case-lip": ("FIN-LOOK B", "#3c4d68"), "case-lip-hi": ("FIN-LOOK B", "#7088ab"),
     # a row under the hand: the reference's ground for it, as written (list-r14m :663); W3.1a adds the lift
     "row-hover": ("list-r14m :663", "#0d121a"),
     # a row or an episode picked for *Group…* (LM11b G4): a breath of the accent over it, ringed in the accent
@@ -439,6 +442,7 @@ MOTION = MappingProxyType({
     "usher-light": 160,                  # ... and one place's light coming up into its picture
     "page-light": 400, "page-light-tick": 32,    # a page just opened: one light across its places, and how often it is
     # painted (every frame costs a 4K window a whole flush: half as often is half the light's price)
+    "page-light-wait": 400,              # ... and what it gives in all to covers still being read on its way
     "title-open": 240, "month-stays": 700,   # a finished title opening in the wall · the month beside the scroll bar
     "tooltip-delay": 380, "tooltip-again": 60,
     "tooltip-again-within": 500, "fit-debounce": 80, "drag-start-px": 6, "click-swallow-after-drag": 50,

@@ -1387,7 +1387,8 @@ class Usher:
     content may still be there in a moment, and it ends with the last one.
 
     `arrive(ways)`: the page was just opened. Everything is there, dimmed (`DIM`), and one light crosses it: each place
-    comes to full as it passes (`dim`, `glint`). What still loads then is lit by that same light, never by a second one.
+    comes to full as it passes (`dim`, `glint`). What isn't in yet (`await_`) comes up as the light reaches it: the light
+    slows for it, `page-light-wait` in all, then goes on, and a later one has a light of its own (`land`).
     A key, a press or a wheel meanwhile ends it (`_Hurry`).
 
     `begin(eye, reach)` when something is missing · `land(keys)` as it comes · `light(key)` 0..1 (1: draw it plainly) ·
@@ -1400,7 +1401,8 @@ class Usher:
         self.eye, self.reach, self.began = (0.0, 0.0), 1.0, None
         self._wave = self._lit = None
         self._ways = self._crossing = self._hurry = None        # the opening's light: its way, its animation, its ear
-        self._at, self.stepped, self._tick = {}, (), 0          # ... each place's step, and those this frame changed
+        self._at, self.stepped = {}, ()                         # ... each place's step, and those this frame changed
+        self.late, self._awaited = set(), {}                    # ... places it brings up from nothing · what is to come
 
     DIM, BAND, STEPS = 0.55, 0.40, 3                # a page's light as it opens · the light's width, in ways across · in
     # how many steps a place comes to full (each one is its picture painted once: the whole light's cost)
@@ -1409,36 +1411,72 @@ class Usher:
         """`ways`: place -> 0..1, how far along the light's way it is. It sets off after the first frame (`go`)."""
         self.arrived()
         if ways and not freeze.frozen():
-            self._ways, self._at, self.stepped, self._tick = ways, dict.fromkeys(ways, 0), (), 0
+            self._ways, self._at, self.stepped = ways, dict.fromkeys(ways, 0), ()
 
     def go(self):
         """(The page's first frame is painted.)"""
         if self._ways is None or self._crossing is not None:
             return
-        self._hurry = _Hurry(self)
-        self._crossing = clock().animate(duration("page-light"), self._crossed, on_done=self.arrived, points="linear",
-                                         kind="fade", owner=self.owner, on_end=self.arrived)
+        self._hurry, self._last = _Hurry(self), clock().now()
+        self._front = self._held = 0.0
+        self._tick = 0
+        self._crossing = clock().animate(duration("page-light") + 2 * duration("page-light-wait"), self._crossed,
+                                         on_done=self.arrived, points="linear", kind="fade", owner=self.owner,
+                                         on_end=self.arrived)
+
+    @property
+    def set_off(self):
+        return self._crossing is not None
+
+    def await_(self, missing):
+        """`missing`: what the first frame had no picture for, name -> its places."""
+        self._awaited = {name: [n for n in places if n in self._ways] for name, places in missing.items()}
+        self.late = {n for places in self._awaited.values() for n in places}
+
+    def came(self, names):
+        """Those of `names` the light has passed already: they come up on their own."""
+        behind = []
+        for name in names:
+            places = self._awaited.pop(name, ())
+            if any(self._at.get(n, 0) for n in places):
+                behind.append(name)
+                self.late.difference_update(places)
+        return behind
+
+    def _pace(self):
+        """How fast the light goes now, 0.08..1: slower the nearer it is to a place still empty."""
+        ahead = [self._ways[n] for places in self._awaited.values() for n in places if not self._at[n]]
+        if not ahead or self._held >= duration("page-light-wait"):
+            return 1.0
+        return min(1.0, max(0.08, (min(ahead) - self._front * (1.0 + self.BAND)) / 0.2))
 
     def _crossed(self, v):
         """(A frame.) Only the places whose light changes a step are painted. Reduced motion: all of them together."""
-        tick = int(v * duration("page-light") / duration("page-light-tick"))
-        if tick == self._tick and v < 1.0:
+        now = clock().now()
+        dt, self._last = min(50.0, now - self._last), now           # (a stall is no reason for the light to leap)
+        reduced, pace = clock().mode.reduced, self._pace()
+        self._held += dt * (1.0 - pace)
+        self._front = max(self._front, v) if reduced else min(1.0, self._front + dt * pace / duration("page-light"))
+        self._tick += dt
+        if self._tick < duration("page-light-tick") - 8 and self._front < 1.0:
             return
-        front, n, at, self._tick = v * (1.0 + self.BAND), self.STEPS, self._at, tick
-        if clock().mode.reduced:
-            now = {place: int(v * n) for place in at}
+        self._tick, front, n, at = 0, self._front * (1.0 + self.BAND), self.STEPS, self._at
+        if reduced:
+            now = dict.fromkeys(at, int(self._front * n))
         else:
             now = {place: min(n, max(0, int((front - way) / self.BAND * n + 1e-6))) for place, way in self._ways.items()}
         self.stepped = [place for place, k in now.items() if k != at[place]]
         self._at = now
         if self.stepped:
             self.on_frame(None)
+        if self._front >= 1.0 and self._ways is not None:
+            self.arrived()
 
     def arrived(self):
         """The light is across, or nobody waits for it any more: everything at full."""
         going, short = self._crossing, self._ways is not None and min(self._at.values()) < self.STEPS
         self._ways = self._crossing = None
-        self.stepped = ()
+        self.stepped, self.late, self._awaited = (), set(), {}
         if self._hurry is not None:
             self._hurry.stop()
             self._hurry = None
@@ -1451,6 +1489,10 @@ class Usher:
     @property
     def arriving(self):
         return self._ways is not None
+
+    def up(self, place):
+        """How far a place the light brings up from nothing has come, 0..1."""
+        return self._at.get(place, 0) / self.STEPS
 
     def dim(self, place):
         """How much of its light a place still lacks while the page opens (0: none)."""

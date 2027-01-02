@@ -15,7 +15,7 @@ import math
 import time
 
 from PyQt6.QtCore import QModelIndex, QPoint, QPointF, QRect, QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPen, QRegion, QTransform
+from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPixmap, QRegion, QTransform
 from PyQt6.QtWidgets import QAbstractItemView, QWidget
 
 from app import scrub, theme
@@ -128,7 +128,6 @@ class WallDelegate(rows.RowDelegate):
 
 
 class Wall(rows.RowsView):
-    LIGHT = "corner"                                # or "tab": from the pressed tab outward (FIN-LIGHT: one of them stays)
     add_requested = pyqtSignal()                    # the first empty place: *Add what you finished before…*
     at = {}                                         # entry index -> its place (class defaults: Qt asks while it is made)
     order, panels, months, cols, q, dpr, cw, ch, xs, step, head, ph = (), (), (), 1, 1, 1.0, CELL, CELL_H, (0,), 158, TOP, 0
@@ -140,7 +139,9 @@ class Wall(rows.RowsView):
         self.delegate = WallDelegate(self)
         self.setItemDelegate(self.delegate)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)       # (a bar come or gone moves no cover)
-        self.ground = QColor(rows.c("bg")).rgb()
+        self.ground = rows.c("case-stone").rgb()
+        self.lip = (rows.c("case-lip").rgb(), rows.c("case-lip-hi").rgb())
+        self.hole = None                            # an empty place, drawn once at this size
         self.tiles = covers.Tiles(self._covers_in, owner=self)
         self.large = covers.Tiles(lambda _refs: self.viewport().update(), room_mb=8, owner=self)
         self.usher = motion.Usher(self, self._lit)
@@ -199,21 +200,19 @@ class Wall(rows.RowsView):
         self._lay()
         self.usher.over()
         if not event.spontaneous() and self.order:
-            self.usher.arrive(self._light_ways())
+            self.usher.arrive(self._light_ways(*self._in_sight()))
         super().showEvent(event)
 
-    def _light_ways(self):
-        """How far along the light's way each place in sight is, and an open title's panel (`motion.Usher.arrive`)."""
-        at = {n: self.place_rect(n).center() for n in range(*self._in_sight())}
-        at.update((x.key, self.panel_rect(x.key).center()) for x in self.panels if self.panel_rect(x.key) is not None)
-        if self.LIGHT == "corner":                  # from the top left corner to the bottom right one
-            way = {n: c.x() + c.y() * self.viewport().width() / max(1, self.viewport().height()) for n, c in at.items()}
-        else:
-            tab = self.window().tab_buttons["finished"]
-            eye = self.viewport().mapFromGlobal(tab.mapToGlobal(tab.rect().center()))
-            way = {n: math.hypot(c.x() - eye.x(), c.y() - eye.y()) for n, c in at.items()}
-        near, far = min(way.values(), default=0), max(way.values(), default=0)
-        return {n: (v - near) / max(1, far - near) for n, v in way.items()}
+    def _light_ways(self, a, b):
+        """How far along the light's way each place a..b is, and an open title's panel, from the top left corner to the
+        bottom right one (`motion.Usher.arrive`)."""
+        across, down = max(1, self.cols - 1), max(1, (b - 1) // self.cols - a // self.cols)
+        ways = {n: (n % self.cols / across + (n // self.cols - a // self.cols) / down) / 2 for n in range(a, b)}
+        for x in self.panels:
+            n = self._place_of(x.key)
+            if n in ways:
+                ways[x.key] = min(1.0, (0.5 + (n // self.cols - a // self.cols + 1) / down) / 2)
+        return ways
 
     def _lay(self):
         self._laid = self.model().entries
@@ -238,13 +237,14 @@ class Wall(rows.RowsView):
                 self.head = snap(self.delegate.sizeHint(None, self.model().index(i, 0)).height())
         self.at = {i: n for n, i in enumerate(self.order)}
         d = self.dpr
-        look = ((round(self.cw * d), round(self.ch * d)), theme.RADII["cover-tile"] * d, self.ground)
+        look = ((round(self.cw * d), round(self.ch * d)), theme.RADII["cover-tile"] * d, self.ground, self.lip)
         if look[0] != self.tiles.size:
             self._drawn.clear()
+            self.hole = None
         self.tiles.set_look(*look)
         self.tiles.screens((self.viewport().height() // self.step + 1) * self.cols)
         big = self.ph - gap
-        self.large.set_look((round(snap(big * CELL / CELL_H) * d), round(big * d)), theme.RADII["cover-tile"] * d, self.ground)
+        self.large.set_look((round(snap(big * CELL / CELL_H) * d), round(big * d)), *look[1:])
         keys = {self.model().entries[i][1].key for i in self.order}
         self.panels = [x for x in self.panels if x.key in keys]
         if self.model().open_key not in keys:
@@ -416,7 +416,8 @@ class Wall(rows.RowsView):
                 return
             self._lay()
             a, b = self._in_sight(h=like.window().height())
-            refs = self._refs(a, b)
+            ways = self._light_ways(a, b)           # (in the light's own order: it finds the ones it meets first)
+            refs = [r for n in sorted(range(a, b), key=ways.get) for r in self._refs(n, n + 1)]
             for n in range(a, min(b, len(self.order))):       # ... and the titles with no picture, a few a turn
                 row = self.model().entries[self.order[n]][1]
                 if row.cover is None or self.tiles.get(row.cover) is None and not self.tiles.coming(row.cover):
@@ -444,7 +445,9 @@ class Wall(rows.RowsView):
 
     def _covers_in(self, refs):
         if self.isVisible():
-            if time.monotonic() - self._scrolled > STILL_S:       # (under a scroll a cover is simply there)
+            if self.usher.arriving:                 # (the light brings up those it hasn't reached)
+                refs = self.usher.came(refs)
+            if refs and time.monotonic() - self._scrolled > STILL_S:       # (under a scroll a cover is simply there)
                 self.usher.land(refs)
             if self.usher.began is not None and not any(self.tiles.coming(r) for r in self._refs(*self._in_sight())):
                 self.usher.over()                   # the last one on screen is in
@@ -472,7 +475,10 @@ class Wall(rows.RowsView):
     def _ask(self, missing):
         """(A paint found places without their picture.) Read now, nearest the eye first."""
         eye, mid = self._eye(), QPoint(self.cw // 2, self.ch // 2)
-        near = sorted(missing, key=lambda m: (m[0].topLeft() + mid - eye).manhattanLength())
+        if self.usher.arriving:
+            near = sorted(missing, key=lambda m: m[0].x() / self.viewport().width() + m[0].y() / self.viewport().height())
+        else:
+            near = sorted(missing, key=lambda m: (m[0].topLeft() + mid - eye).manhattanLength())
         fresh = self.tiles.unasked([ref for _r, ref in near])
         if time.monotonic() - self._scrolled > STILL_S:           # (what a scroll comes to lights up as it lands)
             self.usher.begin((eye.x(), eye.y()), math.hypot(self.viewport().width(), self.viewport().height()))
@@ -490,11 +496,23 @@ class Wall(rows.RowsView):
                 self._draw_timer.start(0)
         return pix
 
+    def _cut(self, picture=None):
+        """`picture` lying in the stone as the covers read from disk do; None: an empty place, to its bottom."""
+        pix = QPixmap(*self.tiles.size)
+        pix.fill(rows.c("case-hole"))
+        p = QPainter(pix)
+        if picture is not None:
+            p.drawPixmap(pix.rect(), picture)
+        covers.cut_in(p, pix.width(), pix.height(), self.tiles.radius, self.lip, deep=picture is None)
+        covers.cut_corners(p, pix.width(), pix.height(), self.tiles.radius, self.ground)
+        p.end()
+        return pix
+
     def _draw_some(self):
         until, done = motion.clock().now() + DRAW_MS, []
         while self._to_draw:
             title = self._to_draw.pop(0)
-            self._drawn[title] = rows.cover(title, self.cw, self.ch, self.dpr, large=True)
+            self._drawn[title] = self._cut(rows.cover(title, self.cw, self.ch, self.dpr, large=True))
             done.append(title)
             if motion.clock().now() >= until:
                 break
@@ -502,6 +520,8 @@ class Wall(rows.RowsView):
             for title in list(self._drawn)[:200]:
                 del self._drawn[title]
         if self.isVisible():
+            if self.usher.arriving:
+                done = self.usher.came(done)
             self.usher.land(done)
             self._lit(done)
         if self._to_draw:
@@ -514,7 +534,7 @@ class Wall(rows.RowsView):
         p, clip, d = QPainter(self.viewport()), event.region(), self.dpr
         entries, n_titles = self.model().entries, len(self.order)
         a, b = self._in_sight()
-        missing, dressed, places, y0 = [], [], [], 0
+        missing, dressed, places, lacks, y0 = [], [], [], {}, 0
         for n in range(a, b):
             if n == a or n % self.cols == 0:
                 y0 = self._y(n // self.cols) - self.verticalScrollBar().value()
@@ -526,7 +546,7 @@ class Wall(rows.RowsView):
             gaps -= QRegion(r)
         if not gaps.isEmpty():
             p.setClipRegion(gaps)
-            p.fillRect(event.rect(), rows.c("bg"))
+            p.fillRect(event.rect(), rows.c("case-stone"))
             p.setClipping(False)
         if entries and entries[0][0] == rows.EMPTY:
             option = self.viewOptions() if hasattr(self, "viewOptions") else None
@@ -535,7 +555,6 @@ class Wall(rows.RowsView):
         opening = {x.key: x.k for x in self.panels}
         for n, r in places:
             if n >= n_titles:
-                p.fillRect(QRect(round(r.x() * d), round(r.y() * d), *self.tiles.size), rows.c("bg"))
                 self._paint_place(p, r, n - n_titles, d)
                 continue
             row = entries[self.order[n]][1]
@@ -548,13 +567,18 @@ class Wall(rows.RowsView):
                 else:
                     name = row.cover_title
                     pix = self._plain(name)
+            if pix is None and self.usher.arriving and not self.usher.set_off:
+                lacks.setdefault(name, []).append(n)
             light = self.usher.light(name) if pix is not None else 0.0
+            if n in self.usher.late:
+                light = self.usher.up(n) if pix is not None else 0.0
+                pix = pix if light else None
             if light < 1.0:
                 self._paint_slot(p, r, d)
             if pix is not None:
                 away = 1.0 - 0.65 * opening.get(row.key, 0.0)
                 if light == 1.0 and (away < 1.0 or pix.hasAlphaChannel()):
-                    p.fillRect(QRect(round(r.x() * d), round(r.y() * d), *self.tiles.size), rows.c("bg"))
+                    p.fillRect(QRect(round(r.x() * d), round(r.y() * d), *self.tiles.size), rows.c("case-stone"))
                 light *= away
                 if light < 1.0:
                     p.setOpacity(light)
@@ -570,6 +594,8 @@ class Wall(rows.RowsView):
         for x in self.panels:
             self._paint_panel(p, x, clip)
         if self.usher.arriving:
+            if lacks:
+                self.usher.await_(lacks)
             self._paint_light(p, places + [(x.key, self.panel_rect(x.key)) for x in self.panels])
         p.end()
         self.usher.go()
@@ -579,14 +605,15 @@ class Wall(rows.RowsView):
     def _paint_light(self, p, places):
         """The page as it opens: what the light hasn't reached lies under a thin dark, and where it passes a top edge
         shines."""
-        veil, shine, edge = QColor(rows.c("bg")), QColor(rows.c("ink")), theme.RADII["cover-tile"]
+        veil, shine, edge = QColor(rows.c("case-stone")), QColor(rows.c("ink")), theme.RADII["cover-tile"]
         for n, r in places:
             dim = self.usher.dim(n)
             if r is None or dim <= 0:
                 continue
             k = self.usher.glint(n)
-            veil.setAlphaF(dim)
-            p.fillRect(r, veil)
+            if n not in self.usher.late:            # (those come up out of their empty place)
+                veil.setAlphaF(dim)
+                p.fillRect(r, veil)
             if k > 0:
                 g = QLinearGradient(r.left() + edge, 0, r.right() - edge, 0)
                 for at, a in ((0, 0), (.5, .9 * k), (1, 0)):
@@ -601,11 +628,13 @@ class Wall(rows.RowsView):
         rows.RowDelegate.paint(self.delegate, p, option, self.model().index(0, 0))
 
     def _paint_slot(self, p, r, d):
-        """A place whose cover is still to come: dim at rest, lighter as the usher's light runs over it."""
+        """A place whose cover is still to come: empty at rest, lighter as the usher's light runs over it."""
         k = max(0.0, (self.usher.place(r.center().x(), r.center().y()) - motion.Usher.REST) / (1 - motion.Usher.REST))
-        rest = (x + (y - x) * 0.56 for x, y in zip(rows.c("bg").getRgb()[:3], rows.c("slab").getRgb()[:3]))
-        c = QColor(*(round(x + (y - x) * k) for x, y in zip(rest, rows.c("raised").getRgb()[:3])))   # (a plain fill)
-        p.fillRect(round(r.x() * d), round(r.y() * d), *self.tiles.size, c)
+        at = QRect(round(r.x() * d), round(r.y() * d), *self.tiles.size)
+        self.hole = self.hole or self._cut()
+        p.drawPixmap(at, self.hole)
+        if k > 0:
+            p.fillRect(at, rows.faded("raised", k))
 
     def _paint_place(self, p, r, k, d):
         """An empty place: *Add…* in the first, a Goal title's cover, faint, in the next ones."""
@@ -613,14 +642,10 @@ class Wall(rows.RowsView):
         p.scale(d, d)
         ref = self.ghosts[k - 1] if 0 < k <= len(self.ghosts) else None
         pix = self.tiles.get(ref, dim=True) if ref is not None else None
-        if pix is not None:
-            p.drawPixmap(r, pix)
-        elif ref is not None and self.tiles.coming(ref, dim=True):
+        self.hole = self.hole or self._cut()
+        p.drawPixmap(r, pix or self.hole)
+        if pix is None and ref is not None and self.tiles.coming(ref, dim=True):
             self.tiles.ask([ref], now=False, dim=True)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setPen(QPen(rows.c("line"), 1, Qt.PenStyle.DashLine))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRoundedRect(QRectF(r).adjusted(.5, .5, -.5, -.5), theme.RADII["cover-tile"], theme.RADII["cover-tile"])
         if k == 0:
             p.setFont(rows.TEXT.font("row-sub", dpr=d))
             p.setPen(rows.c("ink-dim"))
@@ -763,10 +788,17 @@ class Wall(rows.RowsView):
         p.save()
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         radius = theme.RADII["cover-tile"]
-        p.setPen(QPen(rows.c("line-hi"), 1))
-        p.setBrush(rows.c("slab"))
-        p.drawRoundedRect(QRectF(r).adjusted(.5, .5, -.5, -.5), radius, radius)
+        p.setPen(Qt.PenStyle.NoPen)                 # cut into the stone too, its lower edge lit
+        p.setBrush(rows.c("case-lip"))
+        p.drawRoundedRect(QRectF(r), radius, radius)
+        p.setBrush(rows.c("case-hole"))
+        p.drawRoundedRect(QRectF(r).adjusted(0, 0, 0, -1.3), radius, radius)
         p.setClipRect(r)
+        for x, y, a in ((0, 9 * f, .9), (4 * f, 0, .5)):
+            dark = QLinearGradient(r.left(), r.top(), r.left() + x, r.top() + y)
+            dark.setColorAt(0, rows.faded("shadow", a))
+            dark.setColorAt(1, rows.faded("shadow", 0))
+            p.fillRect(QRectF(r.left(), r.top(), x or r.width(), y or r.height()), dark)
         p.setOpacity(max(0.0, (k - .3) / .7))
         title = rows.heard_title(row)
         room = g["room"]

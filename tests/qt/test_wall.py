@@ -352,6 +352,50 @@ def test_covers_still_to_come_start_no_second_light(lit, clock):
     assert lst.usher._wave is None or not lst.usher._wave.alive
 
 
+def _light(clock, ways, missing):
+    """An opening's light over `ways`, `missing` (name -> places) not in at its first frame."""
+    u = motion.Usher(None, lambda _keys: None)
+    u.arrive(ways)
+    u.await_(missing)
+    u.go()
+    return u
+
+
+WAY = {n: n / 9 for n in range(10)}
+
+
+def test_the_light_slows_for_a_cover_still_to_come_and_brings_it_up_itself(clock):
+    u, cold = _light(clock, dict(WAY), {"a": [5]}), motion.duration("page-light")
+    clock.advance(cold * .8, 16)
+    assert u.up(0) == 1.0 and u.up(3) > u.up(5) == 0.0 and 0.0 < u._front < 1.0, "it waits before the empty place"
+    was = u._front
+    clock.advance(64, 16)
+    assert u._front > was, "slower, never stopped dead"
+    assert u.came(["a"]) == [], "in before the light: that light brings it up"
+    clock.advance(cold, 16)
+    assert not u.arriving
+
+
+def test_the_light_waits_only_so_long_then_a_late_cover_comes_up_on_its_own(clock):
+    u = _light(clock, dict(WAY), {"a": [5], "b": [8]})
+    clock.advance(motion.duration("page-light") + motion.duration("page-light-wait") - 60, 16)
+    assert u.up(5) > 0.0, "it went on without it"
+    assert u.came(["a"]) == ["a"] and 5 not in u.late
+    clock.advance(200, 16)
+    assert not u.arriving and clock.active == []
+
+
+def test_with_every_cover_in_the_light_takes_just_its_time_and_a_stall_makes_it_no_leap(clock):
+    u = _light(clock, dict(WAY), {})
+    clock.advance(motion.duration("page-light") - 32, 16)
+    assert u.arriving
+    clock.advance(48, 16)
+    assert not u.arriving
+    u = _light(clock, dict(WAY), {})
+    clock.advance(motion.duration("page-light") * .9, motion.duration("page-light") * .9)
+    assert u.up(9) == 0.0, "one late frame: the light is still to be seen"
+
+
 # --- while it loads, and what stands still -------------------------------------------------------------------------------- #
 def _moving(clock, lst):
     """What still runs for the wall (the window's own parts have their motions on the same clock)."""

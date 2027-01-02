@@ -401,6 +401,10 @@ class FinishedPage(Page):
     def __init__(self, tooltips=None, language="ja", parent=None):
         super().__init__("finished", strings.FINISHED_HEADING, tooltips, language, parent)
         self.list.add_requested.connect(lambda: self._ask(self.on_import))
+        self.setAutoFillBackground(True)            # (the stone the covers lie in)
+        palette = self.palette()
+        palette.setColor(self.backgroundRole(), rows.c("case-stone"))
+        self.setPalette(palette)
         from app.qt import help_card                # help cards (§6.4): the ? is a press now — Finished's card
         self.help = help_card.help_mark("finished", self)
         self.help.setToolTip(strings.FINISHED_HELP_TIP)

@@ -40,7 +40,7 @@ import weakref
 from collections import OrderedDict, deque
 
 from PyQt6.QtCore import QBuffer, QByteArray, QIODevice, QObject, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QImage, QImageReader, QLinearGradient, QPainter, QPainterPath, QPixmap
+from PyQt6.QtGui import QBrush, QColor, QImage, QImageReader, QLinearGradient, QPainter, QPainterPath, QPixmap
 
 from app import theme
 
@@ -337,7 +337,7 @@ class Tiles:
     def __init__(self, on_ready, room_mb=WALL_MB[0], owner=None):
         from app.qt import bridge
         self.on_ready, self.room_mb = on_ready, room_mb
-        self.size, self.radius, self.ground = (0, 0), 0, 0
+        self.size, self.radius, self.ground, self.lip = (0, 0), 0, 0, ()
         self.held = OrderedDict()                   # (ref, dim) -> (QPixmap, path, stat)
         self.bytes = 0
         self.waiting = set()                        # ... asked for, not in yet
@@ -354,10 +354,10 @@ class Tiles:
         self._relay.said.connect(self._in)
         _TILES.add(self)
 
-    def set_look(self, size, radius, ground):
-        if (size, radius, ground) != (self.size, self.radius, self.ground):
+    def set_look(self, size, radius, ground, lip=()):
+        if (size, radius, ground, lip) != (self.size, self.radius, self.ground, self.lip):
             self.clear()
-            self.size, self.radius, self.ground = size, radius, ground
+            self.size, self.radius, self.ground, self.lip = size, radius, ground, lip
 
     def clear(self):
         with self._lock:
@@ -427,7 +427,7 @@ class Tiles:
         with self._lock:
             queue = self._now or self._ahead
             if queue:
-                return self._turn, (self.size, self.radius, self.ground), queue.popleft()
+                return self._turn, (self.size, self.radius, self.ground, self.lip), queue.popleft()
             self._readers -= 1
             return None
 
@@ -486,7 +486,7 @@ class Tiles:
         return works
 
 
-def _decode_tile(ref, size, radius, ground, dim, language, data_dir):
+def _decode_tile(ref, size, radius, ground, lip, dim, language, data_dir):
     """(A worker.) The cover filling `size` device pixels, opaque -> (QImage, its file, its stat), or None."""
     got = _read_image(ref, language, data_dir)
     if got is None:
@@ -519,14 +519,44 @@ def _decode_tile(ref, size, radius, ground, dim, language, data_dir):
         p.setOpacity(0.16)
     p.drawImage(0, 0, img)                          # (a picture with see-through parts lies on the ground)
     p.setOpacity(1.0)
+    if lip:
+        cut_in(p, W, H, radius, lip, deep=dim)
     cut_corners(p, W, H, radius, ground)
     p.end()
     return out, path, stat
 
 
+def cut_in(p, w, h, radius, lip, deep=False):
+    """A picture lies a little deep in the stone: its upper edges in shadow, a thin light along its lower one (`lip`: the
+    light's colour and its bright part). Drawn into the picture that is kept: nothing of it is drawn again. `radius`, as
+    everything here, in the picture's own pixels; `deep`: an empty place, seen to its bottom."""
+    u, dark = radius / theme.RADII["cover-tile"], QColor(theme.ROW_COLOURS["shadow"])
+    far, side, k = (17 * u, 6 * u, 1.0) if deep else (6 * u, 2.5 * u, 0.85)
+    for x, y, a in ((0, far, k), (side, 0, k * 0.55)):
+        g = QLinearGradient(0, 0, x, y)
+        for at in (0.0, 0.25, 0.5, 0.75, 1.0):      # (a shadow's soft foot, not a ramp)
+            dark.setAlphaF(a * (1 - at) ** 2)
+            g.setColorAt(at, dark)
+        p.fillRect(QRectF(0, 0, x or w, y or h), g)
+    dark.setAlphaF(1.0)
+    p.fillRect(QRectF(0, 0, w, max(1.0, 0.7 * u)), dark)
+    low = max(1.0, 1.3 * u)
+    whole, above = QPainterPath(), QPainterPath()
+    whole.addRoundedRect(QRectF(0, 0, w, h), radius, radius)
+    above.setFillRule(Qt.FillRule.WindingFill)
+    above.addRoundedRect(QRectF(0, -low, w, h), radius, radius)
+    above.addRect(QRectF(0, 0, w, h / 2))
+    g = QLinearGradient(0, 0, w, 0)
+    for at, c, a in ((0.0, lip[0], .8), (0.16, lip[1], 1.0), (0.42, lip[0], 1.0), (0.85, lip[0], .35), (1.0, lip[0], .2)):
+        c = QColor(c)
+        c.setAlphaF(a)
+        g.setColorAt(at, c)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.fillPath(whole.subtracted(above), QBrush(g))
+
+
 def cut_corners(p, w, h, radius, ground):
     """A rounded tile's four corners painted in the ground's colour (`w`, `h`, `radius` as `p` draws)."""
-    from PyQt6.QtGui import QColor
     path = QPainterPath()
     path.addRect(QRectF(0, 0, w, h))
     path.addRoundedRect(QRectF(0, 0, w, h), radius, radius)     # (odd-even: what is left is the corners)

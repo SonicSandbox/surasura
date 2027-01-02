@@ -17,6 +17,9 @@ and records them) — painted wherever the window shows a cover, the generated c
 - **Held by bytes** (`DISK_MB`, beside rows.py's generated covers and art: `COVERS_MB` + `ART_MB` + `DISK_MB` well inside
   the 64 MB budget), the oldest let go first; a disk cover read in place is held with its file's size and time, and
   `recheck()` (after each scan, on a worker) lets go of a picture whose file changed or went.
+- **A wall of covers** (`Tiles`, FIN-WALL): many at once at one size, read in batches — one landing, one repaint a
+  batch — into opaque pictures of whole device pixels (their corners cut in the ground's colour), which draw as a plain
+  copy. Its own room (`WALL_MB`), the ones shown longest ago let go first.
 - **The disk scan** (`start_scan(opener, language, writer)`): `services.covers.scan` on a thread of its own after the
   first frame (and when another library opens), over the store's feed read on that thread — once per open; a new start
   cancels the one running. It records through the writer.
@@ -33,6 +36,7 @@ and records them) — painted wherever the window shows a cover, the generated c
 import os
 import sys
 import threading
+import weakref
 from collections import OrderedDict
 
 from PyQt6.QtCore import QBuffer, QByteArray, QIODevice, QObject, QRectF, QSize, Qt, pyqtSignal
@@ -48,7 +52,11 @@ SHAPES = ("row", "tile", "stack", "stand", "art")
 _RADIUS = {"row": "cover-row", "tile": "cover-tile", "stack": "cover-stack", "stand": "cover-tile"}
 SHOWN = ("file", "user", "anilist", "tmdb", "youtube", "bilibili")      # the record's sources that name a picture
 
+WALL_MB = 64                    # a wall's own room (`Tiles`): three screens of it at 200 % in a 1500 x 1000 window
+TILE_BATCH = 6                  # covers a job reads: one landing and one repaint for all of them
+
 _held = OrderedDict()           # key -> (QPixmap, path, stat)
+_TILES = weakref.WeakSet()      # the walls' rooms (`clear`, `recheck`)
 _bytes = [0]
 _running = {}                   # key -> [one-shot callbacks]
 _broken = set()                 # keys whose picture couldn't be read (the generated cover, until it changes)
@@ -120,6 +128,8 @@ def clear(keep_holds=False):
     _running.clear()
     _broken.clear()
     _DEFERRED.clear()
+    for tiles in list(_TILES):
+        tiles.clear()
     if not keep_holds:
         _HELD.clear()
 
@@ -223,11 +233,10 @@ def _file_of(ref, language, data_dir):
     return disk.image_path(language, disk.Work(work, (), source, rel, path, bool(rest and rest[0])), data_dir)
 
 
-def decode(ref, shape, w, h, dpr, language, data_dir, radius, focus, fade, ink):
-    """(A worker.) -> (QImage at w × h × dpr in `shape`, its file, (size, mtime_ns)), or None: no file, a placeholder,
-    too big, broken, not an image."""
+def _read_image(ref, language, data_dir):
+    """(A worker.) A record's picture file, read whole and checked -> (its QImageReader, the buffer it reads, the path,
+    (size, mtime_ns)), or None: no file, a placeholder, too big, not an image."""
     from app.services import covers as disk
-    decodes[0] += 1
     path = _file_of(ref, language, data_dir)
     if path is None or not disk.on_disk(path):
         return None
@@ -246,6 +255,17 @@ def decode(ref, shape, w, h, dpr, language, data_dir, radius, focus, fade, ink):
     buf.open(QIODevice.OpenModeFlag.ReadOnly)
     reader = QImageReader(buf)
     reader.setAutoTransform(True)
+    return reader, buf, path, (st.st_size, st.st_mtime_ns)
+
+
+def decode(ref, shape, w, h, dpr, language, data_dir, radius, focus, fade, ink):
+    """(A worker.) -> (QImage at w × h × dpr in `shape`, its file, (size, mtime_ns)), or None: no file, a placeholder,
+    too big, broken, not an image."""
+    decodes[0] += 1
+    got = _read_image(ref, language, data_dir)
+    if got is None:
+        return None
+    reader, _buf, path, stat = got
     src = reader.size()
     W, H = max(1, round(w * dpr)), max(1, round(h * dpr))
     if not src.isValid() or src.width() <= 0 or src.height() <= 0:
@@ -285,7 +305,7 @@ def decode(ref, shape, w, h, dpr, language, data_dir, radius, focus, fade, ink):
         p.drawImage(QRectF(x, (H - sh) / 2, sw, sh), img)
     p.end()
     out.setDevicePixelRatio(dpr)
-    return out, path, (st.st_size, st.st_mtime_ns)
+    return out, path, stat
 
 
 def recheck():
@@ -293,10 +313,152 @@ def recheck():
     let go, found on a worker; a broken one is tried again at its next paint."""
     _broken.clear()
     files = [(key, path, stat) for key, (_pix, path, stat) in _held.items()]
+    for tiles in list(_TILES):
+        tiles.broken.clear()
+        files += [((tiles, key), path, stat) for key, (_pix, path, stat) in tiles.held.items()]
     if not files:
         return
     from app.qt import bridge
     bridge.run_in_worker(_stale, files, then=_let_go)
+
+
+# --- a wall of covers (FIN-WALL) ---------------------------------------------------------------------------------- #
+class Tiles:
+    """One wall's covers at one size (`size`: device pixels): `get(ref)` -> the picture or None, `ask(refs, near)` reads
+    the missing ones on workers in batches, in the order given; `on_ready(refs)` once a batch is in. `ground`: the
+    colour its corners are cut in; `dim`: a faint grey picture (an empty place's). GUI thread."""
+
+    def __init__(self, on_ready, room_mb=WALL_MB):
+        self.on_ready, self.room_mb = on_ready, room_mb
+        self.size, self.radius, self.ground = (0, 0), 0, 0
+        self.held = OrderedDict()                   # (ref, dim) -> (QPixmap, path, stat)
+        self.bytes = 0
+        self.waiting = {}                           # ... asked for, its batch not in yet
+        self.broken = set()
+        self.read = 0                               # pictures asked from disk (tests, the bench)
+        self._turn = 0                              # an older size's or library's batch lands into nothing
+        _TILES.add(self)
+
+    def set_look(self, size, radius, ground):
+        if (size, radius, ground) != (self.size, self.radius, self.ground):
+            self.clear()
+            self.size, self.radius, self.ground = size, radius, ground
+
+    def clear(self):
+        self.held.clear()
+        self.waiting.clear()
+        self.broken.clear()
+        self.bytes = 0
+        self._turn += 1
+
+    def get(self, ref, dim=False):
+        hit = self.held.get((ref, dim))
+        if hit is None:
+            return None
+        self.held.move_to_end((ref, dim))
+        return hit[0]
+
+    def coming(self, ref, dim=False):
+        """Whether its picture is still to come (not held, not one that can't be read)."""
+        return (ref, dim) not in self.held and (ref, dim) not in self.broken and showable(ref)
+
+    def ask(self, refs, pressed, dim=False):
+        """`pressed`: what the learner looks at now (read at once); else ahead of a scroll, as the window rests."""
+        from app.qt import bridge
+        from app.services import window_idle
+        if _HELD:                                   # never inside the window's first frame (`hold`)
+            return
+        todo = [r for r in dict.fromkeys(refs) if (r, dim) not in self.waiting and self.coming(r, dim)]
+        if not dim and _online["fetcher"] is not None:
+            ask(refs)
+        turn = self._turn
+        for k in range(0, len(todo), TILE_BATCH):
+            batch = todo[k:k + TILE_BATCH]
+            self.waiting.update(dict.fromkeys((r, dim) for r in batch))
+            self.read += len(batch)
+            job = (batch, self.size, self.radius, self.ground, dim, _where["language"], _where["data_dir"])
+            bridge.run_in_worker(decode_tiles, *job, pressed=pressed, tier=window_idle.T1,
+                                 then=lambda got, batch=batch: self._in(turn, batch, dim, got),
+                                 failed=lambda _info, batch=batch: self._in(turn, batch, dim, [None] * len(batch)))
+
+    def _in(self, turn, batch, dim, got):
+        if turn != self._turn:
+            return
+        for ref, out in zip(batch, got):
+            self.waiting.pop((ref, dim), None)
+            if out is None:
+                self.broken.add((ref, dim))
+                continue
+            self.held[(ref, dim)] = (QPixmap.fromImage(out[0]), out[1], out[2])
+            self.bytes += _size(self.held[(ref, dim)][0])
+        self.trim(self.room_mb)
+        self.on_ready(batch)
+
+    def trim(self, room_mb):
+        while len(self.held) > 1 and self.bytes > room_mb * 1024 * 1024:
+            self.bytes -= _size(self.held.popitem(last=False)[1][0])
+
+    def drop(self, keys):
+        """Pictures whose files changed (`recheck`) let go -> the works they were of."""
+        works = set()
+        for key in keys:
+            hit = self.held.pop(key, None)
+            if hit is not None:
+                self.bytes -= _size(hit[0])
+                works.add(tuple(key[0])[0])
+        return works
+
+
+def decode_tiles(refs, size, radius, ground, dim, language, data_dir):
+    """(A worker.) Each cover of `refs` filling `size` device pixels, opaque -> [(QImage, its file, its stat) or None]."""
+    return [_decode_tile(tuple(ref), size, radius, ground, dim, language, data_dir) for ref in refs]
+
+
+def _decode_tile(ref, size, radius, ground, dim, language, data_dir):
+    got = _read_image(ref, language, data_dir)
+    if got is None:
+        return None
+    reader, _buf, path, stat = got
+    W, H = size
+    src = reader.size()
+    img = None
+    if not src.isValid() or src.width() <= 0 or src.height() <= 0:
+        img = reader.read()
+        src = img.size()
+        if img.isNull():
+            return None
+    k = max(W / src.width(), H / src.height())
+    want = QSize(max(W, round(src.width() * k)), max(H, round(src.height() * k)))
+    if img is None:
+        reader.setScaledSize(want)
+        img = reader.read()
+    elif img.size() != want:
+        img = img.scaled(want, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    if img.isNull():
+        return None
+    img = img.copy((img.width() - W) // 2, (img.height() - H) // 2, W, H)
+    if dim:
+        img = img.convertToFormat(QImage.Format.Format_Grayscale8)
+    out = QImage(W, H, QImage.Format.Format_RGB32)
+    out.fill(ground)
+    p = QPainter(out)
+    if dim:
+        p.setOpacity(0.16)
+    p.drawImage(0, 0, img)                          # (a picture with see-through parts lies on the ground)
+    p.setOpacity(1.0)
+    cut_corners(p, W, H, radius, ground)
+    p.end()
+    return out, path, stat
+
+
+def cut_corners(p, w, h, radius, ground):
+    """A rounded tile's four corners painted in the ground's colour (`w`, `h`, `radius` as `p` draws)."""
+    from PyQt6.QtGui import QColor
+    path = QPainterPath()
+    path.addRect(QRectF(0, 0, w, h))
+    path.addRoundedRect(QRectF(0, 0, w, h), radius, radius)     # (odd-even: what is left is the corners)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.fillPath(path, QColor(ground))
 
 
 def _stale(files):
@@ -315,6 +477,9 @@ def _stale(files):
 def _let_go(keys):
     works = set()
     for key in keys:
+        if isinstance(key[0], Tiles):
+            works |= key[0].drop([key[1]])
+            continue
         hit = _held.pop(key, None)
         if hit is not None:
             _bytes[0] -= _size(hit[0])

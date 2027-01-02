@@ -434,6 +434,9 @@ MOTION = MappingProxyType({
     "stats-breathe": 3600,               # Stats round 3: the next milestone's halo, 55 → 100 → 55 % (still under reduced)
     "pad-flash": 320,                    # the sort screen: a pad key flashing as its key is pressed (Mado-P)
     "mark-flap": 2800,                   # setup's load screen: the mark's wings, one slow beat down and up again
+    "usher-wave": 320,                   # FIN-WALL: the light over places still empty, from the eye to the far corner
+    "usher-light": 160,                  # ... and one place's light coming up into its picture
+    "title-open": 240, "month-stays": 700,   # a finished title opening in the wall · the month beside the scroll bar
     "tooltip-delay": 380, "tooltip-again": 60,
     "tooltip-again-within": 500, "fit-debounce": 80, "drag-start-px": 6, "click-swallow-after-drag": 50,
     "auto-scroll-px-per-frame": 12, "auto-scroll-edge": 50, "auto-scroll-dock": 48,

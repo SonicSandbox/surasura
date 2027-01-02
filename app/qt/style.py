@@ -24,7 +24,7 @@ from PyQt6 import sip
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen, QTransform
 from PyQt6.QtWidgets import (QFrame, QLabel, QProxyStyle, QPushButton, QStyle, QStyleFactory, QStyleOptionButton,
-                             QStylePainter)
+                             QStylePainter, QWidget)
 
 from app import scrub, theme
 
@@ -672,6 +672,28 @@ def apply(app, theme_name=None, text_size=None, language=None, script=None):
     app.setFont(app_font(text_size, language, script))
     app.setStyleSheet(stylesheet(theme_name, text_size))
     _state.update(theme=theme_name, text_size=text_size, language=language)
+    return (time.perf_counter() - t0) * 1000
+
+
+def follow_language(app, language, script=None):
+    """Another language at the same theme and text size: only the families move, so the stylesheet stays as it is
+    (put on again, Qt works every widget out anew: ~1.5 s with Settings built). Under an application's stylesheet Qt
+    hands a new family to no child, so each widget that wears a language's families is given the new one's, its own
+    size and weight kept; a face of its own (a code's) stays. -> milliseconds it took."""
+    t0 = time.perf_counter()
+    moved = {tuple(of(*worn)): list(of(language, script)) for of in (theme.font_families, theme.path_font_families)
+             for worn in (("ja", None), ("zh", None), ("zh", "t"))}
+    app.setFont(app_font(_state["text_size"], language, script))
+    _state["language"] = language                        # first: what a widget measures again reads it
+    # Parents first (allWidgets comes in another order every run): a scroll area with a sheet of its own (the word
+    # card's) gives its viewport its own face again whenever the viewport's is set, the old one if its turn is later.
+    for top in [w for w in app.allWidgets() if w.parentWidget() is None]:
+        for w in (top, *top.findChildren(QWidget)):
+            font = w.font()
+            families = moved.get(tuple(font.families()))
+            if families is not None and families != font.families():
+                font.setFamilies(families)
+                w.setFont(font)
     return (time.perf_counter() - t0) * 1000
 
 

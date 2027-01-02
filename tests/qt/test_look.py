@@ -10,7 +10,7 @@ import json
 import pytest
 
 pytest.importorskip("PyQt6")
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QComboBox, QLabel, QLineEdit, QVBoxLayout, QWidget
 
 from app import path_utils, theme
 from app.qt import shell, strings, style
@@ -257,3 +257,122 @@ def test_in_the_window_the_settings_row_asks_esc_is_later_and_restart_now_closes
     services.shutdown(0.5)
     assert json.load(open(path_utils.get_user_file("settings.json"), encoding="utf-8"))["text_size"] == "S"
     assert json.load(open(shell.state_path(), encoding="utf-8"))["tab"] == "settings"
+
+
+# --- the language's fonts, at the same size (LANG-SWITCH) ------------------------------------------------------------ #
+def _families(*worn):
+    return list(theme.font_families(*worn))
+
+
+class _Sheets:
+    """How often the stylesheet is put on while it stands."""
+
+    def __init__(self, monkeypatch):
+        self.asked = []
+        monkeypatch.setattr(QApplication, "setStyleSheet", lambda _app, sheet: self.asked.append(sheet))
+
+
+@pytest.mark.parametrize("script", [None, "t"])
+def test_another_language_reaches_every_widget_and_the_stylesheet_is_never_put_on_again(opened, monkeypatch, script):
+    """The sheet put on again worked out every widget of the window anew (~1.5 s with Settings built) for a change of
+    font family. Qt hands a new family to no child under an application's sheet: each label, field, popup and second
+    window must be reached, shown or not, polished or never shown — and nothing but its family may move."""
+    from app.qt import settings_controls as controls
+    win, _services = opened
+    second = QWidget()                                         # a second window, never shown: nothing in it polished
+    line = QVBoxLayout(second)
+    name, field, box = QLabel("直すと骨の角"), QLineEdit("图书馆员"), QComboBox()
+    name.setObjectName("pagetitle")
+    number = controls.NumberField(1, 99, 7)                    # a font set by hand, in the language's families
+    path, code = QLabel("E:\\Shows\\図書館"), QLabel("npm")
+    font = path.font()
+    font.setFamilies(list(theme.path_font_families("ja")))
+    path.setFont(font)
+    font = code.font()
+    font.setFamilies(list(theme.MONO))                         # a face of its own: no language's
+    code.setFont(font)
+    for w in (name, field, box, number, path, code):
+        line.addWidget(w)
+    win.show_tab("settings")
+    QApplication.processEvents()
+    before = {w: (w.font().pointSizeF(), w.font().weight(), w.font().families()) for w in QApplication.allWidgets()}
+    assert sum(f == _families("ja") for _pt, _w, f in before.values()) > 40
+    sheets = _Sheets(monkeypatch)
+    for language, worn in (("zh", ("zh", script)), ("ja", ("ja", None)), ("zh", ("zh", script)), ("ja", ("ja", None))):
+        style.follow_language(QApplication.instance(), *worn)
+        assert style.current() == ("night", "M", language)
+        assert QApplication.font().families() == _families(*worn)
+        for w, (size, weight, families) in before.items():
+            kept = w.font()
+            assert (kept.pointSizeF(), kept.weight()) == (size, weight), w
+            assert kept.families() == (_families(*worn) if families == _families("ja") else families), w
+        assert path.font().families() == list(theme.path_font_families(*worn))
+        assert code.font().families() == list(theme.MONO)
+    assert sheets.asked == []
+    second.close()
+
+
+def test_every_part_follows_the_language_whatever_order_qt_names_the_widgets_in(opened, monkeypatch):
+    """Qt names the widgets in another order every run. A scroll area with a sheet of its own (the word card's) gives
+    its viewport its own face each time the viewport's is set: reached before its scroll area, the viewport kept the
+    face of the language left, in one run of three. Here the children are always named first."""
+    from app.qt import word_peek
+    win, _services = opened
+    card = word_peek.WordPeek(win)                             # closed, as it stands in the window
+    QApplication.processEvents()
+    every = QApplication.allWidgets
+
+    def depth(w):
+        return 0 if w.parentWidget() is None else 1 + depth(w.parentWidget())
+    monkeypatch.setattr(QApplication, "allWidgets", lambda *_app: sorted(every(), key=depth, reverse=True))
+    assert card.scroll.viewport().font().families() == _families("ja")
+    for left, came in (("ja", "zh"), ("zh", "ja"), ("ja", "zh")):
+        style.follow_language(QApplication.instance(), came)
+        QApplication.processEvents()
+        assert card.scroll.viewport().font().families() == _families(came)
+        assert [w for w in every() if w.font().families() == _families(left)] == []
+
+
+def test_what_opens_after_a_language_follows_it_and_a_size_picked_then_still_reaches_every_part(opened):
+    """A label made after the switch takes the new language's face; one that was there before it still follows a live
+    text size, and keeps that face (its family is its own now: the sheet must still win on size and weight)."""
+    win, _services = opened
+    title = QLabel("骨", win)
+    title.setObjectName("pagetitle")
+    title.show()
+    QApplication.processEvents()
+    app = QApplication.instance()
+    style.follow_language(app, "zh")
+    late = QLabel("直", win)
+    late.setObjectName("pagetitle")
+    late.show()
+    QApplication.processEvents()
+    assert late.font().families() == title.font().families() == _families("zh")
+    assert late.font().pointSizeF() == title.font().pointSizeF()
+    win.set_look("L")
+    QApplication.processEvents()
+    for label in (title, late):
+        assert label.font().pointSizeF() == pytest.approx(style.point_size("page-heading", "L"), abs=0.01)
+        assert label.font().families() == _families("zh")
+    style.follow_language(app, "ja")
+    assert title.font().families() == late.font().families() == _families("ja")
+
+
+def test_a_sentence_drawn_from_its_own_document_follows_another_language_and_is_laid_out_once_for_it(opened):
+    """Settings' example sentences keep a document with a font of its own: no widget's font reaches it, so after a
+    switch they were drawn, and measured, in the face of the language left (the page 37 px off at text size L)."""
+    from app.qt.settings_ch_sentences import _Line
+    win, _services = opened
+    line = _Line(parent=win)
+    line.set_line({"text": "やっと気がついた。", "word": [3, 6]})
+    line.show()
+    QApplication.processEvents()
+    built = []
+    build = line._build
+    line._build = lambda: (built.append(1), build())
+    for language in ("zh", "ja"):
+        built.clear()
+        style.follow_language(QApplication.instance(), language)
+        assert line.doc.defaultFont().families() == _families(language)
+        assert line.doc.toPlainText() == "やっと気がついた。"
+        assert len(built) == 1

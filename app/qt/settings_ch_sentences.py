@@ -21,7 +21,7 @@ built — never at Settings' open nor at Generate.
 """
 import html
 
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
+from PyQt6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QPainter, QPen, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
@@ -112,6 +112,12 @@ class _Line(QWidget):
     def restyle(self):
         self.doc.setDefaultFont(sc._font(self.role))
         self._build()
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.Type.FontChange and \
+                self.doc.defaultFont().families() != sc._font(self.role).families():     # another language's face
+            self.restyle()
+        super().changeEvent(event)
 
     def text(self):
         return (self.line or {}).get("text", "")

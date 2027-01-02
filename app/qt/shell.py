@@ -2896,12 +2896,11 @@ class ShellWindow(QMainWindow):
 
     def _follow_language_look(self):
         """AD0-11: the application's font for the language open (the CJK face), the theme and size as they are."""
-        theme_name, text_size, language = style.current()
-        if language == self.language:
+        if style.current()[2] == self.language:
             return
         script = self.services.settings.get().get("zh_script") if self.language == "zh" else None
         try:
-            style.apply(QApplication.instance(), theme_name, text_size, self.language, script)
+            style.follow_language(QApplication.instance(), self.language, script)
         except Exception as e:
             applog.log("shell", f"the look at the language switch: {e!r}")
 

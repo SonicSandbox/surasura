@@ -123,6 +123,7 @@ MIXES = {
     # Finished's wall, a case cut into the stone: the stone, the bottom of a hole, and the lower edge's light (its bright part)
     "case-stone": ("FIN-LOOK B", "#0d131c"), "case-hole": ("FIN-LOOK B", "#05080d"),
     "case-lip": ("FIN-LOOK B", "#3c4d68"), "case-lip-hi": ("FIN-LOOK B", "#7088ab"),
+    "case-night": ("FIN-LOOK 2, treatment 4", "#080f19"),      # an open title's ground: its wide art's blacks land on it
     # a row under the hand: the reference's ground for it, as written (list-r14m :663); W3.1a adds the lift
     "row-hover": ("list-r14m :663", "#0d121a"),
     # a row or an episode picked for *Group…* (LM11b G4): a breath of the accent over it, ringed in the accent

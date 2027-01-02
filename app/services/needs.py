@@ -488,6 +488,8 @@ STRINGS = {
                  # #817 (PROVISIONAL): Anki Miner's own answer in the episodes tried (`ledger.LEFT_WHY`'s words)
                  "no_definition": "Anki Miner's dictionary has no entry for it",
                  "not_found": "Anki Miner couldn't find it in its line",
+                 # SWAP-I1: Connect's own reason (`ledger.LEFT_NOT_I1`'s words)
+                 "not i1": "no easy sentence yet: each of its lines holds another new word",
                  # CARD-SENT (PROVISIONAL): the sentence picked in the journey is the card's, or no card is made
                  "line gone": "the sentence you picked isn't in its file now",
                  "line taken": "another card already has the sentence you picked",

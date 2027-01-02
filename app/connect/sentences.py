@@ -1153,7 +1153,7 @@ def _unnamed_of(ai):
 
 
 def _scored(language, keys, here_key, never, young, files, reach, books, ai, settings, only=None, top=TOP,
-            spoilers=True, used=()):
+            spoilers=True, used=(), clean=False):
     """`choose` for the keys that are rows of the table, by the score (`sentence_score.choose`: one cost a line, the
     lowest first; every line of the word, not a kept few) -> {key: [Choice, …]} at most `top` a word, plus the mined
     episode's own best line (`here_key`) when it is not among them; None at level 0 or with no table for `language`
@@ -1204,6 +1204,8 @@ def _scored(language, keys, here_key, never, young, files, reach, books, ai, set
     spent = {}                              # ONE-LINE: each line's text tested once a pick (the grow loop asks again)
 
     def as_choice(line):
+        if clean and line.others:
+            return None                     # (a new set phrase in it: asked for more)
         if used:
             if line.text not in spent:
                 spent[line.text] = norm_line(line.text) in used
@@ -1230,7 +1232,7 @@ def _scored(language, keys, here_key, never, young, files, reach, books, ai, set
 
     def ask(asked, n, within):
         return sentence_score.choose(language, asked, n=n, moment=moment, length=(low, high), never=never or None,
-                                     only=within, heard_first=heard_first, memo=memo)
+                                     only=within, heard_first=heard_first, memo=memo, clean_only=clean)
 
     out, asked, n = {}, list(keys), top
     while asked:
@@ -1289,7 +1291,7 @@ def lines_in(language, keys, path, *, young=None):
 
 
 def choose(language, keys, *, here=None, dial=None, never=None, young=None, files=None, reach=None, store=None,
-           books=True, top=TOP, runs=None, used=None, written=None):
+           books=True, top=TOP, runs=None, used=None, written=None, clean=False):
     """The sentences each word's card can be cut from -> {(lemma, reading): [Choice, …]}, best first by the dial
     (the module's docstring); a word with no sentence: []. `keys`: [(lemma, reading)]; `here`: the episode's subtitle
     (Nearest: its lines first; Best: one candidate, kept on a tie); `dial`: NEAREST / BEST, None = the learner's
@@ -1318,7 +1320,8 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
     any word's choice (a line that gave a card is never another word's sentence), each tested once by its text.
     `written` ({key: how it is written}, for every key asked): words with no key of their own (JLPT-APART: 年 とし, 一つ)
     — no row of the list or the table is theirs, so the library search finds the lines that write them
-    (`sentence_corpus.spelled_at`), under every rule above."""
+    (`sentence_corpus.spelled_at`), under every rule above. `clean` (SWAP-I1): of the score's lines only those with no
+    other new word, every line of the word looked at; a word it knows with none gets [], nothing else searched."""
     from app import settings_manager, sentence_corpus, analyzer, token_index
     keys = list(dict.fromkeys(tuple(k) for k in keys or ()))
     if not keys:
@@ -1347,7 +1350,7 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
     try:
         scored = None if written else \
             _scored(language, keys, here_key, never, young, files, reach, books, ai, settings,
-                    only=[here_key] if nearest else None, top=top, used=used)
+                    only=[here_key] if nearest else None, top=top, used=used, clean=clean)
     except Exception:                       # the score's path never makes a pick worse than today's: today's
         log.info("Connect: the sentence score wasn't asked (%s)", language, exc_info=True)
         scored = None
@@ -1355,7 +1358,7 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
         # a row with no line the score can use (Nearest: the episode holds none of the word; a line past the
         # learner's Length, where media can't be cut, `never`) is read as a word that is no row is: the list and the
         # library search below (CONNECT-28 s3: under Best it was the answer, no sentence at all)
-        got = {key: c for key, c in scored.items() if c}
+        got = {key: c for key, c in scored.items() if c or clean}
         out.update(got)
         keys = [key for key in keys if key not in got]
         if not keys:
@@ -1459,12 +1462,14 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
 # NEEDS-FIX: why a word got no sentence (`why_none`) — Swap's wait keeps it, *Needs you* says it per word
 ONE_LINE, IN_BOOKS, NO_VIDEO = "one line", "books", "no video"
 NOT_LISTED, NONE_NOW, TRIED = "not listed", "none now", "tried"
+NOT_I1 = "not i1"           # SWAP-I1: each line it could be cut from holds another new word (`ledger.LEFT_NOT_I1`'s words)
 
 
-def why_none(language, key, never=(), tried=()):
+def why_none(language, key, never=(), tried=(), reach=None):
     """Why `choose` gave `key` no sentence a card can be made from, other than the `never` lines (Swap's old card)
     and the items of `tried` (episodes Swap cut already, none made a card) -> ONE_LINE (the library says it only in
-    those lines) · TRIED (its other lines are all in `tried`) · IN_BOOKS (its other lines are all in books or texts) ·
+    those lines) · TRIED (its other lines are all in `tried`) · NOT_I1 (one can be cut, by `reach(item id)`: it holds
+    another new word, SWAP-I1) · IN_BOOKS (its other lines are all in books or texts) ·
     NO_VIDEO (some are in videos whose media can't be cut: the file or its video not found) · NOT_LISTED (no line
     anywhere, and the list has no row for it as written: a phrase, another spelling) · NONE_NOW (its lines can't be
     read now: no list or one that can't be read, a row of the list whose lines changed since the Generate, or the
@@ -1487,6 +1492,8 @@ def why_none(language, key, never=(), tried=()):
         others = [c for c in others if c.item_id is None or c.item_id not in tried]
         if not others:
             return TRIED
+        if reach is not None and any(c.others and c.item_id is not None and reach(c.item_id) for c in others):
+            return NOT_I1
         from app.connect import library
         return IN_BOOKS if all(library.text_only({"rel_path": c.file}) for c in others) else NO_VIDEO
     except Exception:

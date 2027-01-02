@@ -1190,7 +1190,7 @@ def test_a_listed_word_swapped_with_no_reading_reaches_the_lists_kept_lines_neve
     got = sentences.choose(lang, [no_reading], dial=sentences.BEST, young={}, never={no_reading: {old}})
     assert [ch.text for ch in got[no_reading]] == [lines[1], lines[0]], "the row's kept lines, in Best's order"
     assert swap.choose_line(lang, key[0], [old]) == (2, lines[1]), "Swap's own ask, with no reading"
-    assert swap.choose_line(lang, key[0], [lines[1]]) == (1, lines[0]), "never the old card's line"
+    assert swap.choose_line(lang, key[0], [lines[1]]) is None, "never the old card's line, nor a crowded one (SWAP-I1)"
 
 
 def _homographs(placed):

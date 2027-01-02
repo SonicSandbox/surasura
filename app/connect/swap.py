@@ -18,8 +18,9 @@ any card does. An Anki Miner without `render` (older than 3.11) can't make that 
 - **The line** (`choose_line`): the line the learner picked (`line_id`), else **only the one picker's** (Kantan-SD's
   `sentences.choose`, over Generate's list: Swap ranks and searches nothing itself) whose episode Connect can cut —
   **never a line the old card holds** (the picker's `sentences.same_line`, by its text: the old card's sentence from Connect's record, else
-  from Anki). No picker yet, or no other line: the ask waits, said once on *Needs you* (`WAITS`), and is looked at
-  again when the library has changed (`RETRY_S`).
+  from Anki), **nor one holding another new word** (SWAP-I1, Sonic 2027-01-01: as Connect's own cards, `LEFT_NOT_I1`;
+  the line the learner picked is theirs, whatever it holds). No picker yet, or no such line: the ask waits, said once
+  on *Needs you* (`WAITS`), and is looked at again when the library has changed (`RETRY_S`).
 - **Made** (by the job's `mine`, or beside the old card — `add_new_card`, above): the swap queue's entry marked made
   with the new note (`swap_queue.made`: the pair old note → new note, the
   record the full Swap reads); the old card gains the tag `surasura::swapped` (`SWAP_TAG`) and keeps the learner's
@@ -936,8 +937,9 @@ def _queue_made(language, ref, note):
 def choose_line(language, word, avoid=(), reachable=None, skip_items=(), reading=None, used=None):
     """The word's other line -> (item id, line text), or None: **only the one picker's** (Kantan-SD's
     `sentences.choose`, over Generate's list, the one source of a word's sentences) — never one `sentences.same_line` finds in
-    `avoid`, never an item of `skip_items`, only one `reachable(item id)` says Connect can cut. Swap has no ranking or
-    search of its own: no picker yet, or nothing it offers, is None (the swap waits, as for a word with one line)."""
+    `avoid`, never an item of `skip_items`, only one `reachable(item id)` says Connect can cut, never one that holds
+    another new word (SWAP-I1). Swap has no ranking or search of its own: no picker yet, or nothing it offers, is None
+    (the swap waits, as for a word with one line)."""
     return _chosen(language, {(word, reading or "")}, avoid, None, set(skip_items or ()), reachable, used)
 
 
@@ -948,7 +950,8 @@ def _picker():
 
 
 def _chosen(language, keys, avoid, files, bad, reachable, used=None):
-    """The picker's best line for the word -> (item id, text), or None (no picker, nothing it can offer, an error)."""
+    """The picker's best line for the word with no other new word (the picker's count) -> (item id, text), or None (no
+    picker, nothing it can offer, an error, each line holding another new word: SWAP-I1)."""
     picker = _picker()
     if picker is None:
         return None
@@ -960,29 +963,29 @@ def _chosen(language, keys, avoid, files, bad, reachable, used=None):
     except Exception:
         runs = {}
     # The score's line first, one asked (every line returned is read); one it can't use (a file outside the library:
-    # no item) -> asked again for the picker's TOP, as before. Today's path answers whole the first time
+    # no item; another new word in it) -> asked again for the best TOP of every line with none (`clean`). Today's path
+    # answers whole the first time
     # ONE-LINE (Sonic, 2026-12-17): never a line another card of Connect's holds (`ledger.used_lines`: read here once,
     # or handed in by a caller asking for many words)
     if used is None:
         from app.connect import ledger as ledger_mod
         used = ledger_mod.used_lines(language)
-    fallback = None                     # CONNECT-IPLUS1: the picker's first usable line, taken only when no line has
-    for top in (1, sentences.TOP):      # no other new word (the picker's count) — the TOP ask looks for one too
+    for top in (1, sentences.TOP):
         try:
             ranked = picker.choose(language, sorted(keys), never={k: set(avoid) for k in keys}, files=files,
-                                   reach=reach, top=top, used=used, **({"runs": runs} if runs else {}))
+                                   reach=reach, top=top, used=used, **({"runs": runs} if runs else {}),
+                                   **({"clean": True} if top > 1 else {}))
         except Exception:
             log.info("Swap: the sentence picker didn't answer for a word; the swap waits", exc_info=True)
-            return fallback
+            return None
         for key in sorted(keys):
             for c in ranked.get(key) or ():
-                if c.item_id is not None and c.item_id not in bad and not sentences.same_line(c.text, avoid):
-                    if not c.others:
-                        return c.item_id, c.text
-                    fallback = fallback or (c.item_id, c.text)
+                if c.item_id is not None and c.item_id not in bad and not c.others and \
+                        not sentences.same_line(c.text, avoid):
+                    return c.item_id, c.text
         if not any(getattr(c, "cost", None) is not None for key in keys for c in ranked.get(key) or ()):
-            return fallback             # (not the score's: nothing more to ask for)
-    return fallback
+            return None                 # (not the score's: nothing more to ask for)
+    return None
 
 
 def _resolve_line_id(steps, language, text, word=None, line=None):
@@ -1529,7 +1532,7 @@ def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_
                 return False
         picked = choose_line(language, row["word"], avoid, reachable, skip_items=tried, reading=row.get("reading"))
     if picked is None or refused:           # (why, said per word on Needs you: the picker's own answer, NEEDS-FIX)
-        why = refused or sentences.why_none(language, (row["word"], row.get("reading") or ""), avoid, tried)
+        why = refused or sentences.why_none(language, (row["word"], row.get("reading") or ""), avoid, tried, reachable)
         if why == TRIED:
             why = _tried_why(ledger, language, row, tried)
         files = count if count is not None else _file_count(language)

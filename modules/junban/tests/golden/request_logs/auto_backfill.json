@@ -107,6 +107,64 @@
   }
  },
  {
+  "action": "requestPermission",
+  "version": 6,
+  "params": {}
+ },
+ {
+  "action": "apiReflect",
+  "version": 6,
+  "params": {
+   "scopes": [
+    "actions"
+   ],
+   "actions": [
+    "updateNoteFields",
+    "multi"
+   ]
+  }
+ },
+ {
+  "action": "guiReviewActive",
+  "version": 6,
+  "params": {}
+ },
+ {
+  "action": "notesInfo",
+  "version": 6,
+  "params": {
+   "notes": [
+    1789712000000,
+    1789712000001
+   ]
+  }
+ },
+ {
+  "action": "multi",
+  "version": 6,
+  "params": {
+   "actions": [
+    {
+     "action": "modelFieldNames",
+     "params": {
+      "modelName": "Lapis"
+     },
+     "version": 6
+    }
+   ]
+  }
+ },
+ {
+  "action": "cardsInfo",
+  "version": 6,
+  "params": {
+   "cards": [
+    1789712080000,
+    1789712080001
+   ]
+  }
+ },
+ {
   "action": "multi",
   "version": 6,
   "params": {

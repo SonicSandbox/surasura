@@ -473,6 +473,36 @@ def test_a_switch_never_probes_the_store_on_the_window_thread_and_clears_the_row
     zh.close()
 
 
+@pytest.mark.parametrize("first, then", [("ja", "zh"), ("zh", "ja")])
+def test_a_switch_leaves_no_part_of_the_window_in_the_language_left_and_never_styles_it_anew(opened, monkeypatch,
+                                                                                             first, then):
+    # LANG-SWITCH: the whole stylesheet put on again held the window ~1.5 s with Settings built, and left some sixty
+    # labels and number fields of Settings in the face of the language left (they read it before it had moved).
+    from app import theme
+    from app.qt import style
+    stores = [migrated("ja"), migrated("zh")]
+    _settings(target_language=first)
+    services, win = opened()
+    assert wait_until(lambda: _state(win) == "full", 15)
+    win.show_tab("settings")
+    assert wait_until(lambda: win.settings_page is not None and win.settings_page.built, 30)
+    sheets = []
+    monkeypatch.setattr(QApplication, "setStyleSheet", lambda _app, sheet: sheets.append(sheet))
+    left, came = first, then
+    for _ in range(3):                                           # there, back, and there again
+        _ask(services, win, came)
+        assert _switched_to(win, services, came)
+        QApplication.processEvents()
+        assert style.current()[2] == came
+        wrong = [w for w in QApplication.allWidgets() if w.font().families() == list(theme.font_families(left))]
+        assert wrong == []
+        assert sum(w.font().families() == list(theme.font_families(came)) for w in QApplication.allWidgets()) > 500
+        left, came = came, left
+    assert sheets == []
+    for store in stores:
+        store.close()
+
+
 @pytest.fixture
 def thawed(monkeypatch):
     """(A4 P-gil) A test that freezes Python's collector leaves the process as it found it."""

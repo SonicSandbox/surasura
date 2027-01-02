@@ -675,6 +675,25 @@ def apply(app, theme_name=None, text_size=None, language=None, script=None):
     return (time.perf_counter() - t0) * 1000
 
 
+def follow_language(app, language, script=None):
+    """Another language at the same theme and text size: only the families move, so the stylesheet stays as it is
+    (put on again, Qt works every widget out anew: ~1.5 s with Settings built). Under an application's stylesheet Qt
+    hands a new family to no child, so each widget that wears a language's families is given the new one's, its own
+    size and weight kept; a face of its own (a code's) stays. -> milliseconds it took."""
+    t0 = time.perf_counter()
+    moved = {tuple(of(*worn)): list(of(language, script)) for of in (theme.font_families, theme.path_font_families)
+             for worn in (("ja", None), ("zh", None), ("zh", "t"))}
+    app.setFont(app_font(_state["text_size"], language, script))
+    _state["language"] = language                        # first: what a widget measures again reads it
+    for w in app.allWidgets():
+        font = w.font()
+        families = moved.get(tuple(font.families()))
+        if families is not None:                         # the new ones already too: only inherited, a parent reached
+            font.setFamilies(families)                   # later could hand the old ones back (the word card's scroll)
+            w.setFont(font)
+    return (time.perf_counter() - t0) * 1000
+
+
 def current():
     """(theme, text size, language) as last applied."""
     return _state["theme"], _state["text_size"], _state["language"]

@@ -205,6 +205,22 @@ def test_undo_all_refused_for_now_is_offered_again(away, monkeypatch, language, 
 
 
 @LANGS
+def test_a_swap_made_while_undo_all_fails_comes_once_it_is_no_longer_offered(away, monkeypatch, language):
+    from app import theme
+    win, ny, anki, _ids = away(language)
+    _put_away(win, ny)
+    anki.hold, anki.refuse = threading.Event(), OSError(28, "No space left")
+    _undo_all(win).click()
+    title = _made_now(language)
+    ny.refresh()
+    settle(ny)
+    monkeypatch.setattr(theme, "MOTION", {**theme.MOTION, "toast-shown-anki": 900})
+    anki.hold.set()
+    assert wait_until(lambda: "No space left" in (_up(win) or ""), 5), _up(win)
+    assert wait_until(lambda: _up(win) == title, 5), _up(win)       # nothing pressed, nothing else read the page
+
+
+@LANGS
 def test_undo_all_that_can_never_work_is_a_plain_line(away, language):
     # answered already (pressed on another window): nothing a second press could do
     from app.connect import ledger as ledger_mod

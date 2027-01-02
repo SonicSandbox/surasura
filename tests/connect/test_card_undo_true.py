@@ -569,13 +569,15 @@ def test_a_sound_saved_between_two_writes_is_never_written_over(door, notes, led
 
 
 @LANGS
-def test_the_look_before_a_write_costs_one_question_a_sound_and_one_a_chunk_of_texts(door, notes, ledger, lang, tmp_path):
+def test_the_look_before_a_write_costs_one_question_a_sound_and_one_a_chunk_of_texts(door, notes, ledger, lang, tmp_path,
+                                                                                               monkeypatch):
     clips = _silent_cards(door, lang, tmp_path)
     sa.fill(notes, ledger, clips)
     assert door.asked.count("multi") == len(ALL) and door.asked.count("notesInfo") == 2
     door.asked.clear()
+    monkeypatch.setattr(sa, "CHUNK", 17)                # the 51 in three groups: the first was read just now
     sa.fill(notes, ledger, None, field="Hint", tag="u", texts={n: "x" for n in ALL})
-    assert door.asked.count("multi") == 1 and door.asked.count("notesInfo") == 2
+    assert door.asked.count("multi") == 2 and door.asked.count("notesInfo") == 2
     for n in ALL:
         door.notes[n]["fields"]["Hint"] = ""
     door.asked.clear()

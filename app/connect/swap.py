@@ -2851,7 +2851,8 @@ def status_of(conn, language, newest=5):
     who asked: the flag, the journey, *Bad card* — FS-2's words),
     "waits": [{"id", "word", "why"}] (the asks with no other line, each with why: `sentences.why_none`'s, TRIED, or
     NO_LINE from before NEEDS-FIX; NO_DEFINITION with `no_at`, when it was answered; `picked`: True for one asked from
-    the line the learner picked, `pressed`: no other line makes its card; `failed`: the id of its failed ⇄'s own
+    the line the learner picked, `pressed`: no other line makes its card; `both`: True where the word's two
+    cards are suspended, the flagged one and the older one its swap took; `failed`: the id of its failed ⇄'s own
     *Needs you* line, NEEDS-LATE: that card says both), "pairs": [{"id", "word"}] (SWAP-KEEP s4: the mend's pairs, `pairs_of`)} —
     read-only on `conn`."""
     try:
@@ -2866,11 +2867,15 @@ def status_of(conn, language, newest=5):
             "= ? AND state = ? AND by != ? " + ("AND kind_why IS NOT ? " if "kind_why" in have else "") + "ORDER BY id DESC LIMIT ?",
             (language, MADE, BY_CHOSEN) + ((CARDED,) if "kind_why" in have else ()) + (int(newest),))]    # dup-a's done: no swap
         page = "page_line" if "page_line" in have else "NULL"
-        rows = conn.execute(f"SELECT id, {shown}, why, tried_at, line_id, by, {page}, word, reading FROM swaps WHERE "
-                            "language = ? AND state = ? ORDER BY id", (language, WAITS)).fetchall()
+        rows = conn.execute(f"SELECT id, {shown}, why, tried_at, line_id, by, {page}, word, reading, old_note FROM swaps "
+                            "WHERE language = ? AND state = ? ORDER BY id", (language, WAITS)).fetchall()
+        beside = {int(n) for n, took in conn.execute(      # (the new cards whose older one is out of reviews)
+            "SELECT new_note, took FROM swaps WHERE language = ? AND state = ? AND new_note IS NOT NULL AND took IS NOT "
+            "NULL", (language, MADE)) if json.loads(took)} if rows and "took" in have else set()
         failed = _failed_words(conn, language)[::-1] if rows else []        # the newest failure of the word says it
         waits = [{"id": r[0], "word": r[1], "why": r[2], **({"no_at": int(r[3])} if r[2] == NO_DEFINITION and r[3] else {}),
                   **({"picked": True} if pressed({"line_id": r[4], "by": r[5], "page_line": r[6]}) else {}),
+                  **({"both": True} if r[5] == BY_SWAP and r[9] in beside else {}),
                   **next(({"failed": need} for need, kind, _j, word in failed
                           if (kind == "mine-failed" or failed_alone(r[2]))    # (a refusal's card gives no other why)
                           and _same_word(word, {"word": r[7], "reading": r[8]})), {})} for r in rows]

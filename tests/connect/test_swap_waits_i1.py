@@ -27,6 +27,7 @@ from tests.test_sentence_score import L as Line
 
 WORDS = {"ja": ("文化祭", "ぶんかさい"), "zh": ("夜市", "yèshì")}
 PHRASES = {"ja": ("気がつく", ""), "zh": ("好吃的", "")}
+OTHERS, BOTH = (needs.STRINGS["swap_why"].get(k) for k in (sentences.NOT_I1, sentences.NOT_I1 + " both"))
 LANGS = pytest.mark.parametrize("lang", ["ja", "zh"])
 
 
@@ -86,11 +87,51 @@ def test_a_flags_swap_waits_while_each_other_line_holds_another_new_word(ledger,
     # the old card meanwhile: as the learner's flag left it — suspended and green, no tag, nothing written
     assert (anki.cards_, anki.notes_) == before
     assert [(c["queue"], c["flags"]) for c in anki.cards_.values()] == [(-1, swap.GREEN)]
-    # *Needs you* says it waits and why, in Connect's own words
+    # *Needs you* says it waits and why: its own card's line is an easy one, so it speaks of the others
     card = needs._swap_entries({"swaps": swap.status_of(ledger.conn, lang)}, frozenset())[0]
     assert card.kind == needs.SWAP_WAITS
     assert [ln.text for ln in card.lines] == [needs.STRINGS["swap_waits_line"].format(word=WORDS[lang][0],
-                                                                                     why=L.LEFT_NOT_I1)]
+                                                                                     why=OTHERS)]
+
+
+def _second(ledger, lang, took):
+    """The flagged card is the new one of an earlier swap, whose older card it took out of reviews (`took`)."""
+    swap.ensure(ledger)
+    with ledger.transaction():
+        ledger.conn.execute(
+            "INSERT INTO swaps (language, word, by, state, kind, old_note, old_card, new_note, tagged, took, at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, 800, 8000, 900, 1, ?, '2026-12-30T10:00:00Z', '2026-12-30T10:00:09Z')",
+            (lang, WORDS[lang][0], swap.BY_JOURNEY, swap.MADE, swap.NEW_CARD, took))
+
+
+@LANGS
+@pytest.mark.parametrize("took", ["[8000]", "[]", None])
+def test_a_word_whose_two_cards_are_both_out_is_said_so(ledger, monkeypatch, lang, took):
+    # BOTH-OUT-SAYS, before: *each of its lines holds another new word* (two are easy: one on each of its cards), and
+    # nothing said that neither card is in reviews. `took`: an older card the learner suspended themselves isn't Surasura's
+    w = World(monkeypatch, lang)
+    _generate(w, lang, crowded=(2, 3))
+    anki = _flagged(lang)
+    _second(ledger, lang, took)
+    swap.look(Steps(), ledger, lang, anki=anki, files=3)
+    waits = swap.status_of(ledger.conn, lang)["waits"]
+    assert [(x["why"], x.get("both")) for x in waits] == [(sentences.NOT_I1, True if took == "[8000]" else None)]
+    card = next(e for e in needs._swap_entries({"swaps": {"waits": waits}}, frozenset()) if e.kind == needs.SWAP_WAITS)
+    assert [ln.text for ln in card.lines] == [needs.STRINGS["swap_waits_line"].format(
+        word=WORDS[lang][0], why=BOTH if took == "[8000]" else OTHERS)]
+
+
+@LANGS
+def test_one_card_back_in_reviews_is_no_longer_both(ledger, monkeypatch, lang):
+    # the earlier swap undone: its older card is in reviews again
+    w = World(monkeypatch, lang)
+    _generate(w, lang, crowded=(2, 3))
+    anki = _flagged(lang)
+    _second(ledger, lang, "[8000]")
+    swap.look(Steps(), ledger, lang, anki=anki, files=3)
+    with ledger.transaction():
+        ledger.conn.execute("UPDATE swaps SET state = ? WHERE new_note = 900", (swap.UNDONE,))
+    assert [x.get("both") for x in swap.status_of(ledger.conn, lang)["waits"]] == [None]
 
 
 @LANGS
@@ -217,5 +258,8 @@ def test_a_line_the_learner_clicked_is_made_whatever_it_holds(ledger, monkeypatc
     assert (row["state"], row["item_id"], row["line"]) == (swap.QUEUED, 3, LINES[lang][2])
 
 
-def test_connects_reason_has_one_set_of_words():
-    assert needs.STRINGS["swap_why"][sentences.NOT_I1] == L.LEFT_NOT_I1
+def test_a_swaps_reason_speaks_of_its_other_lines_and_connects_of_them_all():
+    # a word with no card: none of its lines is easy (`LEFT_NOT_I1`); one with a card: its card's own may be
+    assert (OTHERS, BOTH) == ("no other easy sentence yet: each of its other lines holds another new word",
+                              "no other easy sentence yet, and both its cards are suspended")
+    assert L.LEFT_NOT_I1 == "no easy sentence yet: each of its lines holds another new word"

@@ -146,6 +146,8 @@ class Wall(rows.RowsView):
         self.ghosts, self.figures = (), {}          # Goal's covers for the empty places · `stats.finished_page`'s answer
         self.panels = []
         self.picked_ep = None                       # the open title's episode the ring is on (its id)
+        self.ep_first = 0                           # ... and the first episode its line shows
+        self._adding = False                        # a press began on *Add what you finished before…*
         self.glow = {}                              # row key -> how far its hover look is in
         self._glowing = set()
         self._anim = None
@@ -318,8 +320,7 @@ class Wall(rows.RowsView):
         line = self._line_at(0 if dy > 0 else self.viewport().height())
         if line != self._read_to:                   # a new row of covers: the ones after it are read before they come
             self._read_to = line
-            a, b = self._in_sight(AHEAD)
-            here, past = self._in_sight()
+            a, here, past, b = self._ahead()
             refs = self._refs(a, here)[::-1] if dy > 0 else self._refs(past, b)
             for ref in refs:
                 self.tiles.get(ref)                 # (wanted soon: the last to go)
@@ -357,6 +358,13 @@ class Wall(rows.RowsView):
         h = h or self.viewport().height()
         a, b = self._line_at(-screens * h), self._line_at(h + screens * h)
         return max(0, a) * self.cols, min(self.places(), (b + 1) * self.cols)
+
+    def _ahead(self):
+        """(first read ahead, first on screen, past the last on screen, past the last read ahead): no more each way than
+        the covers' room holds beside the screen's own (a large window: else the ones ahead would push those out)."""
+        (a, b), (here, past) = self._in_sight(AHEAD), self._in_sight()
+        each = max(0, self.tiles.fits() - (past - here)) // 2
+        return max(a, here - each), here, past, min(b, past + each)
 
     def _on_screen(self):
         a, b = self._in_sight()
@@ -399,7 +407,7 @@ class Wall(rows.RowsView):
             self.tiles.trim(HIDDEN_MB)
             self.tiles.ask(refs, now=False, hidden=True)
         else:
-            a, b = self._in_sight(AHEAD)
+            a, _here, _past, b = self._ahead()
             self.tiles.ask(self._refs(a, b), now=False)
             if self.month.isVisible():
                 motion.clock().animate(theme.MOTION["month-stays"], self.month.fade, points="linear", kind="fade",
@@ -419,6 +427,8 @@ class Wall(rows.RowsView):
         if self.isVisible():
             if time.monotonic() - self._scrolled > STILL_S:       # (under a scroll a cover is simply there)
                 self.usher.land(refs)
+            if self.usher.began is not None and not any(self.tiles.coming(r) for r in self._refs(*self._in_sight())):
+                self.usher.over()                   # the last one on screen is in
             self._lit(refs)                         # in the next frame, whatever its light
 
     def _lit(self, keys):
@@ -441,7 +451,8 @@ class Wall(rows.RowsView):
         eye, mid = self._eye(), QPoint(self.cw // 2, self.ch // 2)
         near = sorted(missing, key=lambda m: (m[0].topLeft() + mid - eye).manhattanLength())
         fresh = self.tiles.unasked([ref for _r, ref in near])
-        self.usher.begin((eye.x(), eye.y()), math.hypot(self.viewport().width(), self.viewport().height()))
+        if time.monotonic() - self._scrolled > STILL_S:           # (what a scroll comes to lights up as it lands)
+            self.usher.begin((eye.x(), eye.y()), math.hypot(self.viewport().width(), self.viewport().height()))
         if fresh:
             QTimer.singleShot(0, lambda: self.tiles.ask(fresh, now=True))     # (after this frame: never beside it)
 
@@ -529,8 +540,6 @@ class Wall(rows.RowsView):
         p.end()
         if missing:
             self._ask(missing)
-        elif self.usher.began is not None and clip.contains(self.viewport().rect()):
-            self.usher.over()
 
     def _paint_empty(self, p, _option):
         from PyQt6.QtWidgets import QStyleOptionViewItem
@@ -539,9 +548,10 @@ class Wall(rows.RowsView):
         rows.RowDelegate.paint(self.delegate, p, option, self.model().index(0, 0))
 
     def _paint_slot(self, p, r, d):
-        k = self.usher.place(r.center().x(), r.center().y())
-        a, b, k = rows.c("bg"), rows.c("slab"), 0.35 + 0.65 * k      # (mixed here: a plain fill, nothing blended)
-        c = QColor(*(round(x + (y - x) * k) for x, y in zip(a.getRgb()[:3], b.getRgb()[:3])))
+        """A place whose cover is still to come: dim at rest, lighter as the usher's light runs over it."""
+        k = max(0.0, (self.usher.place(r.center().x(), r.center().y()) - motion.Usher.REST) / (1 - motion.Usher.REST))
+        rest = (x + (y - x) * 0.56 for x, y in zip(rows.c("bg").getRgb()[:3], rows.c("slab").getRgb()[:3]))
+        c = QColor(*(round(x + (y - x) * k) for x, y in zip(rest, rows.c("raised").getRgb()[:3])))   # (a plain fill)
         p.fillRect(round(r.x() * d), round(r.y() * d), *self.tiles.size, c)
 
     def _paint_place(self, p, r, k, d):
@@ -655,10 +665,12 @@ class Wall(rows.RowsView):
         w = round(rows.TEXT.metrics("button-sm", 550).horizontalAdvance(strings.FIN_PUT_BACK) + 24 * f)
         y, room = top + round(98 * f), r.right() - x - round(40 * f)
         eps, most = row.episodes, max(1, int(room // (18 * f)) + 1)
-        first = 0
-        if len(eps) > most:                         # more than the line holds: the picked one's stretch of it
-            k = next((n for n, e in enumerate(eps) if e.id == self.picked_ep), 0)
-            first = min(max(0, k - most // 2), len(eps) - most)
+        first = min(self.ep_first, max(0, len(eps) - most))
+        if len(eps) > most:                         # more than the line holds: a stretch of it, moved on when one at its
+            k = next((n for n, e in enumerate(eps) if e.id == self.picked_ep), 0)       # edge is picked, else it stays
+            if not first < k < first + most - 1:    # under the hand
+                first = min(max(0, k - most // 2), len(eps) - most)
+        self.ep_first = first
         shown = eps[first:first + most]
         gap = min(64 * f, room / max(1, len(shown) - 1)) if len(shown) > 1 else 0
         half = max(9 * f, min(gap, 40 * f) / 2)
@@ -773,7 +785,7 @@ class Wall(rows.RowsView):
             return
         if self._moving():
             self._anim.stop()
-        model.open_key, self.picked_ep = key, None
+        model.open_key, self.picked_ep, self.ep_first = key, None, 0
         if key is not None and all(x.key != key for x in self.panels):
             self.panels.append(_Panel(key))
         line, was = self._place_of(held) // self.cols, self.place_rect(self._place_of(held)).top()
@@ -822,12 +834,19 @@ class Wall(rows.RowsView):
             return QModelIndex(), ("add", self.place_rect(n), strings.FIN_IMPORT_TIP, None)
         return super().part_at(pos)
 
+    def _on_add(self, event):
+        part = self.part_at(event.pos())[1] if event.button() == Qt.MouseButton.LeftButton else None
+        return part is not None and part[0] == "add"
+
+    def mousePressEvent(self, event):
+        self._adding = self._on_add(event)
+        super().mousePressEvent(event)
+
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and self._press is None:
-            part = self.part_at(event.pos())[1]
-            if part is not None and part[0] == "add":
-                self.add_requested.emit()
+        adding, self._adding = self._adding and self._on_add(event), False
         super().mouseReleaseEvent(event)
+        if adding:
+            self.add_requested.emit()
 
     def _focus_key(self):
         row = self._focus_row()

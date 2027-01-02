@@ -8,6 +8,7 @@ from PyQt6.QtTest import QTest
 
 from app.qt import covers as qcovers
 from app.qt import freeze, motion, rows, strings
+from app.qt import wall as wall_module
 from app.qt.screens import FinishedPage
 from app.services import stats, view_rows
 from tests.qt.conftest import wait_until
@@ -252,3 +253,194 @@ def test_a_longer_wait_lights_the_places_from_the_eye_outward(clock):
     u.begin((0, 0), 100)
     clock.advance(motion.duration("usher-wait") + motion.duration("usher-wave") * .3)
     assert u.place(0, 0) > u.place(60, 0) >= 0.33
+
+
+# --- while it loads, and what stands still -------------------------------------------------------------------------------- #
+def _moving(clock, lst):
+    """What still runs for the wall (the window's own parts have their motions on the same clock)."""
+    return [a for a in clock.active if a.owner is lst]
+
+
+@pytest.fixture
+def slow(wall, clock, monkeypatch):     # noqa: F811
+    """The page opened with no cover read yet; `land(n)` lets the next n in."""
+    def make(language="ja"):
+        asked = []
+        monkeypatch.setattr(qcovers.Tiles, "ask", lambda self, refs, now, **_kw: asked.extend(
+            (self, r) for r in refs if (self, r) not in asked))
+        monkeypatch.setattr(qcovers, "showable", bool)
+        seed, win, lst = wall(language)
+        refs = {}
+        for n, i in enumerate(lst.order):                       # (the seed's titles have no picture: each given one)
+            kind, row, lines = lst.model().entries[i]
+            refs[n] = ref_of(f"w{n}", rel=f"Graduated/{n}/cover.jpg")
+            lst.model().entries[i] = (kind, row._replace(cover=refs[n]), lines)
+        lst.usher.over()
+        lst._scrolled = 0.0
+        lst.viewport().repaint()
+        settle()
+
+        def land(ns):
+            pix = rows.cover("作品", lst.cw, lst.ch, lst.dpr, large=True)
+            for n in ns:
+                lst.tiles.held[(refs[n], False)] = (pix, "", (0, 0))
+            lst._covers_in([refs[n] for n in ns])
+            settle()
+        return lst, land
+    return make
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_light_goes_on_until_the_last_cover_on_screen_is_in_then_nothing_runs(slow, clock, language):
+    """A cover landing repaints its own place only: no reason for the light over the others to stop (it went out with
+    the first one, and was never seen)."""
+    lst, land = slow(language)
+    n = len([1 for _i, r in lst._on_screen()])
+    assert lst.usher.began is not None and n > 2
+    land([0])
+    clock.advance(motion.duration("usher-wait") + motion.duration("usher-wave") * .3)
+    assert lst.usher.began is not None
+    far, near = lst.place_rect(n - 1).center(), lst._eye()
+    assert lst.usher.place(near.x(), near.y()) > motion.Usher.REST, "the light runs over what is still empty"
+    assert lst.usher.place(near.x(), near.y()) >= lst.usher.place(far.x(), far.y())
+    land(range(1, n))
+    assert lst.usher.began is None
+    clock.advance(motion.duration("usher-light") + 40)
+    assert _moving(clock, lst) == []
+
+
+def test_what_a_scroll_comes_to_starts_no_light(slow):
+    lst, _land = slow()
+    lst.usher.over()
+    lst._scrolled = wall_module.time.monotonic()
+    lst.viewport().repaint()
+    assert lst.usher.began is None
+
+
+def test_no_more_is_read_ahead_than_the_covers_room_holds_beside_the_screens_own(wall, monkeypatch):
+    """A very large window: covers read ahead pushed out the ones on screen, which were then read again."""
+    _seed, _win, lst = wall()
+    monkeypatch.setattr(lst, "order", [lst.order[0]] * 5000)
+    monkeypatch.setattr(lst, "_lay", lambda: None)
+    lst.verticalScrollBar().setRange(0, 10 ** 6)
+    lst.verticalScrollBar().setValue(20_000)
+    a, here, past, b = lst._ahead()
+    assert a < here < past < b
+    bytes_each = lst.tiles.size[0] * lst.tiles.size[1] * 4
+    lst.tiles.room_mb = (past - here + 10) * bytes_each / 1048576
+    a, here, past, b = lst._ahead()
+    assert (here - a, b - past) == (5, 5) and b - a <= lst.tiles.fits()
+    lst.tiles.room_mb = 0
+    assert lst._ahead() == (here, here, past, past)
+
+
+def test_a_window_that_closes_reads_no_cover_nobody_will_see(fin, monkeypatch):     # noqa: F811
+    _seed, win, _writer, _est = fin()
+    lst = win.page_widgets["finished"].list
+    lst.tiles._ahead.extend((ref_of(f"w{k}", rel="x.jpg"), False) for k in range(300))
+    win.close()
+    assert not lst.tiles._ahead and not lst.tiles._now
+
+
+def test_figures_that_couldnt_be_read_are_read_again_when_the_page_shows_next(fin, monkeypatch):     # noqa: F811
+    answers = [None, {"total": 31.0, "hours": {}, "grew": {}}]
+    monkeypatch.setattr(stats, "banked", lambda _language: None)
+    monkeypatch.setattr(stats, "finished_page", lambda *_a: answers.pop(0))
+    _seed, win, _writer, _est = fin()
+    page = win.page_widgets["finished"]
+    assert wait_until(lambda: len(answers) == 1)
+    settle()
+    assert page.hours.isHidden()
+    win.show_tab("current")
+    win.show_tab("finished")
+    assert wait_until(lambda: page.hours.text() == strings.FIN_HOURS.format(h=31))
+
+
+# --- a press, a long series, nothing at all --------------------------------------------------------------------------------- #
+def test_pressed_again_half_way_a_title_goes_back_from_where_it_stands(wall, clock):
+    _seed, _win, lst = wall()
+    first, second = _row(lst), _row(lst, 1)
+    lst.open_title(first.key)
+    clock.advance(motion.duration("title-open") / 2)
+    half = lst.panels[0].k
+    assert 0 < half < 1
+    lst.open_title(None)
+    assert lst.panels[0].k == half
+    clock.advance(motion.duration("title-open") + 20)
+    assert lst.panels == [] and lst.model().open_key is None
+    lst.open_title(first.key)
+    clock.advance(40)
+    lst.open_title(second.key)                                  # another one, the first still opening
+    clock.advance(motion.duration("title-open") + 20)
+    assert [x.key for x in lst.panels] == [second.key] and lst.panels[0].k == 1.0
+    assert _moving(clock, lst) == []
+
+
+def test_a_long_series_keeps_a_picked_episode_under_the_hand_and_reaches_every_one(wall):
+    _seed, _win, lst = wall()
+    row = _row(lst)
+    eps = tuple(row.episodes[0]._replace(id=9000 + k, label=f"Ep {k + 1}") for k in range(240))
+    lst.model().entries[lst.order[0]] = (rows.FINISHED, row._replace(episodes=eps), ())
+    lst.open_title(row.key)
+
+    def shown():
+        return lst.panel_parts(lst.model().entries[lst.order[0]][1], lst.panel_rect(row.key))["eps"]
+    line = shown()
+    assert 1 < len(line) < 240
+    ep, at, _r = line[len(line) // 2 + 3]
+    lst.pick_ep(ep)
+    assert next(p for e, p, _r in shown() if e.id == ep.id) == at, "it stays where it was clicked"
+    seen = set()
+    while 9239 not in seen:                                     # the last one shown picked again and again
+        line = shown()
+        seen |= {e.id for e, _p, _r in line}
+        assert line[-1][0].id != lst.picked_ep or line[-1][0].id == 9239
+        if 9239 not in seen:
+            lst.pick_ep(line[-1][0])
+    assert len(shown()) == len(line)
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_put_back_on_a_cover_and_in_an_open_title_is_that_titles(wall, language):
+    _seed, _win, lst = wall(language)
+    asked = []
+    lst.put_back_requested.connect(lambda row: asked.append(row.key))
+
+    def press(n):
+        entry = lst.model().entries[lst.order[n]]
+        for where in [p[1] for p in lst.delegate.parts(entry, lst.visualRect(_index(lst, n))) if p[0] == "put-back"]:
+            QTest.mouseClick(lst.viewport(), Qt.MouseButton.LeftButton, pos=where.center())
+    press(2)
+    lst.open_title(_row(lst, 1).key)
+    press(1)
+    assert asked == [_row(lst, 2).key, _row(lst, 1).key, _row(lst, 1).key]
+
+
+def test_adding_what_was_finished_before_takes_a_press_that_began_there(wall):
+    _seed, _win, lst = wall()
+    asked = []
+    lst.add_requested.connect(lambda: asked.append(1))
+    add, gap = lst.place_rect(len(lst.order)).center(), QPoint(lst.xs[0] + lst.cw + 2, 30)
+    QTest.mousePress(lst.viewport(), Qt.MouseButton.LeftButton, pos=gap)
+    QTest.mouseRelease(lst.viewport(), Qt.MouseButton.LeftButton, pos=add)
+    assert asked == []
+    QTest.mouseClick(lst.viewport(), Qt.MouseButton.LeftButton, pos=add)
+    assert asked == [1]
+
+
+def test_an_empty_finished_shows_its_words_and_takes_every_key(wall):
+    _seed, _win, lst = wall()
+    lst.open_title(_row(lst).key)
+    lst.model().set_entries([(rows.EMPTY, strings.FINISHED_EMPTY, ())])
+    lst.viewport().repaint()
+    assert not lst.order and not lst.panels and lst.model().open_key is None
+    for key in (Qt.Key.Key_Down, Qt.Key.Key_End, Qt.Key.Key_Return, Qt.Key.Key_Space, Qt.Key.Key_Left):
+        QTest.keyClick(lst, key)
+    assert lst.indexAt(QPoint(5, 5)).row() in (0, -1) and lst.visualRect(lst.model().index(0, 0)).height() == lst.head
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_titles_with_no_picture_get_their_two_colour_covers_and_ask_for_nothing(wall, language):
+    _seed, _win, lst = wall(language)
+    assert wait_until(lambda: len(lst._drawn) >= len(lst._on_screen()))
+    assert lst.tiles.read == 0 and lst.usher.began is None

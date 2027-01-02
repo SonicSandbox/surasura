@@ -486,7 +486,11 @@ class FinishedActions(QObject):
             self.page.set_figures((stats.banked(now[0]) or {}).get("hours_finished"), {})
 
         def landed(got):
-            if got is not None and self._figures_of is now:
+            if self._figures_of is not now:
+                return
+            if got is None:                         # (the store was busy, or isn't ready: read again when next shown)
+                self._figures_of = (now[0], None)
+            else:
                 self.page.set_figures(got["total"], got)
         services = getattr(self.win, "services", None)
         settings = services.settings.get() if getattr(services, "settings", None) is not None else None

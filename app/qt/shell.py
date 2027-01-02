@@ -5917,6 +5917,7 @@ class ShellWindow(QMainWindow):
             self.looks.close()
         self.bridge.stop()                                # the quit's service callbacks reach no slot from here
         bridge.drop_answers()                             # ... nor a worker's answer still on its way (row 55)
+        qcovers.stop_reading()                            # FIN-WALL: nor is a cover nobody will see read at the quit
         state = self.state_now()
         self.hide()
         self.held.stop()                                  # FREEZE-MEASURE: its watcher ends (joined: the window is

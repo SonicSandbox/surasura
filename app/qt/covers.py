@@ -462,6 +462,10 @@ class Tiles:
             self.trim(self.room_mb)
             self.on_ready(refs)
 
+    def fits(self):
+        """How many pictures of this size its room holds."""
+        return int(self.room_mb * 1024 * 1024 // max(1, self.size[0] * self.size[1] * 4))
+
     def trim(self, room_mb):
         while len(self.held) > 1 and self.bytes > room_mb * 1024 * 1024:
             self.bytes -= _size(self.held.popitem(last=False)[1][0])
@@ -623,6 +627,12 @@ def _close(opener, h):
         close()
     elif hasattr(h, "close"):
         h.close()
+
+
+def stop_reading():
+    """(The window closes.) What a wall still has to read is let go: the quit waits for the pictures begun alone."""
+    for tiles in list(_TILES):
+        tiles.clear()
 
 
 def stop_scan():

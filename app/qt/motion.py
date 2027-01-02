@@ -1378,7 +1378,7 @@ class Usher:
         self._wave = self._lit = None
 
     def begin(self, eye, reach):
-        """(The wave runs over the first wait only: what a later scroll comes to lights up as it lands.)"""
+        """(Asked again while it runs: nothing new, one wave a wait.)"""
         if self.began is None:
             self.eye, self.reach, self.began = eye, max(1.0, reach), clock().now() + duration("usher-wait")
             self._wave = clock().animate(duration("usher-wait") + duration("usher-wave"), self._waved, points="linear",
@@ -1415,13 +1415,16 @@ class Usher:
             return 1.0
         return 0.35 + 0.65 * ease(t)
 
+    REST = 0.33                                     # the light of an empty place the wave isn't over
+
     def place(self, x, y):
-        """The light on an empty place at (x, y): up as the wave reaches it, then resting at a third."""
+        """The light on an empty place at (x, y): up as the wave reaches it, then at rest again (`REST`)."""
+        rest = self.REST
         if self.began is None or freeze.frozen() or self._wave is None or not self._wave.alive:
-            return 0.33
+            return rest
         front = max(0.0, clock().now() - self.began) / duration("usher-wave") * 1.4
         k = (front - math.hypot(x - self.eye[0], y - self.eye[1]) / self.reach) / 0.4
-        return 0.33 if k <= 0 else 0.33 + 0.67 * k if k < 1 else max(0.33, 2.0 - k)
+        return rest if k <= 0 else rest + (1 - rest) * k if k < 1 else max(rest, 2.0 - k)
 
     def _rest(self):
         keys = tuple(self.born)

@@ -130,6 +130,7 @@ LEFT_TOP = "left the top 20"            # a job's reason once its episode left t
 JOBS_LOST, ASIDE_AT = "jobs_lost:", "aside_at"
 READ_AS = "read_as"             # meta: the readings table the kept pairs were last read by (`_read_again`)
 ELSEWHERE = "notes_elsewhere:"          # meta, `notes_elsewhere:<lang>`: the notes of an Anki profile left (ANKI-PROFILE)
+PAST_STOPS = "raise_past_stops:"         # meta, `raise_past_stops:<lang>`: `first_past_stops` answered
 MARKS = "marks_asked:"                   # meta, `marks_asked:<lang>`: the pre-studied marks cards were asked for (MINE-STUDIED)
 HELD_BACK = "held_back:"                # meta, `held_back:<lang>`: the gap that asks about those an older Surasura let pass
 _SCHEMA_SQL = (
@@ -1138,10 +1139,23 @@ class Ledger:
 
     def in_flight(self, language):
         """Is a job of the language past its start (picking … ordering, or waiting mid-way)? Then the list it reads
-        may be the one just replaced: the level raise waits for it."""
+        may be the one just replaced: the level raise waits for it. Never one you stopped (`held_by_stop`): it stands
+        there until you ask again, for weeks (MINE-STUDIED: no mined episode got a new word meanwhile)."""
+        return any(state != "waiting" or not self.held_by_stop({"id": job_id, "asked_at": asked})
+                   for job_id, state, asked in self._part_way(language))
+
+    def _part_way(self, language):
         marks = ",".join("?" * len(IN_FLIGHT))
-        return self.conn.execute(f"SELECT 1 FROM jobs WHERE language = ? AND (state IN ({marks}) OR (state = 'waiting' "
-                                 "AND resume IS NOT NULL)) LIMIT 1", (language,) + IN_FLIGHT).fetchone() is not None
+        return self.conn.execute(f"SELECT id, state, asked_at FROM jobs WHERE language = ? AND (state IN ({marks}) OR "
+                                 "(state = 'waiting' AND resume IS NOT NULL))", (language,) + IN_FLIGHT).fetchall()
+
+    def first_past_stops(self, language):
+        """MINE-STUDIED: once a language, the first look at the list since a stopped job no longer holds it up (inside the
+        caller's transaction) -> True when one stands part-way: the list grew behind it, for weeks perhaps."""
+        if self.conn.execute("SELECT 1 FROM meta WHERE key = ?", (PAST_STOPS + language,)).fetchone():
+            return False
+        self.conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (PAST_STOPS + language, _now()))
+        return bool(self._part_way(language))
 
     def _not_started(self, job_id):
         """Queued, or waiting with nothing picked yet: it can still gain words or be dropped."""

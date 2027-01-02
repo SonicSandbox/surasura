@@ -81,8 +81,10 @@ def check(store, language, listed, signature, file_words, ledger=None, waiting=N
         with ledger.transaction():
             recorded_signature, recorded = ledger.recorded_list(language)
             if recorded_signature == signature:
+                ledger.first_past_stops(language)   # (looked at all along: a Stop from now on holds no word back)
                 return out
             if recorded_signature is None:
+                ledger.first_past_stops(language)
                 ledger.take_new_files(language)  # a first look (Connect on again too) lists every word: none lacks its own
                 ledger.record_list(language, signature, now)
                 out["first"] = True
@@ -90,6 +92,8 @@ def check(store, language, listed, signature, file_words, ledger=None, waiting=N
             if ledger.in_flight(language):
                 out["waiting"] = True
                 return out
+            if ledger.first_past_stops(language):   # MINE-STUDIED: recorded as it is, never weeks of words at once
+                recorded = now
             new = now - recorded
             out["new"] = len(new)
             marked = ledger.take_new_files(language)    # taken whatever the raise: a mark is one look's

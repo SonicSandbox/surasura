@@ -261,6 +261,8 @@ LEVEL_DROPPED = "a level job from before 3.0.18: Connect now tops up a mined epi
 FRONT = -1
 OFF_LIST = 10 ** 9
 YOURS, PINNED = "yours", "pinned"       # a counted card that isn't an episode's: yours first, a pinned show's first
+# VIDEO-SEASON (PROVISIONAL): a best sentence's job whose video isn't here, its words moved to lines that can be made
+REHOMED = "Its video isn't on this computer: its words' cards come from other episodes."
 LEVEL_NO_VIDEO = "Its video isn't on this computer: its new words' cards wait for it."
 # Alpha 4 M1 (Sonic 2026-10-27: "I honestly don't want to ever have to open anki miner. Ever."): until Anki Miner reads
 # books (`anki_miner.mines`: round 2's Z-9), a book's or a text's job — Connect's own, an ask, a gap's — is set
@@ -2227,7 +2229,9 @@ def _pick(steps, ledger, lang, job, record=True):
         # laptop round 8 #49 (LF4-1 ⭐ A): a level raise never asks for a video — an episode already mined whose video
         # is gone waits quietly (its own reason: never *Needs you*'s *No video*), and goes on at a start that finds the
         # video again (review A8: its new words aren't lost); your ask on it asks for the video as any (A1)
-        raise Wait(heard or LEVEL_NO_VIDEO, look=False)
+        if not _rehome(steps, ledger, lang, job):
+            raise Wait(heard or LEVEL_NO_VIDEO, look=False)
+        raise _Finished("skipped")
     if book is None and video is None and heard:
         raise Wait(heard, look=False)               # parked as *No video* is: looked at again at the next start
     if book is None and video is None:
@@ -2436,6 +2440,47 @@ class _VideosOnce:
 
     def __getattr__(self, name):
         return getattr(self._steps, name)
+
+
+def _rehome(steps, ledger, lang, job):
+    """VIDEO-SEASON: a best sentence's job (`level.BEST`: Surasura chose this episode's line, nobody asked) whose video
+    isn't here: each word with an i+1 line whose video is here goes to it, a job of its own on that episode -> True when
+    every word went (this job skipped, `REHOMED`), all in one write (`tidy.requeue`'s way). False: another level job, or
+    a word is left — no such line, an open job in the way — and this job keeps those alone, waiting quietly as before,
+    asked again at the next start; any failure moves nothing. A word known, ignored or carded since is the other
+    episode's pick's to turn down."""
+    from app.connect import level, sentences
+    keys = [tuple(k) for k in job.get("words") or ()]
+    if job.get("source") != level.BEST or not keys or ledger.outcomes(job["id"]):   # (one that made a card stays)
+        return False
+    mines, seen = getattr(steps, "mines", None), _VideosOnce(steps)
+    try:
+        # (one open for it all: a word no video is here for asks for every episode that says it, 3 opens each: 2,000 took
+        # a minute, now 2 s; the picker reads kept tokens alone)
+        with _held(), _reads_once(steps):
+            found = sentences.choose(lang, keys, dial=sentences.BEST, top=1, used=ledger.used_lines(lang), clean=True,
+                                     reach=lambda item_id: item_id != job["item_id"]
+                                     and seen.video(lang, {"item_id": item_id}) is not None,
+                                     books=bool(mines is not None and mines(lang, "books")))
+        there, left = {}, []
+        for key in keys:
+            top = next(iter(found.get(key) or ()), None)
+            if top is None or top.others or top.item_id in (None, job["item_id"]):
+                left.append(key)        # (`others`: the gate there would refuse it, every card i+1)
+            else:
+                there.setdefault(top.item_id, []).append(key)
+        with ledger.transaction():
+            for item_id, its in sorted(there.items()):
+                if ledger.queue_level(lang, item_id, its, source=level.BEST, store_id=job.get("store_id")) is None:
+                    left += its         # (that episode's own open job can't take it now)
+            if not left:
+                ledger.set_state(job["id"], "skipped", reason=REHOMED, skipped={"mining": REHOMED})
+            elif len(left) < len(keys):
+                ledger.keep_words(job["id"], left)
+    except Exception as e:
+        log.info("Connect: job %s: its words' other lines not read (%s)", job["id"], e)
+        return False
+    return not left
 
 
 def _best(steps, ledger, lang, job, words, here):
@@ -4768,19 +4813,24 @@ class Steps:
         if origin:
             names += videos.names_for(origin)   # a copy renamed `name (2)` in Library/: the original's name finds it
         moved = moved_video(was()) if pairing.get("producer") == "source" else None    # a source record's own
-        return beside(subtitle) or beside_origin(pairing) or moved or self._videos(lang).find(names) or \
+        return beside(subtitle) or beside_origin(pairing) or moved or self._videos(lang).find(
+            names, of=(subtitle, origin), title=lambda: self._show_videos(lang, job).title) or \
             self._episode_video(lang, job, subtitle, origin)
 
     def _episode_video(self, lang, job, subtitle, origin):
         """#809: a video named otherwise, by the `SxxEyy` the subtitle's name writes (`videos.Index.episode`: the one
         in the show's own folders) — the show's known videos read only for such a name. None otherwise."""
-        from app.connect import library
         from app.episode_names import season_episode
         if season_episode(subtitle) is None and (not origin or season_episode(origin) is None):
             return None
-        with self._open(lang) as store:
-            show = library.show_videos(store, job["item_id"])
+        show = self._show_videos(lang, job)
         return self._videos(lang).episode(subtitle, origin, show.title, show.known)[0]
+
+    def _show_videos(self, lang, job):
+        """The job's episode's show (`library.show_videos`). A busy store is a Wait."""
+        from app.connect import library
+        with self._open(lang) as store:
+            return library.show_videos(store, job["item_id"])
 
     def online(self, lang, job):
         """Michi-YT: the online title the job's episode is (its item a YouTube or bilibili.tv transcript) ->

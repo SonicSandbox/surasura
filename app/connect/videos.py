@@ -240,21 +240,24 @@ class Index:
         except OSError:
             log.warning("Connect's video index couldn't be saved (%s); it's listed again next run", self.path)
 
-    def find(self, names, size=None, on_disk=None):
+    def find(self, names, size=None, on_disk=None, of=(), title=None):
         """The one indexed video (on disk now) with one of `names` (and `size`, when given) -> its path; None when
         there's none, or more than one — Connect never guesses (E5's rule; intent keeper P2.5 #6). None the first
         time this run: the folders are listed again (`refresh`'s re-list, RELIST_MAX entries) and looked in once
         more. `on_disk(path)`: "on disk now" as the caller asks it (the window's ▶: never a stat in a folder its
-        round couldn't reach — a share offline, row 55's fix round A-5); `runner._on_disk` unless given."""
-        found = self._find(names, size, on_disk)
+        round couldn't reach — a share offline, row 55's fix round A-5); `runner._on_disk` unless given. `of`: the
+        subtitle's paths `names` were read from (its own, its original's), `title()` its show's title — a video
+        surely of another season is never one of them (VIDEO-SEASON: `S1/Show - 10.mkv` for `S2/Show - 10.srt`, `episode_names.seasons_apart`)."""
+        found = self._find(names, size, on_disk, of, title)
         if found is None and not self.relisted and self.roots is not None:
             self.relisted = True
             shallow, deep, sources = self.roots
             self.refresh(shallow, deep, budget=RELIST_MAX, sources=sources)
-            found = self._find(names, size, on_disk)
+            found = self._find(names, size, on_disk, of, title)
         return found
 
-    def _find(self, names, size, on_disk=None):
+    def _find(self, names, size, on_disk=None, of=(), title=None):
+        from app.episode_names import seasons_apart
         wanted = [n.lower() for n in names if n]
         found = set()
         for folder in sorted(self.data["dirs"]):
@@ -265,7 +268,8 @@ class Index:
                 if hit:
                     path = os.path.join(entry.get("path") or folder, hit[0])
                     # the size as it is now (a copy still growing or a file replaced in place moves no folder's time)
-                    if (on_disk or runner._on_disk)(path) and (size is None or _size(path) == size):
+                    if (on_disk or runner._on_disk)(path) and (size is None or _size(path) == size) \
+                            and not (of and seasons_apart(of, path, title)):
                         found.add(path)
         return found.pop() if len(found) == 1 else None
 
@@ -280,11 +284,12 @@ class Index:
         across shows: the one found is taken only when its folder is named like the show, or its name's show is the
         subtitle's, its original's or a known video's (`identity`'s key) — a folder of downloads, a source folder
         or hato's drop folder may hold every show, so the subtitle's own folder alone says nothing. The subtitle's
-        name is read first, then its original's (a copy renamed)."""
+        name is read first, then its original's (a copy renamed). VIDEO-SEASON: the season is the show's
+        (`episode_names.season_of`: `S02/Show II.S01E10` is season 2's), on both sides; in doubt nothing is taken."""
         from app.episode_names import identity, season_episode
-        want = season_episode(subtitle)
-        if want is None and isinstance(origin, str) and origin:
-            want = season_episode(origin)           # the original writes it (its copy renamed)
+        want = season_episode(subtitle, origin, title)
+        if want is None and season_episode(subtitle) is None and isinstance(origin, str) and origin:
+            want = season_episode(origin, subtitle, title)      # the original writes it (its copy renamed)
         if want is None:
             return None, 0
         named = {_key(where): where for where in self._named(title)}
@@ -346,7 +351,7 @@ class Index:
                 where, videos = folder, got[0]
             kept = {}
             for name, _size_ in videos.values():
-                place = season_episode(name)
+                place = season_episode(os.path.join(where, name), title="")
                 if place is not None:
                     kept.setdefault(place, []).append(os.path.join(where, name))
             self._places_of[key] = kept

@@ -36,7 +36,8 @@ SP = os.path.normcase(os.path.abspath(pu.get_settings_path()))
 SKIP = ("path_utils.py", "settings_manager.py")
 def caller(skip=SKIP):
     for f in reversed(traceback.extract_stack()[:-2]):
-        if not f.filename.endswith(skip) and f.name not in ("connect", "meta"):   # (this counter's own wrappers)
+        if not f.filename.endswith(skip) and f.name not in ("connect", "meta", "_read_logic"):   # (this counter's own
+            #                    wrappers; the analyzer's read of LOGIC: told by who asked it, the import or a run)
             return f"{os.path.basename(f.filename)}:{f.lineno} {f.name}"
     return "?"
 real_open = builtins.open

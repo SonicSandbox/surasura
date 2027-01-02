@@ -486,11 +486,12 @@ def test_a_sound_saved_while_clips_are_stored_is_never_written_over(door, notes,
 
 
 @LANGS
-def test_a_kept_translation_edited_meanwhile_is_never_written_over(door, notes, ledger, lang):
-    """The 51st card's old translation, kept behind the mark for a fresh one, is rewritten by hand while the first 50
-    are written: still marked, but not what was read."""
+def test_a_kept_translation_edited_meanwhile_is_never_written_over(door, notes, ledger, lang, monkeypatch):
+    """The 51st card's old translation, kept behind the mark for a fresh one, is rewritten by hand while the first
+    ones are written: still marked, but not what was read."""
     for n in ALL:
         door.add(n, Sentence=CASES[lang][1], Hint=swap.MARK + "the old line's")
+    monkeypatch.setattr(sa, "CHUNK", 17)                # (the others looked at again with it still hold their old line)
     _saves(door, "updateNoteFields", LAST, Hint=swap.MARK + "mine")
     got = sa.fill(notes, ledger, None, field="Hint", tag="t", texts={n: "the new line's" for n in ALL}, marked=swap.MARK)
     assert got["filled"] == ALL[:-1] and got["skipped"] == {LAST: sa.CHANGED}

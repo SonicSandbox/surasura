@@ -89,6 +89,37 @@ def _catch_up(store, ledger, language, item_id, by, event_id, queued, cache):
             queued.append(part)
 
 
+def _owed(store, language, ledger, in_line, found, queued, asked, cache):
+    """The minings a level job (a moved word's) stood in the way of (`Ledger.owed`), queued once it has ended, while the
+    reason stands: the entry's in the top 20, a show's part in Current, the ask not undone; never one mined since. Inside
+    the caller's transaction; nothing owed: one read of the ledger's meta."""
+    owed = ledger.owed(language)
+    left = dict(owed)
+    for item_id, (kind, source, event_id, asked_at) in owed.items():
+        item = store.item(item_id)
+        if kind == ASKED:
+            stands = stamp_key((found.get(item_id) or (None,))[0]) == stamp_key(asked_at)
+        elif kind == SHOW:
+            stands = item is not None and library.counts(store, item) and item.get("tier") in ("now", "soon")
+        else:
+            stands = item_id in in_line
+        if not stands or item is None or library.mined_at(store, item_id) is not None or ledger.own_work(language, item_id):
+            del left[item_id]
+        elif not ledger.has_work(language, item_id):
+            del left[item_id]
+            store_id = library.store_id(store)
+            if kind == ASKED:
+                ledger._queue_ask(language, item_id, asked_at, store_id)
+                asked.append(item_id)
+            else:
+                ledger.queue(language, item_id, source, event_id, store_id=store_id, kind=kind)
+            queued.append(item_id)
+            if kind != SHOW:
+                _catch_up(store, ledger, language, item_id, source, event_id, queued, cache)
+    if left != owed:
+        ledger.record_owed(language, {**{i: v for i, v in ledger.owed(language).items() if i not in owed}, **left})
+
+
 def _waits_for_books(store, item_id):
     """Alpha 4 M1: a book, a text or a manga part while Connect mines none (`library.waits_for`, `anki_miner.mines_now`):
     no gap names it, as no job is made of it (`runner._books_aside`). An audio title's episode is named as any: whether it
@@ -143,7 +174,7 @@ def first_run_waits(language, ledger):
 def _missed(store, ledger, language, line):
     """The top 20's episodes with no receipt and no job: a gap's card names them. None while setup's own line asks about
     them (Kantan-B2), and never a book or a manga Connect can't mine yet (alpha 4 M1)."""
-    missed = [i for i in line if library.mined_at(store, i) is None and not ledger.has_work(language, i)
+    missed = [i for i in line if library.mined_at(store, i) is None and not ledger.own_work(language, i)
               and not _waits_for_books(store, i)]
     return [] if missed and first_run_waits(language, ledger) else missed
 
@@ -244,6 +275,7 @@ def consume(store, language, ledger=None):
                 ledger.conn.execute("DELETE FROM meta WHERE key = ?", (JOBS_LOST + language,))
             missed = missed + _held_back(store, language, ledger, line)
             _asks(store, language, ledger, found, queued, dropped, asked, shows)
+            _owed(store, language, ledger, in_line, found, queued, asked, shows)
             if rows or gap or ledger.last_read(language) is None:   # an idle look writes nothing (charter S19)
                 ledger.mark_read(language)
         last = max([r[0] for r in rows] + ([end] if gap else []), default=None)

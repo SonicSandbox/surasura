@@ -132,6 +132,7 @@ READ_AS = "read_as"             # meta: the readings table the kept pairs were l
 ELSEWHERE = "notes_elsewhere:"          # meta, `notes_elsewhere:<lang>`: the notes of an Anki profile left (ANKI-PROFILE)
 PAST_STOPS = "raise_past_stops:"         # meta, `raise_past_stops:<lang>`: `first_past_stops` answered
 MARKS = "marks_asked:"                   # meta, `marks_asked:<lang>`: the pre-studied marks cards were asked for (MINE-STUDIED)
+OWED = "mining_owed:"                     # meta, `mining_owed:<lang>`: the minings a level job stood in the way of (`owed`)
 HELD_BACK = "held_back:"                # meta, `held_back:<lang>`: the gap that asks about those an older Surasura let pass
 _SCHEMA_SQL = (
     "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -981,10 +982,40 @@ class Ledger:
                                  f"kind != ?) OR ({MINED})) LIMIT 1",
                                  (language, item_id) + OPEN + (SWAP,)).fetchone() is not None
 
+    def own_work(self, language, item_id):
+        """`has_work` without a level job: a moved word's job (`level.BEST`) is no mining of its episode."""
+        marks = ",".join("?" * len(OPEN))
+        return self.conn.execute(f"SELECT 1 FROM jobs WHERE language = ? AND item_id = ? AND ((state IN ({marks}) AND "
+                                 f"kind NOT IN (?, ?)) OR ({MINED})) LIMIT 1",
+                                 (language, item_id) + OPEN + NOT_ITS_OWN).fetchone() is not None
+
+    def _owe(self, language, item_id, kind, source, event_id, asked_at):
+        """A mining refused only because a level job is open on the item (one open job an item): owed, queued once that
+        job ends (`inbox._owed`, which asks whether its reason still stands). An ask's outranks the line's."""
+        if not self.own_work(language, item_id):
+            owed = self.owed(language)
+            if asked_at or (owed.get(item_id) or (None,))[0] != ASKED:
+                self.record_owed(language, {**owed, item_id: [kind, source, event_id, asked_at]})
+
+    def owed(self, language):
+        """{item id: [kind, source, event id, asked at]} of the minings a level job stood in the way of (`_owe`)."""
+        row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (OWED + language,)).fetchone()
+        try:
+            return {int(i): list(v) for i, v in json.loads(row[0]).items()} if row else {}
+        except (ValueError, TypeError, AttributeError):
+            return {}
+
+    def record_owed(self, language, owed):
+        if owed:
+            self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (OWED + language, json.dumps(owed)))
+        else:
+            self.conn.execute("DELETE FROM meta WHERE key = ?", (OWED + language,))
+
     def queue(self, language, item_id, source, event_id, store_id=None, kind=MINE):
         """A `queued` job for the item -> its id, or None when it already has work. `store_id`: the store it was read
         from (the runner refuses a job of another store); `kind`: MINE, or SHOW (Michi-EO)."""
         if self.has_work(language, item_id):
+            self._owe(language, item_id, kind, source, event_id, None)
             return None
         now = _now()
         cur = self.conn.execute("INSERT INTO jobs (language, item_id, state, source, event_id, created_at, updated_at, "
@@ -1409,11 +1440,16 @@ class Ledger:
             # laptop round 8 #47 (review A4): *Mine now* after a *Stop* the runner hasn't reached yet — your later
             # press wins: the pending stop is dropped (a stop already made is released by `held_by_stop`)
             self.conn.execute("DELETE FROM meta WHERE key = ?", (f"{STOP}{int(row[0])}",))
+            self._owe(language, item_id, ASKED, "user", None, asked_at)     # a level job's words first, then the episode
             return "moved", row[0]
+        return "queued", self._queue_ask(language, item_id, asked_at, store_id)
+
+    def _queue_ask(self, language, item_id, asked_at, store_id):
+        now = _now()
         cur = self.conn.execute("INSERT INTO jobs (language, item_id, state, source, event_id, created_at, updated_at, "
                                 "kind, store_id, asked_at) VALUES (?, ?, 'queued', 'user', NULL, ?, ?, ?, ?, ?)",
                                 (language, item_id, now, now, ASKED, store_id, asked_at))
-        return "queued", cur.lastrowid
+        return cur.lastrowid
 
     # --- laptop round 8 #47: *Stop* — the current episode's job, at its next safe point ------------------------- #
 

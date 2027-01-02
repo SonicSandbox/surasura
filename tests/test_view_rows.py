@@ -332,9 +332,9 @@ def test_mined_then_its_video_removed_is_in_anki_and_marked_and_its_play_names_t
     gone = row.episodes[1]
     # the pill shows ✓ and the number only; the words are in its tooltip and what a screen reader says (G2.3 R2)
     assert gone.removed and gone.status.kind == "in_anki" and gone.status.label == "7"
-    assert vr.spoken(gone.status) == "7 in Anki" and "in Anki" in gone.status.tip
+    assert vr.spoken(gone.status) == "7 cards made" and "7 cards made" in gone.status.tip
     assert gone.mark is None or gone.mark.tone == "faint"
-    assert row.status.kind == "in_anki" and row.status.label == "16" and " in Anki" in row.accessible   # the hero says it
+    assert row.status.kind == "in_anki" and row.status.label == "16" and "16 cards made" in row.accessible   # the hero says it
     assert row.mark is not None and row.mark.tone == "faint" and "deleted after mining" in row.mark.tip
     assert not gone.can_play and "removed" in gone.play_tip and "link" in gone.play_tip.lower()
 
@@ -343,7 +343,7 @@ def test_one_status_vocabulary_in_the_mocks_order():
     st = lambda **kw: vr.status_of([type("E", (), dict(dict(label="Ep 1", cards=0, mined=False, missing=False,
                                                             removed=False, in_top=False, mining=False), **kw))()],
                                    "video", 20)[0]
-    assert st(cards=3, mined=True).label == "3" and vr.spoken(st(cards=3, mined=True)) == "3 in Anki"
+    assert st(cards=3, mined=True).label == "3" and vr.spoken(st(cards=3, mined=True)) == "3 cards made"
     assert st(mining=True).kind == "mining"
     assert st(in_top=True).label == "Waiting"
     assert st().label == "Mine"

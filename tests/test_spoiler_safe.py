@@ -858,7 +858,7 @@ def test_an_episodes_waiting_words_are_its_one_line_over_its_cards_or_alone():
     from app.connect import feed
     from app.services import view_rows as V
     said = feed.Item(kind=feed.WAITS, words=feed.WORDS[feed.WAITS], tip="", job=None, made=0, total=0, waits=4)
-    in_anki = V.Status("in_anki", "18", V.STRINGS["tip_in_anki"].format(n=18), "ok")
+    in_anki = V.Status("in_anki", "18", "18 cards made from this episode", "ok")
     st = V._connected(in_anki, said, "video")
     assert (st.kind, st.label) == ("in_anki", "18")
     assert st.tip == in_anki.tip + "\n" + V.STRINGS["tip_waits"].format(n=4)

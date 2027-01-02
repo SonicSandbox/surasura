@@ -314,6 +314,12 @@ Episode = namedtuple("Episode", Episode._fields + ("pn_new",),
 Row = namedtuple("Row", Row._fields[:Row._fields.index("string")] + ("left", "string"),
                  defaults=tuple(Row._field_defaults.values())[:-1] + (None, None))
 Episode = namedtuple("Episode", Episode._fields + ("left",), defaults=tuple(Episode._field_defaults.values()) + (None,))
+# CARDS-SAY: `new_none`, how many of the words its *N new* counts have no card now (`card_chip`'s ("new", key) answer,
+# counted of this very N), else None — its ✓'s hover says it; a cache from before lands its `string` (None) here
+Row = namedtuple("Row", Row._fields[:Row._fields.index("string")] + ("new_none", "string"),
+                 defaults=tuple(Row._field_defaults.values())[:-1] + (None, None))
+Episode = namedtuple("Episode", Episode._fields + ("new_none",),
+                     defaults=tuple(Episode._field_defaults.values()) + (None,))
 # MINED-BY-PRESS: its every card was made one by one (⇄, *Add now*), it was never mined itself (`stone_plan.not_mined`):
 # it reads as not mined everywhere (`stone_plan.in_anki`), its `cards` still their count
 Episode = namedtuple("Episode", Episode._fields + ("by_press",),
@@ -334,7 +340,7 @@ def cover_of(work):
 STRINGS = {
     "dash": "—",
     # a status's words (its glyph is painted beside them: check · spinner · hourglass · card-plus · no-video)
-    "in_anki": "{n}", "in_anki_words": "{n} in Anki", "mining_kn": "Mining · {k}/{n}", "mining": "Mining…",
+    "in_anki": "{n}", "mining_kn": "Mining · {k}/{n}", "mining": "Mining…",
     "mining_pct": "Mining · {pct}%", "tip_mining_doing": "Making its cards now: {doing}",
     "tip_ask_battery": "{tip}\n• Click to mine this one now, on battery",
     "tip_ask_anki": "{tip}\n• Click: it goes first once Anki answers",
@@ -356,13 +362,17 @@ STRINGS = {
     "waits": "{n} words wait", "waits_one": "1 word waits",
     "tip_waits": "{n} words wait for a sentence from what you've watched: their cards are made after you watch it",
     "tip_waits_one": "1 word waits for a sentence from what you've watched: its card is made after you watch it",
-    "tip_in_anki": "Mined · {n} cards in Anki", "tip_in_anki_k": "{k} mined · {n} cards in Anki",
+    # CARDS-SAY (PROVISIONAL words): the cards left to study not counted yet — the cards made, said as made
+    "made": "{n} cards made", "made_one": "1 card made",
+    "tip_in_anki": "{made} from this episode", "tip_in_anki_k": "{made} from its {k} episodes",
     # CARD-LEFT (Sonic § 113, 2026-11-27; PROVISIONAL words): the ✓ counts the cards holding its words still left to
     # study (none left: the ✓ alone); the hover keeps the record — left, its words on cards in all, the known ones,
     # the cards made from it
     "in_anki_none": "", "in_anki_words_none": "In Anki, no cards left to study",
-    "tip_left": "{left} cards left to study", "tip_left_one": "1 card left to study",
+    "tip_left": "{n} cards left to study", "tip_left_one": "1 card left to study",
     "tip_left_none": "No cards left to study",
+    # CARDS-SAY (PROVISIONAL words): of the words its *N new* counts, the ones with no card now
+    "tip_new_none": "\n{n} new words have no card yet", "tip_new_none_one": "\n1 new word has no card yet",
     # RR-FIX (C; PROVISIONAL words): under its ✓, the words its pick made no card for and why (`ledger.LEFT_WHY`)
     "tip_no_card_one": "\n1 word got no card: 「{word}」 — {why}",
     "tip_no_card": "\n{n} words got no card: {words}", "tip_no_card_word": "「{word}」 — {why}",
@@ -1073,10 +1083,25 @@ def _said(line):
     return line.replace(" ·  · ", " · ")
 
 
-def spoken(status):
-    """A status as a screen reader says it: the pill shows ✓ and the number only (G2.3 R2), the words go with it."""
+def _counted_left(elsewhere):
+    """(left, done) of a ✓ chip's answer, or None while not counted (a bare number: a cache from before CARD-LEFT)."""
+    if isinstance(elsewhere, (tuple, list)) and len(elsewhere) == 2:
+        return tuple(max(0, x) for x in elsewhere)
+    return None
+
+
+def _cards_said(key, n):
+    """*20 cards left to study* (`key` "tip_left") or *9 cards made* ("made"), one said as one."""
+    return STRINGS[key + "_one"] if str(n) == "1" else STRINGS[key].format(n=n)
+
+
+def spoken(status, elsewhere=None):
+    """A status as a screen reader says it: the pill shows its sign and the number only (G2.3 R2), the words go with it —
+    the cards left to study, or (`elsewhere`, its ✓ answer, not counted yet) the cards made (CARDS-SAY)."""
     if status is not None and status.kind == "in_anki":
-        return STRINGS["in_anki_words"].format(n=status.label) if status.label else STRINGS["in_anki_words_none"]
+        if not status.label:
+            return STRINGS["in_anki_words_none"]
+        return _cards_said("made" if _counted_left(elsewhere) is None else "tip_left", status.label)
     return status.label if status is not None else ""
 
 
@@ -1108,7 +1133,7 @@ def _by_you(feed_items, top_ids, items, unread, memo):
     return out
 
 
-def status_of(eps, word, line_n, elsewhere=None, level=None, left=None):
+def status_of(eps, word, line_n, elsewhere=None, level=None, left=None, new_none=None):
     """One status for a set of episodes (a row's, or one episode's), in the mock's order (`stHTML`): every item mined →
     *N in Anki*; any being mined → *Mining*; an unmined one that can be mined in the top → *Waiting*; some mined, the
     rest ready → *Mine rest*; none mined, ready → *Mine*; nothing left that could be mined → *No video*. And the
@@ -1117,7 +1142,8 @@ def status_of(eps, word, line_n, elsewhere=None, level=None, left=None):
     Michi-EO's BY_YOU) is *Mine* (*Mine rest*), never *Waiting*. `elsewhere` (Michi-CK2, CARD-LEFT): (left, done) of
     their words with a card — *N in Anki* then counts the cards left to study (none: the ✓ alone), its hover the
     record; None: its own cards alone. `level` (lean A): (at your level, below it) of its own cards — said in the
-    hover while some are below and the two make its own count."""
+    hover while some are below and the two make its own count. `new_none` (CARDS-SAY): how many of its new words have no
+    card now — a line of the hover."""
     n = len(eps)
     no_card = left                                  # RR-FIX (C): `left` below is CARD-LEFT's count
     mined = [e for e in eps if e.cards or e.mined]
@@ -1145,19 +1171,19 @@ def status_of(eps, word, line_n, elsewhere=None, level=None, left=None):
                     STRINGS["deleted_n"].format(n=len(deleted)), STRINGS["tip_deleted"], "faint")
     elif not unmined:                                              # every item mined (or its cards deleted)
         label = STRINGS["in_anki"].format(n=cards)      # mined = its cards are there, so cards > 0 (B-13, IK-27)
-        tip = STRINGS["tip_in_anki"].format(n=cards) if n == 1 else STRINGS["tip_in_anki_k"].format(k=k, n=cards)
-        if isinstance(elsewhere, (tuple, list)) and len(elsewhere) == 2:     # CARD-LEFT: the cards holding its words
-            left, done = (max(0, x) for x in elsewhere)                    # still left to study (a bare number: a
-            #                                                                first screen's cache from before, not
-            #                                                                counted yet — its own cards, as before)
+        tip = STRINGS["tip_in_anki" if n == 1 else "tip_in_anki_k"].format(k=k, made=_cards_said("made", cards))
+        counted = _counted_left(elsewhere)
+        if counted is not None:                                    # CARD-LEFT: the cards holding its words still left
+            left, done = counted                                   # to study
             label = STRINGS["in_anki"].format(n=left) if left else STRINGS["in_anki_none"]
-            line = STRINGS["tip_left"].format(left=left) if left > 1 else \
-                STRINGS["tip_left_one" if left else "tip_left_none"]
+            line = _cards_said("tip_left", left) if left else STRINGS["tip_left_none"]
             split = level is not None and level[1] > 0 and level[0] + level[1] == cards
             lv = "_lv" if split else ""
             at, below = level if split else (0, 0)
             tip = STRINGS[("tip_in_anki_chip" if n == 1 else "tip_in_anki_chip_k") + lv].format(
                 left_line=line, all=left + done, done=done, own=cards, k=k, at=at, below=below)
+        if new_none:                                               # CARDS-SAY
+            tip += STRINGS["tip_new_none_one"] if new_none == 1 else STRINGS["tip_new_none"].format(n=new_none)
         st = Status("in_anki", label, tip + no_card_words(no_card), "ok")
     elif (ready or heard) and all(e in heard or (getattr(e, "text", False) and not _mines(e.text))
                                   for e in ready + heard):
@@ -1226,30 +1252,30 @@ def _ep_status(ep, word, line_n, connect, said):
     """An episode's (status, mark): `status_of` over it alone, then what Connect's feed says of it (`said`, its item)
     while there is a feed (`connect`) — `_episode`'s, and `topped`'s for a file that moved in or out of the top."""
     st, mark = status_of([_Shim(ep, stone_plan.in_anki(ep), _is_by_you(said))], word, line_n, getattr(ep, "elsewhere", None),
-                         getattr(ep, "level", None), getattr(ep, "left", None))
+                         getattr(ep, "level", None), getattr(ep, "left", None), getattr(ep, "new_none", None))
     if connect is not None:                          # --- P4.1 L2: what Connect says of it (row 4.1.10)
         st = _connected(st, said, word, online=getattr(ep, "online", None))
     return st, mark
 
 
-def _row_status(eps, word, line_n, connect, elsewhere=None, level=None, left=None):
+def _row_status(eps, word, line_n, connect, elsewhere=None, level=None, left=None, new_none=None):
     """A row's (status, mark) from its episodes: `status_of` over them all, then Connect's word (`_row_connected`) —
     `_row`'s, and `topped`'s. `elsewhere`: the row's (Michi-CK2, its words each once)."""
     st, mark = status_of([_Shim(e, stone_plan.in_anki(e), connect is not None and _is_by_you(connect.get(e.id))) for e in eps],
-                         word, line_n, elsewhere, level, left)
+                         word, line_n, elsewhere, level, left, new_none)
     if connect is not None:                          # --- P4.1 L2
         st = _row_connected(st, eps, connect, word)
     return st, mark
 
 
-def _accessible(title, pct, n_new, st, ks=None):
+def _accessible(title, pct, n_new, st, ks=None, elsewhere=None):
     """A Current row's spoken line (Up Next's is `_as_hero`'s) — both scores where the sentences are counted
     (COMPREHENSION-1: the setting only picks what paints)."""
     acc_pct = STRINGS["acc_pct_none"] if pct is None else STRINGS["pct"].format(pct=round(pct))
     if pct is not None and ks_pct(ks) is not None:
         acc_pct += " · " + STRINGS["acc_sentences"].format(pct=round(ks_pct(ks)))
     acc_new = STRINGS["new"].format(n=n_new) if n_new is not None else ""          # row 36: the number or nothing
-    return _said(STRINGS["acc_row"].format(title=title, pct=acc_pct, new=acc_new, status=spoken(st)))
+    return _said(STRINGS["acc_row"].format(title=title, pct=acc_pct, new=acc_new, status=spoken(st, elsewhere)))
 
 
 def counts_toward_top(e, tier, keep=False):
@@ -1342,11 +1368,12 @@ def _retopped(row, n, line_n, connect, hero=False, ids=None):
     eps = tuple(eps)
     st, mark = _row_status(eps, _status_word(eps) if getattr(row, "group", False) else row.media_word, line_n,
                            connect, getattr(row, "elsewhere", None), getattr(row, "level", None),
-                           getattr(row, "left", None))
+                           getattr(row, "left", None), getattr(row, "new_none", None))
     string = row.string if row.string is None else _string(eps, row.next_index, row.media, row.key,
                                                            row.source == "hato")
     out = row._replace(episodes=eps, status=st, mark=mark, string=string,
-                       accessible=_accessible(row.title, row.pct, row.n_new, st, row.ks))
+                       accessible=_accessible(row.title, row.pct, row.n_new, st, row.ks,
+                                              getattr(row, "elsewhere", None)))
     return _as_hero(out) if hero else out
 
 
@@ -1494,6 +1521,8 @@ def _episode(item, work, media, numbers, cards, mining, in_top, line_n, connect=
                  elsewhere=elsewhere.get(item["id"]) if elsewhere and mined else None,       # Michi-CK2
                  level=elsewhere.get(("level", item["id"])) if elsewhere and mined else None,
                  left=elsewhere.get(("left", item["id"])) if elsewhere and mined else None,     # RR-FIX (C)
+                 new_none=_new_none(elsewhere.get(("new", item["id"])) if elsewhere and mined else None, n_new,
+                                    getattr(numbers, "kept", False)),                       # CARDS-SAY
                  prestudied=item.get("prestudied_at"),                                    # J-STONES
                  ks=tuple(ks) if ks else None,                                            # COMPREHENSION-1
                  by_press=by_press,                                                       # MINED-BY-PRESS
@@ -1914,16 +1943,17 @@ def _row(index, tier, piece, works, numbers, cards, mining, in_top_ids, line_n, 
     away = row_elsewhere(elsewhere, eps)             # Michi-CK2
     level = row_elsewhere(elsewhere, eps, "level")
     left = row_elsewhere(elsewhere, eps, "left")                                    # RR-FIX (C)
-    st, mark = _row_status(eps, said, line_n, connect, away, level, left)
+    news = [numbers[it["id"]][2] for it in piece if it["id"] in numbers and numbers[it["id"]][2] is not None]
+    n_new = sum(news) if news else None
+    new_none = _new_none(row_elsewhere(elsewhere, eps, "new"), n_new, getattr(numbers, "kept", False))    # CARDS-SAY
+    st, mark = _row_status(eps, said, line_n, connect, away, level, left, new_none)
     n = len(eps)
     finish = to_finish(eps)                              # a5-2 with L6.3: a book's own files (never its audiobook's
     n_watched = sum(1 for e in finish if e.watched)      # waiting item) are what is watched and what is next
     known = sum(numbers.get(it["id"], (0, 0, 0))[0] for it in piece)
     counted = sum(numbers.get(it["id"], (0, 0, 0))[1] for it in piece)
-    news = [numbers[it["id"]][2] for it in piece if it["id"] in numbers and numbers[it["id"]][2] is not None]
     ks = ks_sum(e.ks for e in eps)                       # COMPREHENSION-1: summed where known and counted are
     pct = pct_of(known, counted)
-    n_new = sum(news) if news else None
     channel = work.get("title") or work.get("youtube_channel")
     single_video = media == "youtube" and n == 1 and not group
     if group:                                            # LM11b G1: its name, else "<first show> + N more"
@@ -1954,8 +1984,8 @@ def _row(index, tier, piece, works, numbers, cards, mining, in_top_ids, line_n, 
     chips, more = _chips(eps, next_index, audio)
     studying = bool(first.get("pinned")) and any(it.get("pinned") for it in piece)
     stamp = max((it.get("graduated_at") or "" for it in piece), default="") or None
-    accessible = _accessible(title, pct, n_new, st, ks) if not finished \
-        else f"{title} · {spoken(st) if st.kind in ('in_anki', 'mining') else line}"
+    accessible = _accessible(title, pct, n_new, st, ks, away) if not finished \
+        else f"{title} · {spoken(st, away) if st.kind in ('in_anki', 'mining') else line}"
     key = f"p{first['piece_id']}" if first.get("piece_id") is not None else f"i{first['id']}"
     # its string planned here, never on the window's thread (B2; a mark painted ahead re-plans its own row: `marked`)
     string = None if finished else _string(eps, next_index, media, key, source_of(first, work) == "hato")
@@ -1973,6 +2003,7 @@ def _row(index, tier, piece, works, numbers, cards, mining, in_top_ids, line_n, 
                cards_out=any(it.get("in_learning_order", 1) == 0 for it in piece),     # --- W3.2 Q4
                audio=audio,                                                            # a5-2
                n_top=0 if finished else sum(1 for e in eps if counts_toward_top(e, tier, keep)),   # 3.0.1 item 12
+               new_none=new_none,                                                      # CARDS-SAY
                elsewhere=away, level=level, left=left,                                 # Michi-CK2, RR-FIX (C)
                prestudied=tuple(e.label for e in eps if e.prestudied),                 # J-STONES
                seen=not group and bool(work.get("seen_before")))                       # SPOILER-SAFE (Q4)
@@ -2094,11 +2125,18 @@ def _guess(guessed, work):
 
 def row_elsewhere(elsewhere, eps, kind=None):
     """A row's ✓ answer (Michi-CK2): its one file's, or its files' words each once (the answer keyed by their ids); None
-    while not counted. `kind` "level": its split instead (lean A); "left": its words with no card (RR-FIX C)."""
+    while not counted. `kind` "level": its split instead (lean A); "left": its words with no card (RR-FIX C); "new": its
+    new words, and how many of them have no card (CARDS-SAY)."""
     if not elsewhere or not eps:
         return None
     key = eps[0].id if len(eps) == 1 else tuple(e.id for e in eps)
     return elsewhere.get(key if kind is None else (kind, key))
+
+
+def _new_none(answer, n_new, kept):
+    """CARDS-SAY: how many of the `n_new` words shown beside it have no card, from the ✓ counter's (n, none) — None while
+    its n is another (the numbers moved since: its next answer says), or the figure is the last plan's (`kept`)."""
+    return answer[1] if answer and not kept and answer[0] == n_new else None
 
 
 def _elsewhere_sig(elsewhere, piece):
@@ -2109,7 +2147,8 @@ def _elsewhere_sig(elsewhere, piece):
     ids = tuple(it["id"] for it in piece)
     sig = tuple(elsewhere.get(i) for i in ids) + ((elsewhere.get(ids),) if len(ids) > 1 else ()) + \
         tuple(elsewhere.get(("level", i)) for i in ids) + ((elsewhere.get(("level", ids)),) if len(ids) > 1 else ()) + \
-        tuple(elsewhere.get(("left", i)) for i in ids) + ((elsewhere.get(("left", ids)),) if len(ids) > 1 else ())
+        tuple(elsewhere.get(("left", i)) for i in ids) + ((elsewhere.get(("left", ids)),) if len(ids) > 1 else ()) + \
+        tuple(elsewhere.get(("new", i)) for i in ids) + ((elsewhere.get(("new", ids)),) if len(ids) > 1 else ())
     return sig if any(v is not None for v in sig) else None
 
 
@@ -2206,7 +2245,7 @@ def _as_hero(h):
     every row) said as the whole's — "all of it", never in one breath with the episode's (AD-9)."""
     nxt = h.episodes[h.next_index]
     return h._replace(accessible=_said(STRINGS["acc_hero"].format(
-        title=h.title, ep=h.title_ep, status=spoken(h.status),
+        title=h.title, ep=h.title_ep, status=spoken(h.status, h.elsewhere),
         pct=STRINGS["acc_pct_none"] if nxt.pct is None else STRINGS["pct_hero"].format(pct=round(nxt.pct)) + (
             "" if ks_pct(nxt.ks) is None else " · " + STRINGS["acc_sentences"].format(pct=round(ks_pct(nxt.ks)))),
         new="" if nxt.n_new is None else STRINGS["new"].format(n=nxt.n_new))).replace("  ", " "))

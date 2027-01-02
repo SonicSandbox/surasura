@@ -86,6 +86,25 @@ def test_hover_w_a_titles_new_words_are_exactly_what_its_n_new_counts_in_every_f
         assert all(w.taught not in ids and w.at in ids for w in before)
 
 
+def test_cards_say_an_items_new_words_are_its_n_new_each_under_its_own_spellings(run):
+    """`Engine.new_words` (the ✓ hover's *3 new words have no card yet*): exactly the words the card lists as new, file
+    by file and after a move too, each with the word and the spelling its row shows; a file the plan lacks has none."""
+    plan, eng = _engine(run)
+    for moved in (False, True):
+        if moved:                                       # each tier's files the other way round: words change places
+            tiers = list(dict.fromkeys(e[1] for e in plan.files))
+            eng._numbers([(e[0], t) for t in tiers for e in reversed(plan.files) if e[1] == t])
+        for f, entry in enumerate(plan.files):
+            got = eng.new_words(entry[0])
+            shown = {w.k: w for w in eng.words_of([entry[0]])[0]}
+            assert len(got) == eng._n_new[f] == len(shown), entry[0]
+            keys = [k for k in eng._uses[f][0] if k in shown]
+            for k, spellings in zip(keys, got):
+                assert {shown[k].word, shown[k].label} <= set(spellings)
+                assert run.language != "ja" or all(len(s) > 1 or s in (shown[k].word, shown[k].label) for s in spellings)
+    assert eng.new_words("no such file") is None
+
+
 def test_hover_w_the_first_title_has_nothing_learned_on_the_way_and_a_later_one_names_where_each_word_is_taught(run):
     plan, eng = _engine(run)
     first_title = next(iter(TITLES[run.language].values()))

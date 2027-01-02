@@ -284,7 +284,7 @@ def _stats_painted(lst, monkeypatch, payload):
 
 def test_up_next_shows_its_rows_own_status_and_up_next_keeps_its_count_on_its_line(seeded, monkeypatch):
     """Q33: the head showed Up Next's own ✓ 11 where every other row shows the whole row's ✓ N — one rule now: the
-    head shows the row's status (`view_rows`' summed status, its hover "k mined · N cards in Anki"); Up Next's own
+    head shows the row's status (`view_rows`' summed status, its hover "N cards made from its k episodes"); Up Next's own
     count stays on its episode line."""
     seed, win = seeded()
     lst = current(win)
@@ -299,7 +299,7 @@ def test_up_next_shows_its_rows_own_status_and_up_next_keeps_its_count_on_its_li
     first = shown.episodes[shown.next_index]
     total = sum(int(e.status.label) for e in shown.episodes)
     assert shown.status.label == str(total) and first.status.label != str(total)
-    assert shown.status.tip == f"{len(shown.episodes)} mined · {total} cards in Anki"
+    assert shown.status.tip == f"{total} cards made from its {len(shown.episodes)} episodes"
     assert _stats_painted(lst, monkeypatch, shown)[-1] is shown.status
     # the episode line keeps its own count
     pills = []

@@ -1925,6 +1925,24 @@ class Engine:
                              ids[first[k]], at[k], k)
         return [word(k) for k in new], [word(k) for k in before]
 
+    def new_words(self, item_id):
+        """CARDS-SAY: the words an item's *N new* counts (the ones first met in its file), each as the spellings a card of
+        it may be under — its Word, its Orth, its Forms (a one-character Form of a Japanese word is no spelling of its
+        own: `journey_render.anki_owners`' rule) — or None for an item not held or out of the order."""
+        f = self._f_of.get(item_id)
+        if f is None or self._pos[f] is None:
+            return None
+        first, keys, out = self._first, self.plan.keys, []
+        for k in self._uses[f][0]:
+            if first[k] != f:
+                continue
+            word, said = keys[k][0], {keys[k][0], self._label(k, {})}
+            if self.plan.rows[k] is not None:
+                said.update(x for x in self._spelling(k, {})[1].split("|")
+                            if x and (len(x) > 1 or x == word or not self._ja))
+            out.append(tuple(said))
+        return out
+
     def held_new(self, fs):
         """The words not known yet in plan files `fs` (in the order given; a file out of the order is passed over):
         {key: the first of `fs` that holds it}, in the walk's order — a word with a first place (`first[k]`: on the list

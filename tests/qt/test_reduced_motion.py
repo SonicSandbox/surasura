@@ -73,6 +73,7 @@ SITES = {
     "wall.py:Wall._retouch": "a finished cover's hover look",
     "wall.py:Wall._warm_one": "the month beside the wall's scroll bar fading",
     "motion.py:Usher.begin": "the light over covers still loading",
+    "motion.py:Usher.go": "the light over a page just opened",
     "motion.py:Usher.land": "a cover's light coming up",
     "search.py:Wash.__init__": "search's row flash",
     "search.py:SearchCut._sink_to": "the search field's sink",
@@ -392,7 +393,7 @@ class _Shots:
 
 
 @drives("wall.py:Wall.open_title", "wall.py:Wall._retouch", "wall.py:Wall._warm_one", "motion.py:Usher.begin",
-        "motion.py:Usher.land")
+        "motion.py:Usher.land", "motion.py:Usher.go")
 def test_sweep_a_finished_title_opens_at_once_and_covers_only_fade_in(sweep, world):
     _seed, win, _writer = _reduced_window(sweep, world)
     win.show_tab("finished")
@@ -409,6 +410,10 @@ def test_sweep_a_finished_title_opens_at_once_and_covers_only_fade_in(sweep, wor
     lst._retouch()
     lst.month.show_at("December 2026")
     lst._warm_one()
+    lst.usher.arrive(lst._light_ways())
+    lst.viewport().repaint()                                # (its first frame: the page's light comes up, no wave)
+    assert lst.usher.arriving and lst.usher.glint(0) == 0.0
+    lst.usher.arrived()
     lst.usher.over()
     lst.usher.begin((0, 0), 100)
     lst.usher.land([lst.model().entries[lst.order[0]][1].cover_title])

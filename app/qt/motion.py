@@ -1360,12 +1360,35 @@ class Overlay(QWidget):
 
 # --- the spinner ---------------------------------------------------------------------------------------------------- #
 # --- the usher (FIN-WALL): content that is still loading, lit in from where the eye is ------------------------------ #
+class _Hurry(QObject):
+    """A key, a press or a wheel anywhere ends an opening page's light and goes on to where it was meant."""
+
+    def __init__(self, usher):
+        super().__init__()
+        self.usher = usher
+        QApplication.instance().installEventFilter(self)
+
+    def stop(self):
+        QApplication.instance().removeEventFilter(self)
+        self.deleteLater()
+
+    def eventFilter(self, _obj, event):
+        if event.type() in (QEvent.Type.KeyPress, QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick,
+                            QEvent.Type.Wheel):
+            self.usher.arrived()
+        return False
+
+
 class Usher:
     """A page's places while what belongs in them loads: once the wait can be felt (`usher-wait`), a soft light runs over
     the empty places from the eye outward (`place`), and each one's light comes up into its content from the moment that
     is there (`light`). Only light, nothing moves, so reduced motion keeps it (shorter). **It never makes anyone wait**:
     content shows from the frame it lands in, a page with nothing to load never starts it, nothing runs while the
     content may still be there in a moment, and it ends with the last one.
+
+    `arrive(ways)`: the page was just opened. Everything is there, dimmed (`DIM`), and one light crosses it: each place
+    comes to full as it passes (`dim`, `glint`). What still loads then is lit by that same light, never by a second one.
+    A key, a press or a wheel meanwhile ends it (`_Hurry`).
 
     `begin(eye, reach)` when something is missing · `land(keys)` as it comes · `light(key)` 0..1 (1: draw it plainly) ·
     `place(x, y)` 0..1 · `on_frame(keys)` repaints what shows it (None: every place). Nothing to tidy up: its animations
@@ -1376,10 +1399,75 @@ class Usher:
         self.born = {}                              # key -> when its content landed
         self.eye, self.reach, self.began = (0.0, 0.0), 1.0, None
         self._wave = self._lit = None
+        self._ways = self._crossing = self._hurry = None        # the opening's light: its way, its animation, its ear
+        self._at, self.stepped, self._tick = {}, (), 0          # ... each place's step, and those this frame changed
+
+    DIM, BAND, STEPS = 0.55, 0.40, 3                # a page's light as it opens · the light's width, in ways across · in
+    # how many steps a place comes to full (each one is its picture painted once: the whole light's cost)
+
+    def arrive(self, ways):
+        """`ways`: place -> 0..1, how far along the light's way it is. It sets off after the first frame (`go`)."""
+        self.arrived()
+        if ways and not freeze.frozen():
+            self._ways, self._at, self.stepped, self._tick = ways, dict.fromkeys(ways, 0), (), 0
+
+    def go(self):
+        """(The page's first frame is painted.)"""
+        if self._ways is None or self._crossing is not None:
+            return
+        self._hurry = _Hurry(self)
+        self._crossing = clock().animate(duration("page-light"), self._crossed, on_done=self.arrived, points="linear",
+                                         kind="fade", owner=self.owner, on_end=self.arrived)
+
+    def _crossed(self, v):
+        """(A frame.) Only the places whose light changes a step are painted. Reduced motion: all of them together."""
+        tick = int(v * duration("page-light") / duration("page-light-tick"))
+        if tick == self._tick and v < 1.0:
+            return
+        front, n, at, self._tick = v * (1.0 + self.BAND), self.STEPS, self._at, tick
+        if clock().mode.reduced:
+            now = {place: int(v * n) for place in at}
+        else:
+            now = {place: min(n, max(0, int((front - way) / self.BAND * n + 1e-6))) for place, way in self._ways.items()}
+        self.stepped = [place for place, k in now.items() if k != at[place]]
+        self._at = now
+        if self.stepped:
+            self.on_frame(None)
+
+    def arrived(self):
+        """The light is across, or nobody waits for it any more: everything at full."""
+        going, short = self._crossing, self._ways is not None and min(self._at.values()) < self.STEPS
+        self._ways = self._crossing = None
+        self.stepped = ()
+        if self._hurry is not None:
+            self._hurry.stop()
+            self._hurry = None
+        if going is not None:
+            going.on_end = None
+            going.stop()
+            if short:
+                self.on_frame(None)
+
+    @property
+    def arriving(self):
+        return self._ways is not None
+
+    def dim(self, place):
+        """How much of its light a place still lacks while the page opens (0: none)."""
+        k = self._at.get(place, self.STEPS) / self.STEPS if self._ways is not None else 1.0
+        return (1.0 - self.DIM) * (1.0 - k)
+
+    def glint(self, place):
+        """The light itself, 0..1, as it passes over a place."""
+        if self._ways is None or clock().mode.reduced:
+            return 0.0
+        return math.sin(math.pi * self._at.get(place, 0) / self.STEPS)
 
     def begin(self, eye, reach):
         """(Asked again while it runs: nothing new, one wave a wait.)"""
-        if self.began is None:
+        if self._ways is not None:                  # (the opening's light is on its way: that one lights these too)
+            self.began = clock().now()
+        elif self.began is None:
             self.eye, self.reach, self.began = eye, max(1.0, reach), clock().now() + duration("usher-wait")
             self._wave = clock().animate(duration("usher-wait") + duration("usher-wave"), self._waved, points="linear",
                                          kind="fade", owner=self.owner)

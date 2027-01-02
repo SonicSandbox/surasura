@@ -256,6 +256,74 @@ def test_a_longer_wait_lights_the_places_from_the_eye_outward(clock):
     assert u.place(0, 0) > u.place(60, 0) >= 0.33
 
 
+# --- the light as the page opens ------------------------------------------------------------------------------------------ #
+@pytest.fixture
+def lit(wall, clock):       # noqa: F811
+    """The page's tab pressed again with the clock in hand, its first frame painted."""
+    def make(language="ja", before=None):
+        _seed, win, lst = wall(language)
+        if before is not None:
+            before(lst)
+        win.show_tab("current")
+        settle()
+        clock.advance(2000)
+        win.show_tab("finished")
+        lst.viewport().repaint()
+        return win, lst
+    return make
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_press_of_the_tab_lights_the_page_from_the_corner_once_then_nothing_runs(lit, clock, language):
+    _win, lst = lit(language)
+    u, last = lst.usher, len(lst.order) - 1
+    assert u.arriving and u.dim(0) == u.dim(last) == pytest.approx(1 - u.DIM), "all there, dimmed, from the first frame"
+    clock.advance(motion.duration("page-light") * .5, 16)
+    assert u.dim(0) < u.dim(last), "the light comes from the corner"
+    clock.advance(motion.duration("page-light"), 16)
+    assert not u.arriving and u.dim(last) == 0.0 and _moving(clock, lst) == [] and u._hurry is None
+
+
+def test_the_light_paints_each_cover_once_a_step_and_none_of_the_others(lit, clock):
+    _win, lst = lit()
+    settle()
+    before, n = lst.delegate.paints, len([1 for _i, r in lst._on_screen() if r.intersects(lst.viewport().rect())])
+    for _ in range(40):
+        clock.advance(16, 16)
+        settle()
+    assert n <= lst.delegate.paints - before <= n * motion.Usher.STEPS
+
+
+@pytest.mark.parametrize("hurry", ("key", "press", "scroll"))
+def test_nobody_waits_for_the_light(lit, clock, hurry):
+    win, lst = lit()
+    clock.advance(motion.duration("page-light") * .3, 16)
+    assert lst.usher.arriving
+    if hurry == "key":
+        QTest.keyClick(win, Qt.Key.Key_Shift)
+    elif hurry == "press":
+        QTest.mouseClick(lst.viewport(), Qt.MouseButton.LeftButton, pos=lst.place_rect(1).center())
+        assert lst.model().open_key == _row(lst, 1).key, "the press itself is obeyed"
+    else:
+        lst.scrollContentsBy(0, -lst.q)
+    assert not lst.usher.arriving and lst.usher.dim(len(lst.order) - 1) == 0.0
+
+
+def test_an_open_title_takes_the_same_light(lit, clock):
+    _win, lst = lit(before=lambda lst: (lst.open_title(_row(lst).key), motion.clock().advance(600, 16)))
+    key = _row(lst).key
+    assert lst.panels and lst.usher.dim(key) > 0.0
+    clock.advance(motion.duration("page-light") + 32, 16)
+    assert lst.usher.dim(key) == 0.0 and not lst.usher.arriving
+
+
+def test_covers_still_to_come_start_no_second_light(lit, clock):
+    _win, lst = lit()
+    lst.usher.begin((0, 0), 100)
+    clock.advance(16)
+    assert lst.usher._wave is None or not lst.usher._wave.alive
+
+
 # --- while it loads, and what stands still -------------------------------------------------------------------------------- #
 def _moving(clock, lst):
     """What still runs for the wall (the window's own parts have their motions on the same clock)."""
@@ -276,6 +344,7 @@ def slow(wall, clock, monkeypatch):     # noqa: F811
             kind, row, lines = lst.model().entries[i]
             refs[n] = ref_of(f"w{n}", rel=f"Graduated/{n}/cover.jpg")
             lst.model().entries[i] = (kind, row._replace(cover=refs[n]), lines)
+        lst.usher.arrived()                                     # (the page's own light over: what comes in after it)
         lst.usher.over()
         lst._scrolled = 0.0
         lst.viewport().repaint()

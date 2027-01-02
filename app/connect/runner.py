@@ -1122,7 +1122,6 @@ def _language(steps, ledger, lang, prepared, parked, out):
         return _waiting_all(ledger, lang, parked, out, wait.reason, wait.look)
     _swap_look(steps, ledger, lang, store_now)     # Kantan-SL: the swap queue's asks become jobs before the rest
     _spoiler_offer(steps, ledger, lang)             # SPOILER-SAFE D2: switched on, its one offer worked out once
-    only_marked = _prestudied_switch(steps, lang)   # PRESTUDIED-MINE: read once a pass (its change kicks a new look)
     outside = False
     tried = set()
     look = False                # the inbox and the level looked at again before the next job (after a job, or F11)
@@ -1168,7 +1167,7 @@ def _language(steps, ledger, lang, prepared, parked, out):
         look = True
         _working(ledger, lang, True)        # alpha 3 A2: the ones behind wait their turn, between two episodes too
         try:
-            _job(steps, ledger, lang, job, store_now, set(line), out, only_marked)
+            _job(steps, ledger, lang, job, store_now, set(line), out)
             ended = ledger.job_by_id(job["id"]) or {}
             if ended.get("kind") == SWAP:
                 _swap_look(steps, ledger, lang, store_now)     # Kantan-SL: its card made -> the swap's record, at once
@@ -1689,9 +1688,8 @@ def _working(ledger, lang, on):
                       lang)
 
 
-def _job(steps, ledger, lang, job, store_now, line, out, only_marked=False):
-    """One job from where it stands to `done` (or a finished state). Raises Wait / Needs. `only_marked`: *Mine only
-    episodes I've pre-studied* on for this pass (`_prestudied_switch`)."""
+def _job(steps, ledger, lang, job, store_now, line, out):
+    """One job from where it stands to `done` (or a finished state). Raises Wait / Needs."""
     jid, item_id = job["id"], job["item_id"]
     if _swap_moved(ledger, job):            # ASK-MOVE: the learner picked another line for its word since
         out["dropped"].append(item_id)
@@ -1735,8 +1733,9 @@ def _job(steps, ledger, lang, job, store_now, line, out, only_marked=False):
         # alpha 4 M1: a job queued since this look read its inbox (a press's), set aside as the inbox's are
         out["skipped"].append(item_id)
         return
-    hold = (droppable and only_marked and held_by_prestudy(job)
-            and not (ledger.picked(jid) or {}).get("forced"))         # your *Mine anyway* on it is a yes too
+    hold = (droppable and held_by_prestudy(job)
+            and not (ledger.picked(jid) or {}).get("forced")          # your *Mine anyway* on it is a yes too
+            and _prestudied_switch(steps, lang))    # as it is now: turned on mid-run, it holds the next one in line
     if hold and not steps.prestudied(lang, item_id):
         if job.get("source") == level.PRESTUDIED and item_id not in line:
             ledger.set_state(jid, "dropped", reason=LEFT_TOP)   # MINE-STUDIED: un-marked before its turn: nothing else
@@ -4134,9 +4133,10 @@ def held_by_prestudy(job):
 
 
 def _prestudied_switch(steps, lang):
-    """PRESTUDIED-MINE: *Mine only episodes I've pre-studied* on (`Steps.prestudied_only`) — read once a pass, never a
-    job (S19: off, one settings read a pass is all it costs); steps that can't say (a stand-in without it): off. Each
-    held job then asks the store for its own mark (`Steps.prestudied`: fresh up to its pick — an un-mark meanwhile
+    """PRESTUDIED-MINE: *Mine only episodes I've pre-studied* on (`Steps.prestudied_only`) — read as each episode it
+    could hold is about to start (one settings read before its minutes of mining): turned on while Connect mines, the
+    ones in line behind wait, never up to 20 mined after the press. Steps that can't say (a stand-in without it): off.
+    Each held job then asks the store for its own mark (`Steps.prestudied`: fresh up to its pick — an un-mark meanwhile
     holds it; a store that can't answer now is a Wait, never an unmarked episode mined on a read that failed)."""
     only = getattr(steps, "prestudied_only", None)
     return bool(only is not None and only(lang))

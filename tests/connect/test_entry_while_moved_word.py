@@ -232,6 +232,39 @@ def test_one_queued_by_another_way_meanwhile_is_owed_no_more(lang, entry):
     assert sorted(_jobs(lang, item)) == [(LEVEL, "done"), (MINE, "dropped")]
 
 
+def test_the_owed_mining_of_an_unmarked_episode_waits_for_its_mark_once_the_switch_is_on(lang, entry, tmp_path):
+    # *Mine only episodes I've pre-studied* turned on as the moved word is mined: that word's job ends whole, what is owed
+    # is queued all the same and waits by name for the mark; marked, it is mined, each word one card
+    low, _above = entry
+    _move_word(lang, low)
+    _enter(lang, low)
+    plan = {"line": {lang: [low]}, "prestudied": [], "words": {str(low): [WORD[lang], REST[lang]]}}
+
+    class Steps(FakeSteps):
+        def consume(self, language, ledger):
+            return runner.Steps.consume(self, language, ledger)
+
+        def store_id(self, _lang):
+            return _store_id(lang)
+
+        def mine(self, *args):
+            self.plan["prestudied_only"] = True
+            return super().mine(*args)
+
+    def run():
+        steps = Steps(str(tmp_path), plan)
+        steps.loaded = {}
+        with Ledger() as ledger:
+            runner.run({}, [lang], steps=steps, ledger=ledger, sleep=lambda s: None, looks=3)
+            return steps.anki.words(), [(j["kind"], j["state"], j.get("reason")) for j in ledger.jobs(lang)
+                                        if j["item_id"] == low]
+    words, jobs = run()
+    assert words == [WORD[lang][0]] and (MINE, "waiting", runner.NOT_PRESTUDIED) in jobs
+    plan.update(prestudied_only=True, prestudied=[low])
+    words, jobs = run()
+    assert sorted(words) == sorted([WORD[lang][0], REST[lang][0]]) and {state for _k, state, _w in jobs} == {"done"}
+
+
 def test_in_one_run_the_word_then_the_episode_each_word_one_card(lang, entry, tmp_path):
     item, _above = entry
     _move_word(lang, item)

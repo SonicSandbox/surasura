@@ -176,6 +176,7 @@ QSplitter::handle:vertical {{ height: 1px; }}
 
 /* --- W2.2: the first screens (screens.py); their rows are painted by rows.py --- */
 QLabel#currentheading {{ color: {c['ink']}; {font('current-heading')} }}
+QLabel#finhours {{ color: {c['ink-dim']}; {font('row-sub')} }}
 QLabel#pageheading {{ color: {c['ink']}; {font('page-heading')} font-weight: 700; }}
 QLabel#helpmark {{ color: {c['ink-faint']}; border: 1px solid {c['line-hi']}; border-radius: {px(8)};
   min-width: {px(16)}; max-width: {px(16)}; min-height: {px(16)}; max-height: {px(16)}; {font('key-hint')} }}

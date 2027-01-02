@@ -38,6 +38,7 @@ from PyQt6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLabel, QMe
 from app import path_utils, theme
 from app.qt import bridge, drag, motion, rows, shadow, strings, style, windows
 from app.qt import press as qpress
+from app.services import window_idle
 
 WORDS_SHOWN = 20                                     # Sonic's W3.2-1: the first 20 new words
 LAND_MS = 50                                         # how often the import toast looks for the writer's answer
@@ -438,6 +439,11 @@ class FinishedActions(QObject):
         self.page.on_put_back = self.put_back
         self.page.on_menu = self.menu
         self.page.on_import = self.pick
+        self._figures_of = None                     # FIN-WALL: (language, the view's Finished) its figures are read for
+        self.page.on_figures = self.figures
+        banked = getattr(getattr(win, "bridge", None), "stats_banked", None)
+        if banked is not None:                      # a Generate's or a sync's counts are in: read again when next shown
+            banked.connect(self._figures_old)
         self.page.importer.setVisible(True)
         qpress.room(self.page.importer)              # round 8 row 45: *Stop adding*'s arc has its room at rest
         self.lst.drag = self                        # Explorer's files on the list come here (`files_dropped`)
@@ -464,6 +470,32 @@ class FinishedActions(QObject):
         self._land_timer.setInterval(LAND_MS)
         self._land_timer.timeout.connect(self._land)
         self.last_menu = None
+
+    # --- FIN-WALL: the page's hours and each title's *then → now* ------------------------------------------------------ #
+    def figures(self):
+        """Read on a worker when Finished isn't what they were last read for; the last banked hours meanwhile."""
+        from app.services import stats
+        view = self.page.view_model
+        if view is None or view.loading or not self.page.isVisible():
+            return
+        was, now = self._figures_of, (view.language, view.finished)
+        if was is not None and was[0] == now[0] and was[1] is now[1]:
+            return
+        self._figures_of = now
+        if was is None or was[0] != now[0]:
+            self.page.set_figures((stats.banked(now[0]) or {}).get("hours_finished"), {})
+
+        def landed(got):
+            if got is not None and self._figures_of is now:
+                self.page.set_figures(got["total"], got)
+        services = getattr(self.win, "services", None)
+        settings = services.settings.get() if getattr(services, "settings", None) is not None else None
+        bridge.run_in_worker(stats.finished_page, now[0], None, None, settings, then=landed, tier=window_idle.T1)
+
+    def _figures_old(self, _told=None):
+        if self._figures_of is not None:
+            self._figures_of = (self._figures_of[0], None)
+        self.figures()
 
     @property
     def moves(self):

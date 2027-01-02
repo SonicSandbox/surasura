@@ -27,6 +27,8 @@ TIER_NAMES = ("T0", "T1", "T2", "x")
 
 # The declared T1 starts (file, function, kind, call, target|tier) -> (count, why it is what the learner looks at).
 TIER1 = {
+    ('app/qt/finished.py', 'FinishedActions.figures', 'pool', 'run_in_worker', 'stats.finished_page|T1'): (
+        1, "the hours in the heading of the page they look at"),
     ('app/qt/covers.py', 'Tiles.ask', 'pool', 'run_in_worker', 'self._work|T1'): (1, "the covers of the wall they look at"),
     ('app/qt/needs.py', 'sound_added.offer', 'pool', 'run_in_worker', '<lambda>|T1'): (1, "the toast's Undo: they wait for "
                                                                                    "the answer it shows"),

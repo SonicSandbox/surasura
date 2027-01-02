@@ -406,10 +406,16 @@ class FinishedPage(Page):
         self.help.setToolTip(strings.FINISHED_HELP_TIP)
         self.help.setAccessibleName(strings.FINISHED_HELP_NAME)
         self.head_row.insertWidget(1, self.help)
+        self.hours = QLabel("", self)               # FIN-WALL: the hours of everything here (`set_figures`)
+        self.hours.setObjectName("finhours")
+        self.hours.setToolTip(strings.FIN_HOURS_TIP)
+        self.hours.setVisible(False)
+        self.head_row.insertWidget(2, self.hours)
+        self.on_figures = None                      # (): its hours and *then → now* may have changed: read them
         # --- W3.2 Q4: what the rows ask for, handed to Finished's actions (`app/qt/finished.py`); until a hook is set,
         # nothing is written. The importer's button shows once its hook is set (a window with a writer).
         self.on_put_back = None                     # (row): the hover's *Put back*
-        self.on_menu = None                         # (row, global QPoint): ⋯ (Enter on the keyboard)
+        self.on_menu = None                         # (row, global QPoint): ⋯ (Enter on the open title)
         self.on_import = None                       # (): *Add what you finished before…*
         self.list.put_back_requested.connect(lambda row: self._ask(self.on_put_back, row))
         self.list.menu_requested.connect(lambda row, at: self._ask(self.on_menu, row, at))
@@ -427,6 +433,25 @@ class FinishedPage(Page):
         if hook is not None:
             hook(*args)
     # --- end W3.2 Q4
+
+    def set_view(self, view):
+        answer = super().set_view(view)
+        goal = getattr(view, "goal", None)          # FIN-WALL: Goal's covers, faint, in the last line's empty places
+        self.list.set_ghosts(tuple(getattr(goal, "cover_refs", None) or ()))
+        if self.isVisible():
+            self._ask(self.on_figures)
+        return answer
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._ask(self.on_figures)
+
+    def set_figures(self, total, figures=None):
+        """`total`: the hours of everything in Finished (None or 0: none shown) · `figures`: `stats.finished_page`'s."""
+        self.hours.setText(strings.FIN_HOURS.format(h=total or 0))
+        self.hours.setVisible(round(total or 0) > 0)
+        if figures is not None:
+            self.list.set_figures(figures)
 
     def unchanged(self, old, new):
         return len(old.finished) == len(new.finished) and all(

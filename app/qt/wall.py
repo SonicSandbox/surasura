@@ -2,7 +2,7 @@
 
 `Wall` is the rows' list (`rows.RowsView`: its model, picks, presses' marks, ⋯, tooltips, dropped files) with another
 geometry: `visualRect` and `indexAt` answer a cover's place. The model's entries are Finished's as before; a month has no
-place of its own (its name shows beside the scroll bar while it moves).
+place of its own (its name shows beside the scroll bar while it moves: `_Month`, in the page's margin, off the pictures).
 
 - **Fast by how it draws:** covers are opaque pictures of whole device pixels (`covers.Tiles`), copied as they are under
   an unscaled painter; every place lies on a whole device pixel (`rows.whole_step`). A cover not read yet is an empty
@@ -16,17 +16,63 @@ import time
 
 from PyQt6.QtCore import QModelIndex, QPoint, QPointF, QRect, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPen, QRegion, QTransform
-from PyQt6.QtWidgets import QAbstractItemView
+from PyQt6.QtWidgets import QAbstractItemView, QWidget
 
 from app import theme
 from app.qt import covers, motion, rows, stones, strings, style
 from app.services import view_rows
 
-CELL, CELL_H, GAP, TOP, PANEL_H = 106, 150, 8, 6, 268      # px at 100 %, times the text size (the approved picture's)
+CELL, CELL_H, GAP, TOP = 106, 150, 8, 6                    # px at 100 %, times the text size (the approved picture's)
+PANEL = 1.25                                               # an open title's height, in covers: what it says fills it (its words: later)
 AHEAD = 2                                                  # screens read ahead of a scroll
 STILL_S = .15                                              # the wall rests this long after a scroll
 HIDDEN_MB = 20                                             # of the covers' room kept while another tab shows
 DRAW_MS = 5                                                # a frame's room for two-colour covers
+
+
+class _Up(rows._Picks):
+    """What Esc and Back close on the wall: the picks first, then the open title (one overlay of the shell's router)."""
+
+    def isVisible(self):
+        return self.view.isVisible() and (super().isVisible() or self.view.model().open_key is not None)
+
+    def close(self):
+        if super().isVisible():
+            super().close()
+        else:
+            self.view.open_title(None)
+
+
+class _Month(QWidget):
+    """The month the wall stands at, in the page's margin beside the scroll bar: *Dec / ’26*, only while it moves."""
+
+    def __init__(self, view, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.view, self.name, self.shown = view, "", 0.0
+        self.hide()
+
+    def show_at(self, name):
+        bar, h = self.view.verticalScrollBar(), round(30 * rows.fz())
+        at = bar.mapTo(self.parentWidget(), QPoint(bar.width(), 0))
+        y = round((bar.height() - h) * bar.value() / max(1, bar.maximum()))
+        self.setGeometry(at.x(), at.y() + y, self.parentWidget().width() - at.x(), h)
+        self.name, self.shown = name, 1.0
+        self.setVisible(" " in name)                # (*Earlier* has no date to name)
+        self.update()
+
+    def fade(self, k):
+        self.shown = 1.0 - k
+        self.setVisible(self.shown > 0 and not self.isHidden())
+        self.update()
+
+    def paintEvent(self, _event):
+        month, _sp, year = self.name.partition(" ")
+        p, h = QPainter(self), self.height() / 2
+        p.setOpacity(self.shown)
+        for text, y in ((month[:3], h * .55), ("’" + year[-2:], h * 1.45)):
+            rows.TEXT.draw(p, 0, y, text, "disk-mark", self.width(), rows.c("ink-dim"), weight=450, align="centre", elide=False,
+                           dpr=self.devicePixelRatioF())
 
 
 class _Panel:
@@ -44,11 +90,14 @@ class WallDelegate(rows.RowDelegate):
         panel = self.view.panel_rect(row.key)
         if panel is not None:
             g = self.view.panel_parts(row, panel)
-            out += [("put-back", g["back"], strings.FIN_PUT_BACK_TIP, None), ("more", g["more"], strings.ROWS_MORE_TIP, None)]
+            out += [("put-back", g["back"], strings.FIN_PUT_BACK_TIP, None), ("more", g["more"], strings.FIN_MORE_TIP, None)]
             out += [("fin-ep", r, self.view.ep_tip(ep), ep) for ep, _at, r in g["eps"]]
-            out += [("open", g["cover"], None, None), ("panel", panel, None, None)]
+            out += [(name, r, tip, None) for name, r, tip in self.view.line_parts(row, g)]
+            out += [("open", g["cover"], strings.FIN_CLOSE_TIP, None), ("panel", panel, self.view.tile_tip(row), None)]
+        if rows.finished_pre(row):
+            out.append(("pre", self.pre_rect(rect), rows.pre_names(rows.finished_pre(row)), None))
         back, more = self.tile_acts(rect)
-        return out + [("put-back", back, strings.FIN_PUT_BACK_TIP, None), ("more", more, strings.ROWS_MORE_TIP, None),
+        return out + [("put-back", back, strings.FIN_PUT_BACK_TIP, None), ("more", more, strings.FIN_MORE_TIP, None),
                       ("open", rect, self.view.tile_tip(row), None)]
 
     @staticmethod
@@ -58,6 +107,16 @@ class WallDelegate(rows.RowDelegate):
         side, inset = round(24 * f), round(5 * f)
         more = QRect(r.right() + 1 - inset - side, r.bottom() + 1 - inset - side, side, side)
         return QRect(r.left() + inset, more.top(), more.left() - 4 - r.left() - inset, side), more
+
+    def drop_unsheeted(self, dpr):
+        """The stones' sheet landed: no picture with a stone in it is kept here, so what shows one is painted again."""
+        super().drop_unsheeted(dpr)
+        return True
+
+    @staticmethod
+    def pre_rect(r):
+        side = round(22 * rows.fz())
+        return QRect(r.right() + 1 - side, r.top(), side, side)
 
     def paint(self, p, option, index):
         entry = self._entry(index)
@@ -72,6 +131,7 @@ class Wall(rows.RowsView):
     add_requested = pyqtSignal()                    # the first empty place: *Add what you finished before…*
     at = {}                                         # entry index -> its place (class defaults: Qt asks while it is made)
     order, panels, months, cols, q, dpr, cw, ch, xs, step, head, ph = (), (), (), 1, 1, 1.0, CELL, CELL_H, (0,), 158, TOP, 0
+    _laid = large = None                            # the entries its places were worked out for (`large`: made by now)
     _scrolled, _read_to = 0.0, None                 # when it was last scrolled · the last row of covers it read past
 
     def __init__(self, name, tooltips=None, parent=None):
@@ -91,13 +151,30 @@ class Wall(rows.RowsView):
         self._anim = None
         self._drawn = {}                            # a title with no picture -> its two-colour cover at this size
         self._to_draw = []
-        self._month = 0.0                           # the month's name beside the bar, how far it shows
+        self.month = _Month(self, parent or self)
+        self.picks = _Up(self)
         self._draw_timer = QTimer(self)
         self._draw_timer.setSingleShot(True)
         self._draw_timer.timeout.connect(self._draw_some)
         self.verticalScrollBar().valueChanged.connect(self._month_shows)
 
     # --- where everything is ---------------------------------------------------------------------------------------- #
+    def _in_step(self):
+        """(Before a place is asked for.) Rows came or went and Qt's layout is still to come: laid out now."""
+        if self.large is not None and self._laid is not self.model().entries:
+            self._lay()
+
+    def update(self, *what):
+        """A title painted again: its cover, and its panel while it is open."""
+        if what and isinstance(what[0], QModelIndex):
+            where = QRegion(self.visualRect(what[0]))
+            for x in self.panels:
+                if self._row_of_key(x.key) == what[0].row():
+                    where += self.panel_rect(x.key)
+            self.viewport().update(where)
+        else:
+            super().update(*what)
+
     def doItemsLayout(self):
         self._lay()
         QAbstractItemView.doItemsLayout(self)
@@ -120,6 +197,7 @@ class Wall(rows.RowsView):
         super().showEvent(event)
 
     def _lay(self):
+        self._laid = self.model().entries
         self.dpr = self.viewport().devicePixelRatioF() or 1.0
         q = self.q = rows.whole_step(self.dpr)
         f = rows.fz()
@@ -129,7 +207,7 @@ class Wall(rows.RowsView):
         self.cw = max(q, int((w - gap * (self.cols - 1)) / self.cols) // q * q)
         self.ch = snap(self.cw * CELL_H / CELL)
         self.xs = [round(i * (w - self.cw) / (self.cols - 1) / q) * q for i in range(self.cols)]
-        self.step, self.ph = self.ch + gap, snap(PANEL_H * f) + gap
+        self.step, self.ph = self.ch + gap, snap(self.ch * PANEL) + gap
         self.head, self.order, self.months, month = snap(TOP), [], [], ""
         for i, (kind, payload, _l) in enumerate(self.model().entries):
             if kind == rows.FINISHED:
@@ -151,6 +229,18 @@ class Wall(rows.RowsView):
         self.panels = [x for x in self.panels if x.key in keys]
         if self.model().open_key not in keys:
             self.model().open_key = None
+
+    def set_ghosts(self, refs):
+        """Goal's covers for the empty places after *Add…*."""
+        refs = tuple(r for r in refs if covers.showable(r))
+        if refs != self.ghosts:
+            self.ghosts = refs
+            self.viewport().update()
+
+    def set_figures(self, figures):
+        self.figures = figures
+        if self.panels:
+            self.viewport().update()
 
     def _place_of(self, key):
         row = self._row_of_key(key)
@@ -183,6 +273,7 @@ class Wall(rows.RowsView):
         return QRect(0, self.place_rect(n).top() + self.step, self.xs[-1] + self.cw, max(0, self._h(x) - self.step + self.ch))
 
     def visualRect(self, index):
+        self._in_step()
         entries, i = self.model().entries, index.row()
         n = self.at.get(i) if index.isValid() else None
         if n is not None and self.xs:
@@ -192,6 +283,7 @@ class Wall(rows.RowsView):
         return QRect()
 
     def indexAt(self, pos):
+        self._in_step()
         for x in self.panels:
             r = self.panel_rect(x.key)
             if r is not None and r.contains(pos):
@@ -304,22 +396,14 @@ class Wall(rows.RowsView):
         else:
             a, b = self._in_sight(AHEAD)
             self.tiles.ask(self._refs(a, b), now=False)
-            if self._month:
-                motion.clock().animate(theme.MOTION["month-stays"], self._month_goes, points="linear", kind="fade", owner=self)
-
-    def _month_goes(self, k):
-        self._month = 1.0 - k
-        self.viewport().update(self._month_rect())
+            if self.month.isVisible():
+                motion.clock().animate(theme.MOTION["month-stays"], self.month.fade, points="linear", kind="fade",
+                                       owner=self)
 
     def _month_shows(self):
-        if not self._moving():
-            self._month = 1.0
-            self.viewport().update(QRect(self.viewport().width() - 170, 0, 170, self.viewport().height()))
-
-    def _month_rect(self):
-        bar, h = self.verticalScrollBar(), self.viewport().height()
-        y = round((h - 30) * bar.value() / max(1, bar.maximum()))
-        return QRect(self.viewport().width() - 158, y, 154, 28)
+        a, _b = self._in_sight()
+        if not self._moving() and self.isVisible() and a < len(self.months):
+            self.month.show_at(self.months[a])
 
     # --- the covers ------------------------------------------------------------------------------------------------- #
     def _refs(self, a, b):
@@ -384,6 +468,7 @@ class Wall(rows.RowsView):
     # --- the drawing ------------------------------------------------------------------------------------------------ #
     def paintEvent(self, event):
         self._follow_ratio()
+        self._in_step()
         p, clip, d = QPainter(self.viewport()), event.region(), self.dpr
         p.fillRect(event.rect(), rows.c("bg"))
         entries, n_titles = self.model().entries, len(self.order)
@@ -406,6 +491,7 @@ class Wall(rows.RowsView):
                 self._paint_place(p, r, n - n_titles, d)
                 continue
             row = entries[self.order[n]][1]
+            self.delegate.paints += 1
             ref = row.cover
             pix, name = self.tiles.get(ref) if ref is not None else None, ref
             if pix is None:
@@ -424,15 +510,14 @@ class Wall(rows.RowsView):
                 p.drawPixmap(QRect(round(r.x() * d), round(r.y() * d), *self.tiles.size), pix)
                 if light < 1.0:
                     p.setOpacity(1.0)
-            if row.key in self.glow or row.key in self.picked_rows or row.studying or self.marked:
+            if row.key in self.glow or row.key in self.picked_rows or row.studying or self.marked \
+                    or row.prestudied:
                 dressed.append((row, r))
         p.resetTransform()
         for row, r in dressed:
             self.dress(p, row, r, self.glow.get(row.key, 0.0), self._focus_key() == row.key)
         for x in self.panels:
             self._paint_panel(p, x, clip)
-        if self._month > 0 and clip.intersects(self._month_rect()):
-            self._paint_month(p)
         p.end()
         if missing:
             self._ask(missing)
@@ -516,16 +601,29 @@ class Wall(rows.RowsView):
             box = QRectF(r.left() + 5, r.top() + 5, 20 * f, 20 * f)
             p.drawEllipse(box)
             rows.icon(p, "up", box.adjusted(4, 4, -4, -4), rows.c("accent"), width=1.6)
+        if rows.finished_pre(row):                  # J-STONES: pre-studied, at its shoulder
+            sheet = stones.get(d, style.current()[1])
+            if sheet is not None:
+                sheet.draw(p, QPointF(r.right() - 9 * f, r.top() + 9 * f), ("pre", "spark"))
         p.restore()
 
     # --- an open title ---------------------------------------------------------------------------------------------- #
     def tile_tip(self, row):
         pct, _tone = view_rows.shown(row, self.delegate.score)
-        return " · ".join(t for t in (row.title, row.line, row.date, f"{round(pct)} %" if pct is not None else "") if t)
+        status = row.status.tip if self.has_status(row) else ""
+        return " · ".join(t for t in (row.title, row.line, row.date, f"{round(pct)} %" if pct is not None else "",
+                                      status, strings.ROWS_STUDYING if row.studying else "") if t)
+
+    @staticmethod
+    def has_status(row):
+        """Finished: only *Mining…* and its cards in Anki (*✓ N*)."""
+        return row.status is not None and row.status.kind in ("in_anki", "mining")
 
     def ep_tip(self, ep):
         pct, _tone = view_rows.shown(ep, self.delegate.score)
-        return " · ".join(t for t in (ep.label, ep.title, strings.FIN_KNOWN.format(pct=round(pct)) if pct is not None else "") if t)
+        pre = strings.ROWS_STONE_PRE.format(date=rows.pre_day(ep.prestudied)).strip(" ·\n") if ep.prestudied else ""
+        return " · ".join(t for t in (ep.label, ep.title, strings.FIN_KNOWN.format(pct=round(pct)) if pct is not None else "",
+                                      pre) if t)
 
     def title_line(self, row):
         """*12 episodes · 4.9 h · 71 → 94 % known · Nov 2* — what isn't known is left out."""
@@ -539,12 +637,15 @@ class Wall(rows.RowsView):
         return " · ".join(t for t in out + [row.date] if t)
 
     def panel_parts(self, row, r):
-        f = rows.fz()
+        """Where an open title's pieces are in its panel `r`. Its lines stand in the height of the whole panel, so they
+        keep their place while it opens."""
+        f, h = rows.fz(), round(self.large.size[1] / self.dpr)
         cw = round(self.large.size[0] / self.dpr)
         x, side = cw + round(24 * f), round(30 * f)
+        top = r.top() + max(0, round((h - 178 * f) / 2))        # (title, line, stones, numbers, the picked one's line)
         more = QRect(r.right() - round(12 * f) - side, r.top() + round(12 * f), side, side)
         w = round(rows.TEXT.metrics("button-sm", 550).horizontalAdvance(strings.FIN_PUT_BACK) + 24 * f)
-        y, room = r.top() + round(84 * f), r.right() - x - round(40 * f)
+        y, room = top + round(98 * f), r.right() - x - round(40 * f)
         eps, most = row.episodes, max(1, int(room // (18 * f)) + 1)
         first = 0
         if len(eps) > most:                         # more than the line holds: the picked one's stretch of it
@@ -555,8 +656,30 @@ class Wall(rows.RowsView):
         half = max(9 * f, min(gap, 40 * f) / 2)
         line = [(e, QPointF(x + 10 * f + n * gap, y), QRect(round(x + 10 * f + n * gap - half), round(y - 16 * f),
                                                            round(2 * half), round(50 * f))) for n, e in enumerate(shown)]
-        return {"cover": QRect(r.left(), r.top(), cw, r.height()), "x": x, "more": more, "y": y,
-                "back": QRect(more.left() - 8 - w, more.top(), w, side), "eps": line, "first": first}
+        back = QRect(more.left() - 8 - w, more.top(), w, side)
+        return {"cover": QRect(r.left(), r.top(), cw, r.height()), "x": x, "more": more, "y": y, "title": top + 26 * f,
+                "line": top + 52 * f, "said": y + 54 * f, "room": back.left() - x - 16, "back": back, "eps": line,
+                "first": first}
+
+    def line_parts(self, row, g):
+        """Under an open title's name: [(name, rect, tip)] — what the title is, *Studying its cards first*, its cards in
+        Anki."""
+        f, x, y, out = rows.fz(), g["x"], g["line"], []
+        h, end = round(20 * f), g["x"] + g["room"]
+        w = min(round(rows.TEXT.metrics("row-sub", dpr=self.dpr).horizontalAdvance(self.title_line(row))) + 2, g["room"])
+        pct, _tone = view_rows.shown(row, self.delegate.score)
+        out.append(("pct", QRect(x, round(y - h / 2), w, h),
+                    self.delegate._fin_pct_tip(row) if pct is not None else self.tile_tip(row)))
+        x += w + round(14 * f)
+        if row.studying and x + self.delegate._studying_w() <= end:
+            out.append(("studying", QRect(x, round(y - h / 2), self.delegate._studying_w(), h), strings.ROWS_STUDYING_TIP))
+            x += self.delegate._studying_w() + round(14 * f)
+        if self.has_status(row):
+            size = rows.pill_size(row.status)
+            if x + size.width() <= end:
+                out.append(("status", QRect(x, round(y - size.height() / 2), size.width(), size.height()),
+                            rows.status_tip(row.status)))
+        return out
 
     def _paint_panel(self, p, panel, clip):
         r, i = self.panel_rect(panel.key), self._row_of_key(panel.key)
@@ -573,9 +696,15 @@ class Wall(rows.RowsView):
         p.setClipRect(r)
         p.setOpacity(max(0.0, (k - .3) / .7))
         title = rows.heard_title(row)
-        room = g["back"].left() - g["x"] - 16
-        rows.TEXT.draw(p, g["x"], r.top() + 24 * f, title, "hero-title", room, rows.c("ink"), dpr=d)
-        rows.TEXT.draw(p, g["x"], r.top() + 50 * f, self.title_line(row), "row-sub", room, rows.c("ink-dim"), dpr=d)
+        room = g["room"]
+        rows.TEXT.draw(p, g["x"], g["title"], title, "hero-title", room, rows.c("ink"), dpr=d)
+        for name, at, _tip in self.line_parts(row, g):
+            if name == "pct":
+                rows.TEXT.draw(p, at.left(), g["line"], self.title_line(row), "row-sub", at.width(), rows.c("ink-dim"), dpr=d)
+            elif name == "studying":
+                self.delegate._paint_studying(p, at.left(), g["line"], d)
+            else:
+                rows.paint_pill(p, row.status, at, d, audio=row.media_word == "audio")
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(rows.c("raised"))
         p.drawRoundedRect(QRectF(g["back"]), 7, 7)
@@ -595,6 +724,8 @@ class Wall(rows.RowsView):
             here = QPointF(min(at.x(), end), at.y())
             if sheet is not None:
                 sheet.draw(p, here, ("stone", "cut", "sapphire", (g["first"] + n) % 8, "watched"))
+                if ep.prestudied:
+                    sheet.draw(p, here + QPointF(7 * f, -8 * f), ("pre", "spark"))
             if k == 1.0 and (n % every == 0 or ep.id == self.picked_ep):
                 rows.TEXT.draw(p, at.x() - 20, at.y() + 24 * f, str(g["first"] + n + 1), "row-sub", 40,
                                rows.c("ink" if ep.id == self.picked_ep else "ink-dim"), align="centre", dpr=d)
@@ -602,7 +733,7 @@ class Wall(rows.RowsView):
                 p.setPen(QPen(rows.c("ring"), 2))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawEllipse(at, 14 * f, 14 * f)
-                rows.TEXT.draw(p, g["x"], at.y() + 56 * f, self.ep_tip(ep), "row-title", room, rows.c("ink"), dpr=d)
+                rows.TEXT.draw(p, g["x"], g["said"], self.ep_tip(ep), "row-title", room, rows.c("ink"), dpr=d)
         p.setClipping(False)
         tile = self.place_rect(self._place_of(panel.key))            # its cover on its way from the wall
         big = self.large.get(row.cover) if row.cover is not None else None
@@ -614,21 +745,6 @@ class Wall(rows.RowsView):
             at = QRectF(*(a + (b - a) * k for a, b in zip((tile.x(), tile.y(), tile.width(), tile.height()),
                                                           (to.x(), to.y(), to.width(), to.height()))))
             p.drawPixmap(at, pix, QRectF(pix.rect()))
-        p.restore()
-
-    def _paint_month(self, p):
-        a, _b = self._in_sight()
-        if a >= len(self.months) or not self.months[a]:
-            return
-        r = self._month_rect()
-        p.save()
-        p.setOpacity(self._month)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(rows.c("raised"))
-        p.drawRoundedRect(QRectF(r), 9, 9)
-        rows.TEXT.draw(p, r.left(), r.center().y() + .5, self.months[a], "row-sub", r.width(), rows.c("ink"), align="centre",
-                       dpr=self.dpr)
         p.restore()
 
     # --- opening and closing ------------------------------------------------------------------------------------------ #
@@ -731,7 +847,9 @@ class Wall(rows.RowsView):
         entry = self.model().entries[idx.row()] if idx.isValid() else None
         if entry is not None and entry[0] == rows.FINISHED and \
                 not event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier:
-            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            # Enter opens a title, Enter on the open one its ⋯ (every option, without the menu key); Space opens, closes
+            if key == Qt.Key.Key_Space or \
+                    key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.model().open_key != entry[1].key:
                 self._show_focus(True)
                 self.toggle(idx)
                 event.accept()

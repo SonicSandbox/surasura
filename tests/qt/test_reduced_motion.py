@@ -69,6 +69,11 @@ SITES = {
     "goal_sheet.py:GoalSheet.open": "Goal's sheet rising",
     "best_next.py:BestSheet.open": "Best to mine next's sheet rising (WL-5)",
     "rows.py:RowsView._touch_to": "a row's hover lift, its neighbours and its hover look",
+    "wall.py:Wall.open_title": "a finished title opening in the wall",
+    "wall.py:Wall._retouch": "a finished cover's hover look",
+    "wall.py:Wall._warm_one": "the month beside the wall's scroll bar fading",
+    "motion.py:Usher.begin": "the light over covers still loading",
+    "motion.py:Usher.land": "a cover's light coming up",
     "search.py:Wash.__init__": "search's row flash",
     "search.py:SearchCut._sink_to": "the search field's sink",
     "settings_controls.py:_Vein.travel": "a choice's vein",
@@ -384,6 +389,30 @@ class _Shots:
 
     def singleShot(self, ms, *args):
         self.shots.append((ms, args[-1]))
+
+
+@drives("wall.py:Wall.open_title", "wall.py:Wall._retouch", "wall.py:Wall._warm_one", "motion.py:Usher.begin",
+        "motion.py:Usher.land")
+def test_sweep_a_finished_title_opens_at_once_and_covers_only_fade_in(sweep, world):
+    _seed, win, _writer = _reduced_window(sweep, world)
+    win.show_tab("finished")
+    lst = win.page_widgets["finished"].list
+    assert wait_until(lambda: lst.order)
+    _settle()
+    for a in sweep.clock.active:
+        a.stop()
+    sweep.on()
+    key = lst.model().entries[lst.order[0]][1].key
+    lst.open_title(key)
+    assert lst.panels[0].k == 1.0 and not lst._moving()
+    lst._hover = lst.order[0]
+    lst._retouch()
+    lst.month.show_at("December 2026")
+    lst._warm_one()
+    lst.usher.over()
+    lst.usher.begin((0, 0), 100)
+    lst.usher.land([lst.model().entries[lst.order[0]][1].cover_title])
+    sweep.still()
 
 
 @drives("best_next.py:BestSheet.open", "best_next.py:BestSheet")

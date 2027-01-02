@@ -557,12 +557,14 @@ FINAL = "final"                     # VIDEO-SEASON: a season said with no number
 _FINAL_SEASON = re.compile(r"\s*(?:\b(?:the\s+)?final\s+season|最終(?:章|季|シーズン)|最终(?:章|季))$", re.I)
 _PART_END = re.compile(r"[\s\-–~:]+(?:(?:Part|Pt|Cour)\.?\s?\d{1,2}|第?\s*\d\s*クール|[前後后]編|[前后後]篇)$", re.I)
 _SEASON_TIGHT = re.compile(r"第\s*(\d{1,2}|[一二三四五六七八九十])\s*[期季]$")         # `風森第二期`: no space before it
+_SEASON_BEFORE = re.compile(r"(?:\b(?:S|Season\s?)\d{1,2}|\b\d{1,2}(?:st|nd|rd|th)(?:\s+Season)?|第\s*[\d一二三四五六七八九十]+\s*"
+                            r"[期季]|\bI{1,3}(?=\s*[+&~–\-]))\s*(?:[+&~–\-/,、・至到と]|and)*\s*$", re.I)     # `S1 +` of `S1 + S2`
 
 
 def _said_at_end(text):
     """The season a show's or a folder's name says at its end -> its number, `FINAL`, or None: `_season`'s reading, its
     tags (`(01-13)`, `[BD]`), a part after it (`Season 3 Part 2`) and a release's dots aside. A bare number is the
-    show's own (`Mob Psycho 100`, `86`), never a season."""
+    show's own (`Mob Psycho 100`, `86`), never a season; several (`Show S1 + S2`, `第一季+第二季`: one folder holds them) say none."""
     name = unicodedata.normalize("NFKC", mended(text or ""))
     name = _TAGS.sub(" ", name).replace("_", " ")
     if " " not in name.strip():
@@ -570,11 +572,11 @@ def _said_at_end(text):
     name = _SPACES.sub(" ", name).strip(" -–~._")
     name = _PART_END.sub("", name)
     base, said = _season(name)
-    if said is not None:
-        return said
-    tight = _SEASON_TIGHT.search(name)
+    tight = _SEASON_TIGHT.search(name) if said is None else None
     if tight:
-        return _KANJI_NUMBER.get(tight.group(1)) or int(tight.group(1))
+        base, said = name[:tight.start()], _KANJI_NUMBER.get(tight.group(1)) or int(tight.group(1))
+    if said is not None:
+        return None if _SEASON_BEFORE.search(base) else said
     return FINAL if _FINAL_SEASON.search(name) else None
 
 
@@ -637,10 +639,10 @@ def season_of(*paths, title=""):
 
 def seasons_apart(paths, other, title=None):
     """Is the file `paths` name (`season_of`'s) surely of another season than `other` (another file's path)? Never on
-    a doubt, nor where either says none, or says it with no number (`FINAL`). `title()`: its show's title, read only
-    when `other` says a season."""
+    a doubt, nor where either says none, or says it with no number (`FINAL`), nor of a film (no episode number: no other
+    season has one of its name). `title()`: its show's title, read only when `other` says a season."""
     two, known = season_of(other)
-    if not known or two in (None, FINAL):
+    if not known or two in (None, FINAL) or not identity(other).episodes:
         return False
     one, sure = season_of(*paths, title=title() if title is not None else "")
     return sure and one not in (None, FINAL, two)

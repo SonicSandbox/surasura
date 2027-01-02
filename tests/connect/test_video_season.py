@@ -65,6 +65,17 @@ def _look(tmp_path, show):
     ("K/K.S01E10.srt", "K", (1, True)),
     ("Kazamori/Kazamori - 10.srt", "Kazamori", (None, True)),
     ("Kazamori Final Season/Kazamori.S04E10.srt", "", (4, True)),
+    # one folder holding several seasons says none of them: each file's own number stands
+    ("Kazamori S1 + S2/Kazamori S01E03.mkv", "", (1, True)),
+    ("Kazamori S1 + S2/Kazamori S02E03.mkv", "", (2, True)),
+    ("Kazamori Season 1 & Season 2/Kazamori S01E03.mkv", "", (1, True)),
+    ("Kazamori 1st & 2nd Season/Kazamori S01E03.mkv", "", (1, True)),
+    ("Kazamori I + II/Kazamori S01E03.mkv", "", (1, True)),
+    ("Kazamori.S01.S02/Kazamori.S01E03.mkv", "", (1, True)),
+    ("風守り 第1期・第2期/風守り S01E03.mkv", "風守り 第1期・第2期", (1, True)),
+    ("云上客栈 第一季+第二季/云上客栈 S01E03.mkv", "", (1, True)),
+    ("云上客栈 第一季至第三季/云上客栈 S01E03.mkv", "", (1, True)),
+    ("Kazamori V S2/Kazamori V S01E03.mkv", "Kazamori V S2", (1, False)),          # a show's own numeral, no pack
     # two places that disagree: a doubt
     ("Kazamori/S01/Kazamori II.S01E10.srt", "", (1, False)),
     ("Kazamori/S01/Kazamori.S01E10.srt", "Kazamori Season 2", (1, False)),
@@ -86,6 +97,12 @@ def test_two_files_are_of_two_seasons_only_when_both_surely_say_so():
     assert not seasons_apart(("風守り/S2/風守り - 10.srt", None), "V/風守り/風守り - 10.mkv"), "the video says none"
     assert not seasons_apart(("風守り/風守り.S01E10.srt", None), "V/S01/風守り II.S01E10.mkv"), "a doubt"
     assert not seasons_apart(("風守り Final Season/風守り - 10.srt", None), "V/風守り S4/風守り - 10.mkv")
+
+
+def test_a_film_of_one_name_is_its_own_whatever_seasons_folder_either_is_in():
+    # why: no episode number, so no other season has one of its name; the base took it, by its name
+    assert not seasons_apart(("風守り/S2/劇場版 風守り.srt", None), "V/風守り/S1/劇場版 風守り.mkv")
+    assert not seasons_apart(("云上客栈/第二季/云上客栈 大电影.srt", None), "V/云上客栈/第一季/云上客栈 大电影.mkv")
 
 
 # --- Connect's own look and ▶: nobody is asked ----------------------------------------------------------------------- #
@@ -201,6 +218,25 @@ def test_find_videos_finds_a_later_season_numbered_plainly_and_asks_about_the_fi
 def test_find_videos_never_asks_about_another_shows_same_number(tmp_path, show):
     _video(str(tmp_path / "Videos" / "Other" / "別の話 - S01E10.mkv"))
     assert _find(show)[2] == needs.STRINGS["why_none"].format(n="S02E10")
+
+
+@pytest.mark.parametrize("title, sub, first, second", [
+    ("風守りの宿", "風守りの宿 S2 - 03.ja.srt", "[G] 風守りの宿 - 03.mkv", "[G] 風守りの宿 S2 - 03.mkv"),
+    ("云上客栈", "云上客栈 第二季 第03集.zh.srt", "云上客栈 第03集.mkv", "云上客栈 第二季 第03集.mkv")], ids=["ja", "zh"])
+def test_of_two_with_one_number_the_one_that_says_the_lines_season_is_its_own(tmp_path, title, sub, first, second):
+    # why: one folder holds every season, the first one's files naming none: every later episode asked to choose one
+    one, two = (_video(str(tmp_path / "Videos" / title / n)) for n in (first, second))
+
+    class Show:
+        rel, data, videos = f"HighPriority/{title}/{sub}", tmp_path / "data", tmp_path / "Videos"
+    Show.title = title
+    assert _same(_find(Show, 3)[1], two)
+    card = needs.Entry(key="video:1", kind=needs.NO_VIDEO, title="", actions=(), unseen=False, say="", lines=(
+        needs.NeedLine(key="item:3", text="Ep 3", item_id=3, label="Ep 3", number=3, rel_path=Show.rel, actions=()),),
+        data={"title": title})
+    assert _same(needs.find_in_folder(card, str(tmp_path / "Videos"))[0][1], two)
+    Show.rel = f"HighPriority/{title}/{first[4:] if first.startswith('[G] ') else first}".replace(".mkv", ".srt")
+    assert _same(_find(Show, 3)[1], one), "the first season's line: the one that says no season either"
 
 
 # --- *Choose a folder…* ---------------------------------------------------------------------------------------------- #

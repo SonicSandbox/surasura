@@ -192,3 +192,41 @@ def test_find_videos_finds_a_later_season_numbered_plainly_and_asks_about_the_fi
 def test_find_videos_never_asks_about_another_shows_same_number(tmp_path, show):
     _video(str(tmp_path / "Videos" / "Other" / "別の話 - S01E10.mkv"))
     assert _find(show)[2] == needs.STRINGS["why_none"].format(n="S02E10")
+
+
+# --- *Choose a folder…* ---------------------------------------------------------------------------------------------- #
+def _card(show, *numbers):
+    base = show.rel.rsplit("/", 1)
+    lines = [needs.NeedLine(key=f"item:{n}", text=f"Ep {n}", item_id=n, label=f"Ep {n}", number=n,
+                            rel_path=f"{base[0]}/{base[1].replace('E10', f'E{n:02d}')}", actions=()) for n in numbers]
+    return needs.Entry(key="video:1", kind=needs.NO_VIDEO, title="", lines=tuple(lines), actions=(), unseen=False,
+                       say="", data={"title": show.title})
+
+
+def test_a_folder_chosen_matches_its_videos_to_the_waiting_episodes_by_number(tmp_path, show):
+    # a folder Surasura never looks in, its files named in another script with no season at all
+    folder = tmp_path / "Elsewhere" / "KMZ"
+    nine, ten = (_video(str(folder / f"[Kumo] KMZ - {n:02d} [BD 1080p].mkv")) for n in (9, 10))
+    got = needs.find_in_folder(_card(show, 9, 10, 11), str(folder))
+    assert [g[0] for g in got] == ["Ep 9", "Ep 10", "Ep 11"]
+    assert _same(got[0][1], nine) and _same(got[1][1], ten) and "found" in got[1][2]
+    assert got[2][1:] == (None, needs.STRINGS["why_none"].format(n="S02E11"))
+
+
+def test_the_shows_whole_folder_chosen_gives_its_own_season_and_asks_when_only_another_is_there(show):
+    first, top = _video(show.first), os.path.dirname(os.path.dirname(show.first))
+    assert needs.find_in_folder(_card(show, 10), top)[0][1:] == (
+        None, needs.STRINGS["why_season"].format(name=os.path.basename(first), s=1))
+    second = _video(show.second)
+    assert _same(needs.find_in_folder(_card(show, 10), top)[0][1], second)
+    # the very folder of the videos chosen: the learner's word counts over their names'
+    assert _same(needs.find_in_folder(_card(show, 10), os.path.dirname(first))[0][1], first)
+
+
+def test_a_folder_with_two_of_one_number_gone_or_empty_gives_nothing_to_link(tmp_path, show):
+    folder = tmp_path / "Elsewhere"
+    _video(str(folder / "A - 10.mkv"))
+    _video(str(folder / "B - 10.mkv"))
+    assert needs.find_in_folder(_card(show, 10), str(folder))[0][1:] == (
+        None, needs.STRINGS["why_many"].format(k=2, n="S02E10"))
+    assert needs.find_in_folder(_card(show, 10), str(tmp_path / "gone"))[0][1] is None

@@ -246,8 +246,8 @@ class Index:
         time this run: the folders are listed again (`refresh`'s re-list, RELIST_MAX entries) and looked in once
         more. `on_disk(path)`: "on disk now" as the caller asks it (the window's ▶: never a stat in a folder its
         round couldn't reach — a share offline, row 55's fix round A-5); `runner._on_disk` unless given. `of`: the
-        subtitle's paths `names` were read from (its own, its original's), `title()` its show's title — a video surely of another season is never
-        one of them (VIDEO-SEASON: `S1/Show - 10.mkv` for `S2/Show - 10.srt`, `episode_names.seasons_apart`)."""
+        subtitle's paths `names` were read from (its own, its original's), `title()` its show's title — a video
+        surely of another season is never one of them (VIDEO-SEASON: `S1/Show - 10.mkv` for `S2/Show - 10.srt`, `episode_names.seasons_apart`)."""
         found = self._find(names, size, on_disk, of, title)
         if found is None and not self.relisted and self.roots is not None:
             self.relisted = True

@@ -830,7 +830,8 @@ def _index_playable(language, stamps, kinds=PLAYABLE):
     return stamps["index_playable"]
 
 
-LOOK_RULE = "season"        # VIDEO-SEASON: an answer kept under another rule (season 1's video for season 2's) is looked for again
+# VIDEO-SEASON: an answer kept under another rule (season 1's video for a season 2 episode) is looked for again
+LOOK_RULE = "season"
 
 
 def _memo_key(language, media, texts, sources, places, listings, digests, stamps):

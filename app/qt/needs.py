@@ -316,7 +316,7 @@ ANSWERS = ("mark_known", "leave_known", "keep_all", "leave_them", "mine_anyway",
            "auto_ok")                                                                    # AUTO-SAY
 PRESSED = ANSWERS + ("voice_setup", "keep_words", "ask_hato", "choose_folder", "open_logs", "save_logs", "generate_again",
                      "pick_audiobook",
-                     "open_anki", "find_book", "choose_video", "choose_file",      # a7: a picker's start looked for
+                     "open_anki", "find_book", "choose_video", "choose_videos", "choose_file",      # a7: a picker's start looked for
                      "read_pages", "stop_pages",                                   # 06: a volume read by Anki Miner
                      "use_profile",                                                # ANKI-PROFILE: Anki, Anki Miner asked
                      "make_from_audio", "find_with_hato", "find_with_hato_zh",     # Michi-NS: each a long ask
@@ -588,8 +588,6 @@ class NeedsCards(QWidget):
             if e.kind == service.NO_VIDEO and hit is not None and hit[1] is None:
                 names.append("remove_episode")       # G7: a line that found nothing can leave the library
             for name in names:
-                if name == "choose_video" and hit is not None and hit[1] is not None:
-                    continue                          # found: *Link these* takes it
                 if name == "read_pages":              # 06: beside the press, which stays where it is
                     stop = self._button(card, "stop_pages", e, ln)
                     row.addWidget(stop)
@@ -617,7 +615,7 @@ class NeedsCards(QWidget):
             if name == "find_videos" and looking:
                 label = strings.NEEDS_LOOKING
             b = self._button(card, name, e, None, label)
-            if name in ("find_videos", "find_all") and looking:
+            if name in ("find_videos", "find_all", "choose_videos") and looking:
                 b.setEnabled(False)
             acts.addWidget(b)
         acts.addStretch(1)
@@ -2042,6 +2040,28 @@ class NeedsYou(QObject):
             self.win.toasts.show(strings.NEEDS_LINKING_ONE.format(label=line.label))
         self._start_then("choose_video", entry, lambda: own_folder.read(opener, data, ids, (line.rel_path,), folders),
                          pick, line)
+
+    def _do_choose_videos(self, entry, _line):
+        """VIDEO-SEASON: *Choose a folder…* on a *no video* card: the videos in the folder picked, matched to its lines
+        by number on a worker (`service.find_in_folder`) and shown as *Find videos* shows its own, for *Link these* to
+        link — a line the folder has nothing for keeps what was found for it before."""
+        from app.services import own_folder
+        data, opener = self._data(), own_folder.opener_of(self.win)
+        ids, rels = tuple(ln.item_id for ln in entry.lines), tuple(ln.rel_path for ln in entry.lines)
+
+        def pick(start):
+            folder = self.pick_folder(strings.NEEDS_CHOOSE_VIDEOS_TITLE, start)
+            if not folder:
+                return
+            had = self.found.get(entry.key) or ()
+
+            def look(_lang, _settings, _data):
+                got = service.find_in_folder(entry, folder)
+                return {entry.key: [was if new[1] is None and was[1] is not None else new
+                                    for new, was in zip(got, had)] if len(had) == len(got) else got}
+            self._look({entry.key}, look)
+        self._start_then("choose_videos", entry, lambda: own_folder.read(
+            opener, data, ids, rels, ((entry.data or {}).get("folder", ""),)), pick)
 
     # a file gone: point it at its file (relink), keep its words, or remove it
     def _do_choose_file(self, entry, line):

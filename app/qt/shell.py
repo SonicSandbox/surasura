@@ -3224,6 +3224,7 @@ class ShellWindow(QMainWindow):
             self.services.status.poll()                    # a stat; a refresh, when due, runs on a worker
         except Exception as e:
             applog.log("shell", f"status poll: {e}")
+        self._stale_looks()
         owed = self._owed_line()
         if owed != self._owed:                             # (the poll's beat: in memory, painted on a change only)
             self._owed = owed
@@ -3782,10 +3783,28 @@ class ShellWindow(QMainWindow):
         self._d29 = bool(on)
         d = self.duties
         if d is not None and d.generate_state is not None:          # FRICTION-WINDOW L2: Generate's look and the ▾
-            d.generate.show_state(d.generate_state, self._d29)      # follow the switch
+            d.generate.show_state(d.generate_state, self._generate_coming())    # follow the switch
             self._paint_level()
         if self.duties is not None and self._status_snap is not None:
             self._paint_journey_dot()
+
+    def _generate_coming(self):
+        """Whether an out of date list may say that it updates by itself: D29 on, and a Generate really on its way — the
+        journey keeper's (`Replan.generate_coming`) or the one for the words Anki brought in. Memory only."""
+        if not getattr(self, "_d29", True):
+            return False
+        coming = getattr(getattr(self.services, "replan", None), "generate_coming", None)
+        if coming is None or coming():                      # (a stand-in with no such answer: the switch alone)
+            return True
+        words = getattr(getattr(self.services, "automation", None), "generate", None)
+        return getattr(words, "pending", False) == self.language
+
+    def _stale_looks(self):
+        """(The poll.) An out of date list's look follows what comes: *soon* ends with the last look that brings none."""
+        d = self.duties
+        if d is not None and d.generate_state is not None and d.generate_state.state == d.module.gen.STALE \
+                and d.generate.show_state(d.generate_state, self._generate_coming()):
+            self._paint_level()
 
     def _journey_owed(self):
         """The journey's sentences catching up: the bar's last snapshot says a Generate is owed AND there is a journey
@@ -4680,6 +4699,9 @@ class ShellWindow(QMainWindow):
                 s.replan.level_changed()                    # W3.3 S3: the journey keeper hears a level key
         elif set(keys) & set(_choice_keys()):
             self._read_level()                              # W3.1b / WL-4: the pop greys its slider, the chip names it
+        if s.replan is not None and not s.level_moved(keys) and any(
+                s.settings.kind(k, language) == "analysis" for k in keys if k != "target_language"):
+            s.replan.settings_changed()                     # GENERATE-OWES: before the mark is asked again (*soon*)
         read = set(keys) - {"logic.selection.band", "logic.selection.auto", "logic.selection.auto_max_words"}
         if read and (s.level_moved(read) or "exclude_single" in read or "logic.phrase_rows" in read):
             self._previews_moved()                          # W3.1b: a key the bands' numbers read (Settings' set)
@@ -4700,7 +4722,7 @@ class ShellWindow(QMainWindow):
     def _show_generate(self, state):
         d = self.duties
         before, d.generate_state = d.generate_state, state
-        d.generate.show_state(state, getattr(self, "_d29", True))   # FRICTION-WINDOW L2: calm while D29 runs it
+        d.generate.show_state(state, self._generate_coming())       # FRICTION-WINDOW L2: calm while D29 runs it
         gen = d.module.gen                                 # W3.1a: its share on the header's hairline, its mark on ▾
         self._share = gen.percent(state) if state.state == gen.RUNNING else None
         self._paint_progress()
@@ -5121,7 +5143,7 @@ class ShellWindow(QMainWindow):
         (amber), stale, or the journey's sentences catching up (`frame.level_mark`); repainted only on a change."""
         d = self.duties
         gen, state = d.module.gen, d.generate_state
-        stale = state is not None and state.state == gen.STALE and not getattr(self, "_d29", True)   # L2: it comes
+        stale = state is not None and state.state == gen.STALE and not self._generate_coming()       # L2: it comes
         mark = frame.level_mark(state is not None and state.state == gen.FAILED, stale,
                                 self._journey_owed())
         tip = (strings.LEVEL_TIP_MARK.format(level=d.level_tip, mark=strings.LEVEL_MARKS[mark]) if mark

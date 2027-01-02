@@ -65,7 +65,8 @@ def journey_pending(language):
     report isn't current (`analyzer.report_is_current`, the keeper's own report half: a stone with *Keep studying* on
     moves no `order_version`, so one marked just before a quit, or before the window's services were made, still shows
     at the next start, JSW-A2), or the list was written by another engine or plan format (`engine_moved`: the first start
-    after an update, FIRST-START) — False with no store. A worker's (the report half reads the settings and the marks)."""
+    after an update, FIRST-START), or with other settings (`settings_moved`) — False with no store. A worker's (the
+    report half reads the settings and the marks)."""
     from app import library_store
     from app.path_utils import get_data_path, get_user_files_path
     store = library_store.open_store(language, get_data_path(language), get_user_files_path(language), role="window",
@@ -75,7 +76,7 @@ def journey_pending(language):
     with store:
         if store.journey_pending():
             return True
-    if engine_moved(language):
+    if engine_moved(language) or settings_moved(language):
         return True
     from app import analyzer, run_args, settings_manager
     args = run_args.analyzer_args(settings_manager.load_settings(strict=True), language)
@@ -101,6 +102,50 @@ def engine_moved(language):
         return verdict is not None and verdict[0] == "generate-first" and verdict[1] in ("format", "engine")
     except Exception:
         return False
+
+
+def start_pending(language):
+    """`journey_pending`, and whether a word was marked by hand since the last run (`_marks_moved`): the look at the
+    window's start and at a language opened. A ✓ just before a close, or before the other language was opened, went with
+    the keeper that had heard it; while the window is up its keeper hears each one. A worker's."""
+    return journey_pending(language) or _marks_moved(language)
+
+
+def settings_moved(language):
+    """GENERATE-OWES: whether a run now would read other settings than the last one did (its plan's `order_free_parts`:
+    what of settings.json it reads, and its arguments). A worker's."""
+    return not _moved_parts(language)[0].isdisjoint(("settings", "args"))
+
+
+def _marks_moved(language):
+    """Whether the learner marked a word since the last run: a word list moved, or the known words did and a mark of
+    theirs is among what did (`token_index.marked_since`). The words Anki brought in owe a Generate only with their own
+    switch on (`anki_auto_generate`); what can't be told owes one. A worker's."""
+    moved, settings = _moved_parts(language)
+    if "lists" in moved:
+        return True
+    if "known" not in moved:
+        return False
+    from app import token_index
+    return bool(settings.get("anki_auto_generate")) or token_index.marked_since(language)
+
+
+def _moved_parts(language):
+    """({the parts of the run signature the last run read otherwise}, the settings read for it), the library's files
+    and the engine aside: its plan's `order_free_parts` against the same parts now. None moved with no plan, another
+    language's, or one that can't be read. Reads settings.json, stats the word lists; raises when the settings can't be
+    read (never a Generate on a guess)."""
+    from app import analyzer, plan_engine, plan_rules, run_args, settings_manager
+    from app.services import journey
+    settings = settings_manager.load_settings(strict=True)
+    header = plan_engine.read_header(journey.plan_file(), whole=False)
+    kept = (header or {}).get("order_free_parts")
+    if not isinstance(kept, dict) or header.get("language") != language:
+        return set(), settings
+    args = analyzer.parse_analysis_args(run_args.analyzer_args(settings, language)[1:])
+    parts = analyzer.run_signature_parts(language, [], args, settings=settings)
+    now = plan_rules.part_digests(parts) if parts is not None else {}
+    return {name for name in ("known", "lists", "settings", "args") if name in now and now[name] != kept.get(name)}, settings
 
 
 def _automation_on(settings, language):
@@ -180,6 +225,7 @@ class ReplanHost:
                                             # *Why:* (help cards), used once by the `replan` job it starts
         self.worker = Worker("replan-host", tier=window_idle.T2)
         self.opened = 0                     # hosts opened (tests)
+        self._looks = 0                     # journey looks on the worker, not through yet (`looking`)
         self._deferred = set()              # Haya-LD: the held calls put back for a later turn (one a kind)
         self._timer = None                  # its timer (a test's stand-in: `timer(delay, call)`)
 
@@ -199,7 +245,23 @@ class ReplanHost:
         """The window's start: the catch-up, then `changed("start")` when the store says the journey is pending (the
         order moved since the last Generate; read on the worker)."""
         self.catch_up()
-        self.worker.put(self._journey, changed, pending or journey_pending)
+        self._ask_journey(changed, pending or journey_pending, "start")
+
+    def settings_changed(self, changed):
+        """A setting a run may read was written: `changed("settings")` when the last run read it otherwise
+        (`settings_moved`, on the worker)."""
+        self._ask_journey(changed, settings_moved, "settings")
+
+    def looking(self):
+        """Whether a look at what the journey owes waits or runs on the worker (until it told the keeper). No lock."""
+        return self._looks > 0
+
+    def _ask_journey(self, changed, pending, reason):
+        with self._lock:
+            self._looks += 1
+        if not self.worker.put(self._journey, changed, pending, reason):
+            with self._lock:
+                self._looks -= 1
 
     def line(self):
         return self._line
@@ -318,15 +380,18 @@ class ReplanHost:
             return None
         return host
 
-    def _journey(self, changed, pending):
-        with self._lock:
-            if self._closed or self._closing:
-                return
+    def _journey(self, changed, pending, reason="start"):
         try:
+            with self._lock:
+                if self._closed or self._closing:
+                    return
             if pending(self.language):
-                changed("start")
+                changed(reason)
         except Exception as e:
-            print(f"Journey: the store couldn't be read at start: {e}")
+            print(f"Journey: what it owes couldn't be read ({reason}): {e}")
+        finally:
+            with self._lock:
+                self._looks -= 1            # (after `changed`: the keeper's timer stands, no gap in `generate_coming`)
 
     def _close_host(self):
         with self._lock:
@@ -424,7 +489,7 @@ class Replan:
     """One per window: the keeper and the host of the language open. `registry`, `controller`: the window's;
     `settings`: the settings service (`get`, `automation`); `opener`: `open_host`'s shape; `keeper_options`: the keeper's
     stand-ins (a test's: `launcher`, `pending`, `battery`, `plan_path`); `pending(language)`: the start's journey look
-    (default `journey_pending`). `arrivals`: New arrivals' worker when the window holds one (W3.2), re-baselined after a
+    (default `start_pending`, at a focus `journey_pending`). `arrivals`: New arrivals' worker when the window holds one (W3.2), re-baselined after a
     Generate of its language. `on_line(line)`: the host's newest line."""
 
     def __init__(self, registry, controller, settings, language, opener=None, keeper_options=None, pending=None,
@@ -447,7 +512,7 @@ class Replan:
     # --- the window's calls (each returns at once) ------------------------------------------------------------------ #
     def start(self):
         keeper, host = self._pair()
-        host.started(self._asker(keeper), self._pending)
+        host.started(self._asker(keeper), self._pending or start_pending)
 
     def activated(self):
         """A focus: the catch-up and the start's journey look (another program may have placed an item while no
@@ -493,13 +558,25 @@ class Replan:
             keeper.close()
             host.stop()
             return
-        host.started(self._asker(keeper), self._pending)    # the start's catch-up and journey look, whatever
+        host.started(self._asker(keeper), self._pending or start_pending)   # the start's catch-up and look, whatever
                                                         # the new host's gate says: D29 decides through the keeper
 
     def level_changed(self):
         """A level key written (Settings, the wizard; W3.3's S3): the keeper's quiet time starts again."""
         keeper, _host = self._pair()
         keeper.changed("level")
+
+    def settings_changed(self):
+        """GENERATE-OWES: any other setting a run may read written (*Spoilers*, *Sentences from*…): the keeper's quiet
+        time starts when the last run read it otherwise, asked on the host's worker."""
+        keeper, host = self._pair()
+        host.settings_changed(self._asker(keeper))
+
+    def generate_coming(self):
+        """Whether a Generate may still come by itself: a look on its way, or the keeper's quiet time, rest or hold
+        (`JourneyKeeper.coming`). Memory only (the window's poll asks)."""
+        keeper, host = self._pair()
+        return host.looking() or keeper.coming()
 
     def words_marked(self):
         """Kotoba-K: a word marked Known or Ignore (the word card, the journey's door): the keeper's quiet time starts

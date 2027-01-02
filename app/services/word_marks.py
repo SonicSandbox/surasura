@@ -36,7 +36,9 @@ adds this module's own entries moves the sync's recorded signature with it, so t
 that takes an entry out leaves the next sync a full one: a word Anki studied meanwhile is read again).
 Qt-free and Tk-free: every call blocks on the files — the window calls it on a worker.
 """
+import hashlib
 import itertools
+import json
 import os
 import secrets
 import threading
@@ -190,6 +192,16 @@ def can_undo(language):
 def _read_known(language, known=None):
     """KnownWord.json's (data, words): from the caller's `anki_sync.KnownFile` when given (its one parse), else read."""
     return known.read() if known is not None else anki_sync._read_known_file(language)
+
+
+def marks_digest(path):
+    """A digest of what was marked by hand in the KnownWord.json at `path`: the words marked Known here and those Still
+    learning, no other source's ("none": a file that isn't there). `token_index.RUN_HAND_META`'s. Raises for one that
+    can't be read."""
+    _data, words = anki_sync._read_known_file(None, path)
+    held = sorted({(_norm(e.get("dictForm")), "known" if _ours(e) else "learning") for e in words or ()
+                   if _ours(e) or _turned(e)})
+    return hashlib.sha256(json.dumps(held).encode("ascii")).hexdigest() if held else "none"
 
 
 def marks(language, known=None):

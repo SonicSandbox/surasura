@@ -100,8 +100,11 @@ def _names_switch(root, on):
 
 
 def _moved(root, language):
-    """KnownWord.json moved, as a card Connect writes moves it: the run's known-words read misses."""
+    """KnownWord.json moved, as a card Connect writes moves it: the run's known-words read misses.
+    Its bytes too (a line end after the last): one that only moved holds what the last run read, and owes nothing."""
     path = os.path.join(root, "User Files", language, "KnownWord.json")
+    with open(path, "ab") as f:
+        f.write(b"\n")
     later = time.time() + 5
     os.utime(path, (later, later))
 

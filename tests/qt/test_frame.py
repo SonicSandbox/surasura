@@ -274,6 +274,41 @@ def test_an_out_of_date_list_is_a_calm_soon_while_it_generates_by_itself(world, 
     assert wait_until(lambda: world.controller.called("controller.request"))
 
 
+def test_a_list_says_soon_only_while_a_generate_is_really_on_its_way(world, monkeypatch):
+    """GENERATE-OWES: with D29 on the button said *soon* for every out of date list, and nothing came for a changed
+    setting, a run stopped by hand or words Anki brought in while their own switch is off. Now it asks what is coming,
+    at a state and at the poll, and paints only on a change."""
+    from types import SimpleNamespace
+    world.win._poll.stop()
+    coming, words = [True], SimpleNamespace(pending=False)
+    monkeypatch.setattr(world.services, "replan", SimpleNamespace(generate_coming=lambda: coming[0],
+                                                                  list_owed=lambda: None), raising=False)
+    monkeypatch.setattr(world.services.automation, "generate", words, raising=False)
+    level, generate = world.d.level, world.d.generate
+    world.win._d29_read((world.win._d29_asked, True))
+    world.controller.push(state=G.STALE)
+    look = lambda: (generate.button.text(), generate.button.property("look"), level.mark)  # noqa: E731
+    soon, press = (strings.GENERATE_SOON, "idle", None), (strings.GENERATE, "stale", "stale")
+    assert wait_until(lambda: look() == soon)
+    coming[0] = False                                       # the last look found nothing it may run
+    world.win._poll_status()
+    assert look() == press
+    painted = generate.paints, world.d.paints.get(level, 0)
+    for _ in range(3):
+        world.win._poll_status()
+    assert (generate.paints, world.d.paints.get(level, 0)) == painted, "a poll that finds the same paints nothing"
+    words.pending = world.win.language                      # Anki's words, their switch on: their own Generate waits
+    world.win._poll_status()
+    assert look() == soon
+    words.pending = "zh" if world.win.language == "ja" else "ja"
+    world.win._poll_status()
+    assert look() == press, "the other language's words bring nothing here"
+    coming[0] = True
+    world.win._d29_read((world.win._d29_asked, False))
+    world.win._poll_status()
+    assert look() == press, "the automation off promises nothing"
+
+
 # --- laptop fixes: the journey opens only when asked (*Journey ↗* beside the level ▾) -------------------------------- #
 def _journey_on_disk():
     import os

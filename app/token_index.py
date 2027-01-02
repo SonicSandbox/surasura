@@ -4038,6 +4038,166 @@ def known_signature(known_path, script="asis"):
     return json.dumps(sig)
 
 
+# --------------------------------------------------------------------------- #
+# A ✓ taken back owes no Generate (GENERATE-OWES): what the last run read of the known words and the Ignore list
+# --------------------------------------------------------------------------- #
+# The run signature signs both files by their time and size, so a ✓ and its Undo, which leave the very same bytes, asked
+# for a whole Generate. Beside its signature a finished run therefore keeps what it signed each file as and a digest of
+# what the file held (this meta row: [[the known words' signature, digest], [the Ignore list's [mtime, size], digest]]);
+# a file that moved and holds the same again signs as it did (`as_the_run_read`). Only ever for a *nothing moved*: no
+# row, a file that moves while it is read or can't be read is signed by its time and size, a Generate as before. (The
+# known words by the file's bytes, the Ignore list by the words its lines name, in their order.) The row
+# is true only while whatever lasts was made from those words: a run lets it go before it writes anything and keeps it
+# once it is done, and only if neither file moved meanwhile (`RunLists`); a re-order of Anki made from other words drops
+# it too (`forget_run_lists`), since only the Generate after it puts the cards back.
+RUN_LISTS_META = "last_run_lists"
+# ... and apart from it a digest of the learner's own marks that run read among the known words
+# (`word_marks.marks_digest`): what the window's start asks, so that a ✓ made just before a close is made up for and the
+# words a sync brought wait for their own switch (`marked_since`). Always what the run read, whatever moved since.
+RUN_HAND_META = "last_run_hand"
+_NO_WORDS = "none"      # the digest of a file that isn't there, or names no word (a first ✓ or ⊘ taken back leaves one)
+
+
+def lists_stat(known_file, ignore_file, script="asis"):
+    """[the known words' `known_signature`, the Ignore list's [mtime, size] (None: no file)], as the run signature
+    signs them. Stat only."""
+    try:
+        st = os.stat(ignore_file)
+        ignore = [st.st_mtime, st.st_size]
+    except OSError:
+        ignore = None
+    return [known_signature(known_file, script), ignore]
+
+
+def _lists_read(known_file, ignore_file, script):
+    """(`lists_stat`, [the known words' digest, the Ignore list's]) of the files as they stand — None when one moved
+    while they were read, or can't be read."""
+    def held(path):
+        try:
+            with open(path, "rb") as f:
+                return f.read()
+        except FileNotFoundError:
+            return None
+
+    def digest(raw):
+        return hashlib.sha256(raw).hexdigest() if raw else _NO_WORDS
+
+    def no_entry(raw):
+        try:
+            data = json.loads(raw.decode("utf-8-sig"))
+        except ValueError:
+            return False
+        return (data.get("words") if isinstance(data, dict) else data) == []
+
+    def entries(raw):       # the list's words as a run reads its lines: a ⊘ taken back may leave a line end after the last
+        try:
+            lines = [line.strip() for line in raw.decode("utf-8-sig").splitlines()]
+        except ValueError:
+            return raw
+        return "\n".join(line for line in lines if line and not line.startswith("#")).encode("utf-8")
+    stats = lists_stat(known_file, ignore_file, script)
+    try:
+        known, kana, ignore = held(known_file), held(kana_sentences_path(known_file)), held(ignore_file)
+    except OSError:
+        return None
+    if lists_stat(known_file, ignore_file, script) != stats:
+        return None
+    if known is not None and len(known) < 1000 and no_entry(known):
+        known = None
+    return stats, [_digest([script, digest(known), kana and digest(kana)]), digest(ignore and entries(ignore))]
+
+
+def as_the_run_read(language, known_file, ignore_file, script, stats, store=None):
+    """`stats` (`lists_stat`, as the caller read them) as the run signature signs them: a file that moved since the
+    last run and holds what that run read is signed as it was then, every other one by its time and size. `store`: the
+    run's own open token store (ONE-READ), else a reader of its own."""
+    try:
+        kept = json.loads((read_meta_text(language, RUN_LISTS_META) if store is None else
+                           store.get_meta(RUN_LISTS_META)) or "null")
+        if not kept or [was for was, _digest_then in kept] == stats:
+            return stats
+        now = _lists_read(known_file, ignore_file, script)
+        if now is None or now[0] != stats:
+            return stats
+        return [was if then == digest else stat for (was, then), stat, digest in zip(kept, stats, now[1])]
+    except Exception:
+        return stats
+
+
+def reads_as_the_run(language, known_file, ignore_file, script, stats):
+    """Whether the two files as they stand (`stats`) hold what the last run kept (`RUN_LISTS_META`); False with no
+    row."""
+    try:
+        kept = json.loads(read_meta_text(language, RUN_LISTS_META) or "null")
+        return bool(kept) and [was for was, _digest_then in kept] == \
+            as_the_run_read(language, known_file, ignore_file, script, stats)
+    except Exception:
+        return False
+
+
+def marked_since(language):
+    """Whether a mark of the learner's among the known words came, or went, since the last run read them (MARK-AT-CLOSE;
+    the Ignore list is the run signature's "lists"). True when it can't be told."""
+    try:
+        kept = read_meta_text(language, RUN_HAND_META)
+        from app import anki_sync
+        from app.services import word_marks
+        return not kept or kept != word_marks.marks_digest(anki_sync._known_path(language))
+    except Exception:
+        return True
+
+
+class RunLists:
+    """One run's hold of `RUN_LISTS_META` (§ above), made before the run is signed. `let_go()`: before it writes
+    anything; `keep(signed)`: once all it writes is written, with what it signed (the signature's own two)."""
+
+    def __init__(self, store, known_file, ignore_file, script):
+        self._store, self._files = store, (known_file, ignore_file, script)
+        self.stats = lists_stat(*self._files)
+        self._read = None
+        self._hand = ""
+
+    def let_go(self):
+        if self._store is None or self._read is not None:
+            return
+        try:
+            kept, hand = json.loads(self._store.get_meta(RUN_LISTS_META) or "null"), self._store.get_meta(RUN_HAND_META)
+            self._store.set_meta(RUN_LISTS_META, "")
+            self._store.set_meta(RUN_HAND_META, "")
+            self._read = _lists_read(*self._files)
+            if self._read is not None and kept and hand and kept[0][1] == self._read[1][0]:
+                self._hand = hand               # (the very known words the last run read: not parsed for it again)
+            elif self._read is not None:
+                from app.services import word_marks
+                self._hand = word_marks.marks_digest(self._files[0])
+        except Exception as e:                  # (a store that can't be written can't be stamped either)
+            print(f"Warning: what this run reads of your words couldn't be kept ({e}).")
+
+    def keep(self, signed):
+        if self._read is None or self._read[0] != self.stats:
+            return                              # (moved since it was signed: that change owes its Generate, undone or not)
+        try:
+            self._store.set_meta(RUN_HAND_META, self._hand)
+            if lists_stat(*self._files) != self.stats:
+                return
+            self._store.set_meta(RUN_LISTS_META, json.dumps(list(zip(signed, self._read[1]))))
+        except Exception as e:
+            print(f"Warning: what this run read of your words couldn't be kept ({e}).")
+
+
+def forget_run_lists(language):
+    """Something that lasts was made from other known words than the last run's (a re-order of Anki): their Undo owes
+    a Generate again."""
+    if not read_meta_text(language, RUN_LISTS_META):
+        return                                  # nothing kept (a re-order after the first): the store stays closed
+    store = open_store(language)
+    try:
+        if store.get_meta(RUN_LISTS_META):
+            store.set_meta(RUN_LISTS_META, "")
+    finally:
+        store.close()
+
+
 # A studied Japanese card written in kana alone counts for the word its own sentence shows it to be (KANA-KNOWN; the
 # rule: `anki_match.card_word_in_sentence`, Junban's and the ✓ chip's). The known-words sync keeps each such card's
 # word and raw sentence here, beside KnownWord.json — {"version": 1, "notes": {note id: [word, sentence]}} — so

@@ -4574,6 +4574,17 @@ def read_known_words(store, known_file, known_sig, tokenizer, keep=True, missed=
     return known
 
 
+def _known_again(store, language, known_file, known_sig, script, args, settings):
+    """GENERATE-OWES: the known words' file moved and holds what the last run read (a ✓ and its Undo), so a run that
+    only draws comes after it: its words read and kept under the file's new time, as a Generate would have, unless the
+    indexer has already — else the page is drawn without them (`journey_render._known_terms`)."""
+    if store is None or store.get_cached_known(known_sig, store.known_suffix(settings)) is not None:
+        return
+    names.use_library_tables(store.names_tables(), pin=True, **({"language": "zh"} if language == "zh" else {}))
+    read_known_words(store, known_file, known_sig, ChineseTokenizer(reinforce_segmentation=args.reinforce, script=script)
+                     if language == "zh" else JapaneseTokenizer(), settings=settings)
+
+
 def _figure_missing(store, known_file):
     """Has the token store no figure record (`Store.cached_figure`) for KnownWord.json as it is now? A store from
     before the record, or one another file's read left: the known words are read once more for it. No file: none."""
@@ -7744,9 +7755,10 @@ def settings_signature(settings, language):
     return json.dumps(_without_comments(_sj), sort_keys=True, ensure_ascii=False)
 
 
-def run_signature_parts(language, found_files, args, aside=(), settings=None):
+def run_signature_parts(language, found_files, args, aside=(), settings=None, store=None):
     """What the run signature hashes (`compute_run_signature`), a dict; None when it can't be
-    read. `settings`: the run's one read (`settings_manager.loaded`; None: read here, once). `aside`: the set-aside files (`aside_files`) — "reference", each file's own digest (`plan_rules.file_digest`,
+    read. `settings`: the run's one read (`settings_manager.loaded`; None: read here, once). `store`: its open token
+    store (`token_index.as_the_run_read`). `aside`: the set-aside files (`aside_files`) — "reference", each file's own digest (`plan_rules.file_digest`,
     as "files" are told apart), sorted: a watched mark, its Undo, *Keep studying watched episodes* flipped or a
     set-aside file edited moves it, so Generate runs (never skips) (W-1); the fast re-plan re-plans at once a counted
     file set aside — a watched mark, a finish (Haya-W, Haya-FN: `plan_engine._only_joined`) — and asks for a Generate
@@ -7813,11 +7825,16 @@ def run_signature_parts(language, found_files, args, aside=(), settings=None):
         except Exception:
             pass
 
+        # GENERATE-OWES: the known words and the Ignore list signed as the last run signed them when they hold what it
+        # read (a ✓ and its Undo); a file that moved and doesn't, by its time and size.
+        known_sig, ignore_sig = _token_index.as_the_run_read(language, known_file, ignore_list_file, script,
+                                                             [known_sig, _fsig(ignore_list_file)], store)
+
         from app import __version__ as _app_version
         _sig_parts = {
             "files": [[fp, _fsig(fp), _l, _w, _st] for (fp, _l, _w, _st) in found_files],
             "known": known_sig,
-            "lists": [_fsig(p) for p in (ignore_list_file, black_list_file, graduated_list_file)]
+            "lists": [ignore_sig] + [_fsig(p) for p in (black_list_file, graduated_list_file)]
                      + ([_fsig(selecting_list)] if selecting_list else []),
             "freq": sorted([_fsig(p) for p in available_freq_lists.values()]),
             "settings": _settings_for_sig,
@@ -8753,7 +8770,6 @@ def main():
     # skip needs none of those, and on a big library that content-loading is the bulk of a skip's
     # wasted time. (They're loaded further down, only once we know a real run is happening.)
     _marks_read_ns = time.time_ns()     # FIRST-START: a mark after this is newer than this run's list (MARKS_READ_META)
-    _known_sig = _token_index.known_signature(known_file, script)   # stat only (no tokenizer, no 3MB read)
     print(f"Scanning for {language} frequency lists in {user_files_dir}...")
     available_freq_lists = discover_yomitan_frequency_lists(user_files_dir, language)   # paths only
     if not available_freq_lists:
@@ -8822,8 +8838,12 @@ def main():
     # Its parts are kept: the plan file (below) carries the same signature without the order, from this very read.
     # COVERAGE-SENT: a learner already on Coverage % by words is moved over by this run (its args say so: signed apart)
     args.coverage_move = coverage_move(_settings, language, RESULTS_DIR, args)
+    _run_lists = _token_index.RunLists(_store, known_file, os.path.join(user_files_dir, "IgnoreList.txt"), script)
+    _known_sig = _run_lists.stats[0]    # (stat only, as the run is signed: a ✓ taken back while the library was read
+    #                                      would sign as the last run and read the ✓'s own words)
     _sig_parts = run_signature_parts(language, found_files, args, aside_files(language, _library["schedule"]),
-                                     settings=_settings)
+                                     settings=_settings, store=_store)
+    _signed_lists = (_sig_parts["known"], _sig_parts["lists"][0]) if _sig_parts is not None else (None, None)
     _run_sig = signature_digest(_sig_parts, chunked=False)
     _auto_pick = {}                      # Q4-3: the band Automatic picks below, remembered before the stamp
 
@@ -8865,6 +8885,9 @@ def main():
                 else:
                     print("Re-rendering report from existing results (presentation changed)...")
                     _rendering = time.time()
+                    if _signed_lists[0] != _known_sig:
+                        _known_again(_store, language, known_file, _known_sig, script, args, _settings)
+                    _run_lists.let_go()      # (the page reads the known words: a ✓ meanwhile owes its Generate, undone too)
                     _drawn = static_html_generator.generate_static_html(
                         app_mode=args.app_mode, open_browser=not args.no_open, language=language,
                         plan=_journey_plan(args, read_run_stamp(RESULTS_DIR)),     # the plan checked just above
@@ -8876,6 +8899,7 @@ def main():
                                                                          _settings))
                     except Exception:
                         pass
+                    _run_lists.keep(_signed_lists)
             except Exception as e:
                 print(f"Error: Could not generate static HTML: {e}")
                 _report_failed = True
@@ -8897,19 +8921,24 @@ def main():
     # Generate's plan — its re-pick is the Generate's pick — with no file read (else a Generate, below).
     if ((getattr(args, "from_plan", False) or _drawn_another_day(RESULTS_DIR, _run_sig, language, _settings))
             and _store is not None and _run_sig and _analysis_outputs_present):
+        _run_lists.let_go()
         try:
+            if _signed_lists[0] != _known_sig:
+                _known_again(_store, language, known_file, _known_sig, script, args, _settings)
             _redrawn = _redraw_from_plan(language, data_dir, found_files, _sig_parts, _run_sig, _library, _store, args,
                                          _settings)
         except Exception as e:
             print(f"Warning: the journey couldn't be redrawn from the plan ({e}); generating instead.")
             _redrawn = None
         if _redrawn is not None:
+            _run_lists.keep(_signed_lists)
             _store.close()
             return _redrawn
 
     # A real run is about to replace results/. Drop the stamp first, so a run that dies part-way
     # leaves outputs that no skip will ever mistake for a finished run. Re-stamped at the end.
     os.makedirs(RESULTS_DIR, exist_ok=True)     # made here as it is written (the import makes it only where it may)
+    _run_lists.let_go()
     _set_run_stamp(RESULTS_DIR, None)
     _forget_redraw(RESULTS_DIR)
     _PROGRESS["ran"] = True
@@ -11238,6 +11267,7 @@ def main():
                 _store.set_meta("last_render_sig", signed_render(args, _drawn, not _report_failed, _made, _settings))
         except Exception:
             pass
+        _run_lists.keep(_signed_lists)
         _store.close()
 
     if "--visualize" not in sys.argv and "--static" not in sys.argv:

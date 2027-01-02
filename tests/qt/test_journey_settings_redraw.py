@@ -51,7 +51,8 @@ def test_a_report_setting_written_tells_the_journey_keeper_once_and_nothing_else
     try:
         heard = []
         monkeypatch.setattr(w.services, "replan", SimpleNamespace(report_changed=lambda: heard.append(1),
-                                                                  level_changed=lambda: None))
+                                                                  level_changed=lambda: None,
+                                                                  settings_changed=lambda: None))
         w.win._settings_written(keys)
         assert len(heard) == told
     finally:

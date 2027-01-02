@@ -36,7 +36,11 @@ def after(name, change):
     out[name] = figures.fits(lang)
 settings_manager.save_keys({"app_theme": "dark", "text_size": "large"})
 out["a look"] = figures.fits(lang)
-after("known", lambda: later(os.path.join(uf, "KnownWord.json")))
+after("known, moved alone", lambda: later(os.path.join(uf, "KnownWord.json")))
+def byte(name):
+    with open(os.path.join(uf, name), "ab") as f:
+        f.write(b"\\n")
+after("known", lambda: byte("KnownWord.json"))
 after("ignore", lambda: grow("IgnoreList.txt"))
 after("graduated", lambda: grow("GraduatedList.txt"))
 after("length", lambda: settings_manager.save_keys({"exclude_single": False, "logic": dict(
@@ -79,6 +83,7 @@ def test_the_workers_key_is_the_one_the_window_works_out_and_every_condition_mov
     assert [a["key"] for a in ask[:3]] == [keys[0], keys[1], keys[1]] and ask[2]["cached"] is True
     assert ask[3]["key"] is None                                    # a place of its choosing: not New arrivals' figure
     assert fits["start"] == fits["again"] == fits["a look"]         # a theme, a text size: no figure dropped
+    assert fits["known, moved alone"] == fits["a look"]             # ... nor the very words the last run read
     chain = [fits[k] for k in ("a look", "known", "ignore", "graduated", "length", "an update", "plan")]
     assert None not in chain and len(set(chain)) == len(chain), "each change moves the key, alone"
     assert fits["no plan"] is None

@@ -162,7 +162,7 @@ def test_mine_now_stays_owed_while_the_asks_cant_be_read(lang, entry, monkeypatc
         if meanwhile == "undone":
             s.ask_mining([item], asked=False)
         elif meanwhile == "mined":
-            s.receipt(item, "2099-01-01T00:00:00Z")     # (after the press)
+            s.receipt(item, owed[item][3])          # (a receipt at the press answers it)
     got = _look(lang)
     assert got["asked"] == ([item] if meanwhile == "it stands" else [])
     assert sorted(_jobs(lang, item)) == ([(ASKED, "queued")] if meanwhile == "it stands" else []) + [(LEVEL, "done")]
@@ -183,15 +183,53 @@ def test_a_gaps_card_names_it_and_make_their_cards_mines_it(lang, entry):
     assert sorted(_jobs(lang, item)) == [(LEVEL, "done"), (MINE, "queued")]
 
 
-def test_a_shows_earlier_part_comes_after_its_moved_word(lang, entry):
+def test_a_press_outlasts_an_entry_into_the_top_taken_back(lang, entry):
+    # why: one mining is owed an episode; the line's own, noted over the press, would go when the episode leaves the top
+    item, _above = entry
+    job = _move_word(lang, item)
+    with c.store(lang) as s:
+        s.ask_mining([item])
+        others = [i for i in library.ahead(s) if i != item][:2]
+    _look(lang)
+    _enter(lang, item)
+    _look(lang)
+    _enter(lang, *others)
+    _look(lang)
+    _end(job)
+    _look(lang)
+    assert sorted(_jobs(lang, item)) == [(ASKED, "queued"), (LEVEL, "done")]
+
+
+@pytest.mark.parametrize("tier", ["now", "goal"])
+def test_a_shows_earlier_part_comes_after_its_moved_word_while_in_current(lang, entry, tier):
     item, _above = entry
     job = _move_word(lang, item)
     with c.store(lang) as s, Ledger() as ledger:
         with ledger.transaction():
             assert ledger.queue(lang, item, "user", None, store_id=library.store_id(s), kind=SHOW) is None
+        if tier != "now":
+            s.move([item], tier)
     _end(job)
     _look(lang)
-    assert sorted(_jobs(lang, item)) == [(LEVEL, "done"), (SHOW, "queued")], "in Current: kept below the top as any part"
+    part = [(SHOW, "queued")] if tier == "now" else []          # in Current: kept below the top as any part
+    assert sorted(_jobs(lang, item)) == [(LEVEL, "done")] + part
+
+
+def test_one_queued_by_another_way_meanwhile_is_owed_no_more(lang, entry):
+    # why: still owed, it would come back by itself after you took that mining out of the line
+    item, _above = entry
+    job = _move_word(lang, item)
+    _enter(lang, item)
+    _look(lang)
+    _end(job)
+    with Ledger() as ledger, ledger.transaction():
+        own = ledger.queue(lang, item, "user", None, store_id=_store_id(lang))
+    _look(lang)
+    with Ledger() as ledger:
+        assert ledger.owed(lang) == {}
+        ledger.set_state(own, "dropped")
+    _look(lang)
+    assert sorted(_jobs(lang, item)) == [(LEVEL, "done"), (MINE, "dropped")]
 
 
 def test_in_one_run_the_word_then_the_episode_each_word_one_card(lang, entry, tmp_path):

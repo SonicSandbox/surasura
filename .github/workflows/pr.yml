@@ -1,5 +1,5 @@
 # Every pull request's tests: the core suite on Windows, once per push (opened, a new push, reopened, ready for review),
-# never on a label or an edit, as eight shards side by side (`run_tests.py --shard I/N`, packed by GitHub's own times,
+# never on a label or an edit, as nine shards side by side (`run_tests.py --shard I/N`, packed by GitHub's own times,
 # the tracked tests/github_times.json, which `run_tests.py --save-github-times` writes from the last green runs' logs)
 # and the public module suites beside them;
 # the one `tests` job passes only if every shard and the module suites passed, and it is the check the branch requires
@@ -57,13 +57,13 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}     # a failed check of the files runs them
     name: core ${{ matrix.shard }}/${{ strategy.job-total }}
     runs-on: windows-latest
-    timeout-minutes: 45     # a backstop: a shard takes about an eighth of the suite's time (~24 of ~190 min)
+    timeout-minutes: 45     # a backstop: a shard takes about a ninth of the suite's time (~24 of ~210 min)
     strategy:
       fail-fast: false      # every shard runs to the end: one red shard still shows the others' results
-      # Eight: a Free account runs 20 jobs at once, so two pull requests' runs (8 shards + the module suites each) fit
+      # Nine: a Free account runs 20 jobs at once, so two pull requests' runs (9 shards + the module suites each) fit
       # side by side; a third waits for runners, as it would with fewer, longer shards.
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

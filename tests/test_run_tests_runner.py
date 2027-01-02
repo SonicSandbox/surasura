@@ -784,7 +784,7 @@ def test_this_checkout_splits_into_pr_ymls_shards_holding_every_test_file():
     root = os.path.dirname(os.path.abspath(run_tests.__file__))
     files = run_tests._core_files(root)
     count = _pr_shard_count(root)
-    assert count == 8
+    assert count == 9
     shards = [run_tests._shard_of(root, f"{i}/{count}") for i in range(1, count + 1)]
     assert sorted(sum(shards, [])) == files and all(shards)
     stray = [os.path.join(d, n) for d, _, names in os.walk(os.path.join(root, "tests"))

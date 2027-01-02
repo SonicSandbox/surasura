@@ -28,8 +28,9 @@ def _picker(monkeypatch, lines, crowded=()):
     # (`crowded`: the episodes whose line holds another new word)
     asked = []
 
-    def choose(lang, keys, reach=None, **_):
+    def choose(lang, keys, reach=None, clean=False, **_):
         asked.append((lang, keys))
+        assert clean, "only an i+1 line is asked for: one more line of the word is looked at, never none"
         assert library_store._span() is not None, "every episode asked for its video in one open of the store"
         return {k: [SimpleNamespace(item_id=i, text="…", others=int(i in crowded))
                     for i in lines.get(k, ()) if reach(i)][:1] for k in keys}

@@ -26,6 +26,7 @@
 | :-- | :-- |
 | **Current** | Your order: **Up Next** on top, then the Soon line, and **Goal** (someday, in no order) at its foot |
 | **Finished** | What you've finished: a record, and still a source of sentences. **Put back** returns it |
+| **Stats** | How far you've come: words you know, titles, hours, cards, practice and your next milestone; for Japanese, each JLPT level too. Press a tile to open it |
 | **Needs you** | One card for each thing that waits on your decision, each with *Not now* · *Stop asking* in its ⋯ |
 | **Settings** | Every setting on one page; each row's **?** says what it does |
 
@@ -51,6 +52,18 @@
 - **Journey ↗** opens it: each episode's new words, in the order you'll meet them, each with a sentence from your
   library.
 - **Level ▾** changes how rare a word can be and still make your list.
+- **Click a sentence** to put it on the word's card. **Add now** makes that card first; for a word with a card, **⇄**
+  changes its sentence.
+- **Search** (`/`) finds words in your journey, words you know, and sentences. **↩** goes back to where you were.
+
+| Mark | Meaning |
+| :-- | :-- |
+| ★ | On your card |
+| ★ (grey) | On another word's card, so it gives no second one: click another sentence |
+| ☆ | The sentence the card will take |
+| **!** | No card yet: hover it for why |
+| ▶ | Plays the line, a YouTube line too once the downloader's *I understand the risks* is ticked |
+| ▷ | Its video isn't found: press it to show Surasura where it is |
 
 ## 5. Cards
 
@@ -66,10 +79,12 @@
 ![A book opened by chapter: each chapter's % known and new words; 🎧 its audiobook joined to it](assets/images/readme/book-chapters.png)
 
 - An EPUB opens by chapter. 🎧 An audiobook joins its book's title; its transcript is its text.
+- **Manga:** a volume with its `.mokuro` text comes in as a book does. Only page images? *Read its pages* in
+  **Needs you** has Anki Miner read them. It gives words, no cards yet.
 
 ## More
 
-- **Piyo ぴよ** (practise with your own AI): Settings › Connections › *Piyo ぴよ*. Besides stories, chats and
+- **Piyo ぴよ** (practise with your own AI): Settings › Tools › *Practice with your AI*. Besides stories, chats and
   quizzes, ask it to "make me say my words" (kind *produce*): one word you know at a time, a short scene,
   a few easy words banned, and the word comes back later if it didn't come.
   - A story ends with a few questions on it. *recognize*: what a word means in a line of yours. *cloze*: a line of

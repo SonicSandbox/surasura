@@ -108,6 +108,10 @@ def test_settings_and_the_help_cards_say_what_the_window_says():
     cards = next(t for t in idx["topics"] if t["title"] == "In the window")
     making = next(t for t in cards["topics"] if t["title"] == strings.HELP_CARDS["cards"][0])
     assert strings.HELP_ALSO["cards"] in making["text"]
+    stats = next(t for t in cards["topics"] if t["title"] == strings.HELP_CARDS["stats"][0])
+    assert strings.HELP_ALSO["stats"] in stats["text"]
+    # one help for both languages: a line that is Japanese's alone says so
+    assert strings.HELP_JA_ONLY.format(line=strings.HELP_ALSO_JA["stats"]) in stats["text"].splitlines()
 
 
 def test_the_newest_release_notes_only_and_never_their_download_block():

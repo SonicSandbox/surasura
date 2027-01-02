@@ -151,7 +151,8 @@ def test_a_fill_counts_and_tags_only_the_notes_anki_kept(door, notes, ledger, la
     assert [n for n in ALL if door.notes[n]["tags"]] == ALL[:-1]
     assert len(door.media) == (50 if what == "clips" else 0), "no clip left that no card plays"
     assert str(LAST) not in sa.record(ledger, got["id"])["notes"]
-    assert door.asked.count("notesInfo") == 2, "one read for all of them, not one a note"
+    last = len(door.asked) - door.asked[::-1].index("updateNoteFields")
+    assert door.asked[last:].count("notesInfo") == 1, "one read for all of them, not one a note"
 
 
 @LANGS
@@ -485,11 +486,12 @@ def test_a_sound_saved_while_clips_are_stored_is_never_written_over(door, notes,
 
 
 @LANGS
-def test_a_kept_translation_edited_meanwhile_is_never_written_over(door, notes, ledger, lang):
-    """The 51st card's old translation, kept behind the mark for a fresh one, is rewritten by hand while the first 50
-    are written: still marked, but not what was read."""
+def test_a_kept_translation_edited_meanwhile_is_never_written_over(door, notes, ledger, lang, monkeypatch):
+    """The 51st card's old translation, kept behind the mark for a fresh one, is rewritten by hand while the first
+    ones are written: still marked, but not what was read."""
     for n in ALL:
         door.add(n, Sentence=CASES[lang][1], Hint=swap.MARK + "the old line's")
+    monkeypatch.setattr(sa, "CHUNK", 17)                # (the others looked at again with it still hold their old line)
     _saves(door, "updateNoteFields", LAST, Hint=swap.MARK + "mine")
     got = sa.fill(notes, ledger, None, field="Hint", tag="t", texts={n: "the new line's" for n in ALL}, marked=swap.MARK)
     assert got["filled"] == ALL[:-1] and got["skipped"] == {LAST: sa.CHANGED}
@@ -558,10 +560,28 @@ def test_a_review_begun_while_clips_are_stored_still_stops_the_write(door, notes
 
 
 @LANGS
-def test_the_look_before_a_write_costs_one_question_a_chunk(door, notes, ledger, lang, tmp_path):
+def test_a_sound_saved_between_two_writes_is_never_written_over(door, notes, ledger, lang, tmp_path):
+    """Before: the cards were looked at 50 at a time, so the last of them stood unread while the others were written."""
+    clips = _silent_cards(door, lang, tmp_path, ALL[:3])
+    _saves(door, "updateNoteFields", ALL[2], SentenceAudio="[sound:my-own.mp3]")
+    got = sa.fill(notes, ledger, clips)
+    assert got["filled"] == ALL[:2] and got["skipped"] == {ALL[2]: sa.HAS_AUDIO}
+    assert _sound(door, ALL[2]) == "[sound:my-own.mp3]" and sa.TAG not in door.notes[ALL[2]]["tags"]
+    assert sa.undo(notes, ledger, got["id"])["emptied"] == ALL[:2] and _sound(door, ALL[2]) == "[sound:my-own.mp3]"
+
+
+@LANGS
+def test_the_look_before_a_write_costs_one_question_a_sound_and_one_a_chunk_of_texts(door, notes, ledger, lang, tmp_path,
+                                                                                               monkeypatch):
     clips = _silent_cards(door, lang, tmp_path)
     sa.fill(notes, ledger, clips)
+    assert door.asked.count("multi") == 2 and door.asked.count("notesInfo") == 2 + len(ALL) - 2
+    door.asked.clear()
+    monkeypatch.setattr(sa, "CHUNK", 17)                # the 51 in three groups: the first was read just now
+    sa.fill(notes, ledger, None, field="Hint", tag="u", texts={n: "x" for n in ALL})
     assert door.asked.count("multi") == 2 and door.asked.count("notesInfo") == 2
+    for n in ALL:
+        door.notes[n]["fields"]["Hint"] = ""
     door.asked.clear()
     got = sa.replace(notes, ledger, FIRST, {"Hint": "x"}, {"Hint": ""}, tag="t")
     assert got["filled"] == [FIRST] and door.asked == ["guiReviewActive", "guiReviewActive", "notesInfo", "multi",
@@ -630,7 +650,7 @@ def test_an_undo_of_a_swap_owes_ankis_sync_once_and_a_refused_one_none(ledger, l
     _kept_in(tmp_path, monkeypatch)
     anki, _first, row = _swapped(ledger, lang, tmp_path, monkeypatch)
     anki.editor_open.add(900)
-    assert _press(anki, lang, row, monkeypatch) == {"why": sa.NOT_APPLIED} and owed == []
+    assert _press(anki, lang, row, monkeypatch) == {"why": sa.NOT_APPLIED, "again": True} and owed == []
     anki.editor_open.clear()
     anki.notes_[900]["fields"]["SentenceFurigana"]["value"] = BY_HAND[lang]
     assert _press(anki, lang, row, monkeypatch) == {"why": swap.CHANGED} and owed == []

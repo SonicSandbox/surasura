@@ -48,6 +48,7 @@ INITIAL_NAMES = {
     "sentence_list": "Anki_Sentence_List",
 }
 _NO_ANALYSIS = "You need to run an analysis first to generate data."
+NO_WORDS = "Nothing to export: there are no words on your list right now."     # PROVISIONAL: a list of its header alone
 EMPTY = {
     "frequency_list": _NO_ANALYSIS,
     "reading_words": ("Generate your Vocab Journey first — the reading-words list is built "
@@ -112,8 +113,13 @@ def source(export):
 
 def ready(export):
     """None when `export` has something to export, else its "no data" Outcome (2.4's check before any dialog): a list
-    of its header alone — a Generate that found no word to learn — holds nothing to export, whichever export asks."""
-    return None if csv_has_data_rows(source(export)) else Outcome("no data", None, 0, EMPTY[export])
+    of its header alone — a Generate that found no word to learn — holds nothing to export, whichever export asks, and
+    says so (`NO_WORDS`; the reading words' own message covers both)."""
+    path = source(export)
+    if csv_has_data_rows(path):
+        return None
+    said = NO_WORDS if EMPTY[export] is _NO_ANALYSIS and os.path.isfile(path) else EMPTY[export]
+    return Outcome("no data", None, 0, said)
 
 
 def save_as(fmt, initial_name=INITIAL_NAMES["frequency_list"]):

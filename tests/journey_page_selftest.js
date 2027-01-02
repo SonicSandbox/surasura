@@ -1348,9 +1348,9 @@
         ok("…⇄ dims, its hover why: the card has this sentence", $('#stage [data-act="pick"]').classList.contains("dim") && /has this sentence/.test($('#stage [data-act="pick"]').dataset.tip), $('#stage [data-act="pick"]').dataset.tip);
         ok("…only the word's lines redrawn (the rest of the word pane is the same nodes)", !lines0.isConnected && rest0.every((el) => el && el.isConnected));
         ok("made: the line is its card's (On your card), no ask tag", !tag(0) && /On your card/.test(oc(0)) && ks.slice(1).every((_, p) => !/On your card/.test(oc(p + 1))), JSON.stringify(ks.map((_, p) => oc(p))));
-        rec = [{ state: "waits", why: "No card yet: your library says it in one sentence only, the one on its card." }];
+        rec = [{ state: "waits", why: "Your library says it in one sentence only, the one on its card." }];
         await J.readSwaps(); await settle();
-        ok("can't be made: No card yet, with Needs you's reason as its hover", tag(0) && tag(0)[0] === "No card yet" && tag(0)[1] === "No card yet\nYour library says it in one sentence only, the one on its card." && /\bwaits\b/.test(tag(0)[2]) && bare(0), JSON.stringify(tag(0)));
+        ok("can't be made, and the reason says it has a card: that reason alone, its name and its hover", tag(0) && tag(0)[0] === rec[0].why && tag(0)[1] === rec[0].why && /\bwaits\b/.test(tag(0)[2]) && bare(0), JSON.stringify(tag(0)));
         if (tag(0)) LOOKS.nocard = lookOf($('#stage .ln[data-li="0"] .lm .ak'));
         ok("…drawn as ! in a ring, never words", drawn("nocard", $('#stage .ln[data-li="0"] .lm .ak')));
         rec = [];

@@ -47,6 +47,8 @@ def cards_group():
             lines.append(f"For example: {example}")
         if strings.HELP_ALSO.get(card.id):
             lines.append(strings.HELP_ALSO[card.id])
+        if strings.HELP_ALSO_JA.get(card.id):
+            lines.append(strings.HELP_JA_ONLY.format(line=strings.HELP_ALSO_JA[card.id]))
         topics.append({"title": title, "text": "\n".join(lines)})
     return {"title": "In the window", "text": "The help cards: the ? beside each part of the window opens its card.",
             "topics": topics}

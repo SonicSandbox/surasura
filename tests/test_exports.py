@@ -147,8 +147,9 @@ def test_the_yomitan_dictionary_is_named_for_the_language_asked(generated, tmp_p
 
 
 def test_nothing_to_export_yet_says_generate_first_in_2_4s_words(tmp_path):
-    """No list (never Generated), or a header-only one (a Generate that found no word to learn): "no data", 2.4's
-    message, nothing written — the sentence list too, before its question and its save dialog."""
+    """No list (never Generated): "no data", 2.4's message; a header-only one (a Generate that found no word to learn,
+    each one known): "no data" too, and never *run an analysis first*, which the learner has done. Nothing written —
+    the sentence list too, before its question and its save dialog."""
     results = tmp_path / "results"
     results.mkdir()
     dest = tmp_path / "out.json"
@@ -162,8 +163,8 @@ def test_nothing_to_export_yet_says_generate_first_in_2_4s_words(tmp_path):
         (results / "priority_learning_list.csv").write_text("Word,Orth,Reading,Score\n\n", encoding="utf-8-sig")
         reading = exports.reading_words("ja", "yomitan", str(dest))
         assert reading.kind == "no data" and "no read-only words were found" in reading.message
-        assert exports.frequency_list("ja", "txt", str(dest)).kind == "no data"
-        assert exports.sentence_list("ja", str(dest)).kind == "no data"
+        for outcome in (exports.frequency_list("ja", "txt", str(dest)), exports.sentence_list("ja", str(dest))):
+            assert outcome == exports.Outcome("no data", None, 0, exports.NO_WORDS) and "analysis" not in outcome.message
     assert not dest.exists()
 
 

@@ -133,7 +133,8 @@ ITEM_MENU = {
     "audiobook": ("Its audiobook…", "Pick the audiobook that reads this book aloud: its cards get their sentences in "
                                     "the narrator's voice"),
     "folder": ("Open its folder", "Open the folder its files are in"),
-    "remove": ("Remove…", "Take it out of your library: its files go to the trash for 30 days (asks first)"),
+    "remove": ("Remove…", "Take it out of your library: its files go to the trash for 30 days\n"
+                          "• Undo puts them back"),
     # a7 (DIAGNOSIS 11): every file not watched yet, marked at once ({n}: how many)
     "watched-all": ("Mark all watched", "Mark every file of it watched: {n} not watched yet\n"
                                         "• One Undo takes them all back"),
@@ -146,8 +147,8 @@ ITEM_MENU = {
                                "• Undo gives its old name back"),
     "ungroup": ("Ungroup", "Put each show back in a row of its own, where it is: nothing is lost\n"
                            "• Undo groups them again"),
-    "same-show": ("Same show as…", "Make this part of another show: it and its new episodes go into that show "
-                                   "(asks first)"),
+    "same-show": ("Same show as…", "Make this part of another show: it and its new episodes go into that show\n"
+                                   "• Undo takes it back"),
     # Kura-HJ (Sonic 2026-11-19): a row that looks like a show already there ({title}: that show) — one press, Undo
     "join-show": ("Join {title}", "Make this part of {title}: it and its new episodes go into that show\n"
                                   "• Undo takes it back"),
@@ -338,6 +339,7 @@ TOAST_WHY_NAME = "Why did this happen?"
 # --- W3.5: the dashboard's duties (the header's Generate and journey, the bar's marks, the update) ------------------ #
 GENERATE = "Generate"
 GENERATE_CURRENT = "Generate ✓"
+GENERATE_SAME = "Generate ✓ · nothing changed"      # SAYS-SO (PROVISIONAL): your own press, and there was nothing to do
 GENERATE_QUEUED = "Generate · waiting"
 GENERATE_RUNNING = "Generating… {pct} %"
 GENERATE_RUNNING_NO_PCT = "Generating…"
@@ -1062,7 +1064,7 @@ TRAY_MENU = {
     "goal": ("Goal", "Goal: someday, in no order"),
     "finished": ("Finished", "Record it as finished: you've watched it already"),
     "folder": ("Open its folder", "Show its files in Explorer"),
-    "remove": ("Remove…", "Send its files to the trash (kept 30 days; Undo puts them back). Asks first"),
+    "remove": ("Remove…", "Send its files to the trash (kept 30 days)\n• Undo puts them back"),
 }
 # Kura-AB5 (Sonic's yes, 11-20 report; PROVISIONAL words): a new version of a book here (the same folder and title)
 #   Kura-AB6 (Sonic 2026-11-20: keep the Finished parts and their dates, replace only the unread; PROVISIONAL words):
@@ -1134,7 +1136,7 @@ GOAL_MENU_ITEMS = {
                                  "it in episode order"),
     "finished": ("Move to Finished", "Move all of it to Finished: you're done with it"),
     "folder": ("Open its folder", "Show its files in File Explorer"),
-    "remove": ("Remove…", "Send its {n} files to the trash (kept 30 days). You're asked first"),
+    "remove": ("Remove…", "Send its {n} files to the trash (kept 30 days)\n• Undo puts them back"),
 }
 GOAL_UP = "{title} {first} moved up from Goal · #{n} · the rest stays in Goal"
 GOAL_UP_ALL = "{title} moved up from Goal · #{n}"
@@ -2676,6 +2678,8 @@ HELP_CARDS = {
               "Answer a card → it goes, and Surasura carries on"),
     "finished": ("Finished", "What you've worked through. Its sentences stay as examples.",
                  "Drop a show on Finished: its words leave; you choose its cards."),
+    "stats": ("Stats", "How far you've come: words, titles, hours, cards and practice.",
+              "Press a tile → its details · ‹ → every tile again"),
     "stones": ("Stones and Done", "A stone is one episode. Press it once you've watched it.",
                "Press a stone → ✓, its words leave your list · the last one → the show moves to Finished, its cards "
                "stay"),
@@ -2706,6 +2710,7 @@ HELP_ALSO = {
     "current": "Its cards wait while Anki is closed",
     "cards": "Stops when: Anki closed · Surasura closed · day's limit · Stop · row below line.",
     "finished": "Finishing never marks a word known",
+    "stats": "Each language has its own stats",
     "moving": "Undo: the toast's Undo, or Ctrl+Z",
     "arrivals": "A show's next episode joins it by itself",
     "groups": "Same title? asks once when two titles may be one show",
@@ -2717,6 +2722,10 @@ HELP_ALSO = {
     # HOURS-REAL (PROVISIONAL words): the readout's "about every N hours"
     "level": "Every N hours: your shows and videos at their own length, books at your reading speed",
 }
+# DOCS-29 (PROVISIONAL): a card's extra line for a Japanese library, in place of its `HELP_ALSO` one (Stats' JLPT tile is
+# Japanese's alone); Piyo's help, one for both languages, says whose it is
+HELP_ALSO_JA = {"stats": "JLPT: how much of each level you know, and what's coming up in your library"}
+HELP_JA_ONLY = "Japanese only: {line}"
 # Kantan-B2 (AUDIT A3, finding 3; PROVISIONAL): with cards off, the two card cards say so and never promise cards; their
 # *Open its settings* goes to the switch (`help_cards.live`)
 HELP_CARDS_OFF = {"current": "What you're watching or reading now, in order.",

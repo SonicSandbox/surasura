@@ -436,7 +436,7 @@ class HelpCard(motion.Overlay):
         self.after.setText(after)
         self.after.setVisible(bool(after) and show_after)
         also = (strings.HELP_CARDS_OFF_ALSO if not switch else strings.HELP_CARDS_AUTO_OFF_ALSO) if off else \
-            strings.HELP_ALSO.get(card_id, "")
+            _also(card_id, getattr(self.host, "language", None))
         self.also.setText(also)
         self.also.setVisible(bool(also))
         self._list(self._lines(card_id))
@@ -679,6 +679,12 @@ class HelpCard(motion.Overlay):
         radius = theme.RADII["dialog"]
         p.drawRoundedRect(QRectF(self.rect()), radius, radius)
         p.end()
+
+
+def _also(card_id, language):
+    """Card `card_id`'s extra line ("" for none): a Japanese library's own (`HELP_ALSO_JA`), where the card has one."""
+    own = strings.HELP_ALSO_JA.get(card_id) if language == "ja" else None
+    return own or strings.HELP_ALSO.get(card_id, "")
 
 
 def _live(host):

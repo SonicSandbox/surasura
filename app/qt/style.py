@@ -16,16 +16,17 @@
 No colour is spelled here (tests/qt/test_style.py reads this folder): every one comes from `app/theme.py`.
 """
 import math
+import re
 import time
 from functools import lru_cache
 
 from PyQt6 import sip
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen, QTransform
-from PyQt6.QtWidgets import (QFrame, QProxyStyle, QPushButton, QStyle, QStyleFactory, QStyleOptionButton,
+from PyQt6.QtWidgets import (QFrame, QLabel, QProxyStyle, QPushButton, QStyle, QStyleFactory, QStyleOptionButton,
                              QStylePainter)
 
-from app import theme
+from app import scrub, theme
 
 PT_PER_PX = 0.75                       # Qt's logical 96 dpi: 13 px = 9.75 pt (the device-pixel ratio scales both)
 
@@ -738,6 +739,72 @@ def fit_ink(path, height, centre):
     t.scale(k, k)
     t.translate(-ink.center().x(), -ink.center().y())
     return t.map(path)
+
+
+class MiddleWords(QLabel):
+    """A path (or a channel id) on one line: whole while there is room, its middle left out with … when there isn't —
+    it never wraps, so at its own width it would hold the window wider; the whole text on hover and for a reader. The
+    one way a path is shortened: Settings' sources and folders, setup's rows."""
+
+    def __init__(self, text, parent=None):
+        super().__init__(parent)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self._whole(text)
+        self.setText(text)
+
+    def _whole(self, text):
+        self._full = text
+        self.setToolTip(text)
+        self.setAccessibleName(text)
+
+    def set_full(self, text):
+        """Other words, cut to the room it has."""
+        if text != self._full:
+            self._whole(text)
+            self.updateGeometry()
+            self._fit()
+
+    def sizeHint(self):
+        return QSize(self.fontMetrics().horizontalAdvance(self._full) + 2, super().sizeHint().height())
+
+    def minimumSizeHint(self):
+        return QSize(self.fontMetrics().horizontalAdvance("M" * 8), super().minimumSizeHint().height())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
+
+    def _fit(self):
+        """Cut to its room — the whole text scrubbed first while a picture is taken (`report.PictureMode`)."""
+        shown = self.fontMetrics().elidedText(scrub.shown(self._full), Qt.TextElideMode.ElideMiddle, max(0, self.width()))
+        if shown != self.text():
+            self.setText(shown)
+
+    shown_fit = _fit
+
+
+class OneLine(QLabel):
+    """Words on one line while there is room, wrapped when there isn't: never a reason for the window to be wider."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(True)
+
+    def sizeHint(self):                                   # (a wrapping label asks for a narrow block of lines)
+        width = self.fontMetrics().horizontalAdvance(self.text()) + 2
+        return QSize(width, self.heightForWidth(width))
+
+
+BREAK = "\u200b"                                     # a place a line may break, drawn as nothing
+_UNBROKEN = re.compile(r"[!-\u024f]{25,}")           # (kanji and kana break anywhere by themselves)
+
+
+def breakable(text):
+    """`text` as drawn: a line may break after a path's backslash, and inside a long name with no space in it (a
+    zero-width space there), so a long path wraps instead of widening the window. Only in labels nobody selects (the
+    breaks would be copied); a label's accessible name keeps the words as they are."""
+    return _UNBROKEN.sub(lambda m: BREAK.join(re.findall(".{1,8}", m.group())), text.replace("\\", "\\" + BREAK))
 
 
 class GlyphButton(QPushButton):

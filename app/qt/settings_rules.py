@@ -25,10 +25,10 @@ GUI_Design_Guidelines_Qt: the page's controls and label styles (no new rules), a
 from collections.abc import Mapping
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QTimer
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QMenu, QVBoxLayout, QWidget
+from PyQt6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
+from PyQt6.QtWidgets import QHBoxLayout, QMenu, QVBoxLayout, QWidget
 
-from app import scrub, settings_manager, theme
+from app import settings_manager, theme
 from app.qt import applog, bridge, style
 from app.qt import press as qpress
 from app.qt import settings_catalog as catalog
@@ -121,35 +121,7 @@ def source_words(source):
 
 
 # --- the row ----------------------------------------------------------------------------------------------------- #
-class _SourceWords(QLabel):
-    """*From <source>*: its whole width while there is room, cut in the middle with … when there isn't (a channel id
-    never wraps, so it would hold the page wider than the window: the shots' L at 1000 wide); the whole text on hover."""
-
-    def __init__(self, text, parent):
-        super().__init__(parent)
-        self._full = text
-        self.setTextFormat(Qt.TextFormat.PlainText)
-        self.setToolTip(text)
-        self.setAccessibleName(text)
-        self.setText(text)
-
-    def sizeHint(self):
-        return QSize(self.fontMetrics().horizontalAdvance(self._full) + 2, super().sizeHint().height())
-
-    def minimumSizeHint(self):
-        return QSize(self.fontMetrics().horizontalAdvance("M" * 8), super().minimumSizeHint().height())
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._fit()
-
-    def _fit(self):
-        """Cut to its room — the whole text scrubbed first while a picture is taken (`report.PictureMode`)."""
-        shown = self.fontMetrics().elidedText(scrub.shown(self._full), Qt.TextElideMode.ElideMiddle, max(0, self.width()))
-        if shown != self.text():
-            self.setText(shown)
-
-    shown_fit = _fit
+_SourceWords = style.MiddleWords       # *From <source>*: a channel id never wraps, so it is cut in the middle
 
 
 class RuleLine(QWidget):

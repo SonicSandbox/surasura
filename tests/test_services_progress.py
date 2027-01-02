@@ -295,11 +295,12 @@ def test_each_call_starts_afresh(capsys, monkeypatch, tmp_path):
 
     def writing():
         analyzer._progress("Writing your list")
+        analyzer._PROGRESS["drawn"] = True
     _wrapped(writing, ["analyzer.py", "--progress-json"], capsys, monkeypatch)
     monkeypatch.delenv("SURASURA_CANCEL_FILE")
     code, out = _wrapped(lambda: None, ["analyzer.py"], capsys, monkeypatch)
     assert code is None and out.out == ""
-    assert analyzer._PROGRESS == {"on": False, "ran": False, "cancel_file": None, "writing": False}
+    assert analyzer._PROGRESS == {"on": False, "ran": False, "drawn": False, "cancel_file": None, "writing": False}
 
 
 def test_static_only_says_report_only(capsys, monkeypatch):

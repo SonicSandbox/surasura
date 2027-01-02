@@ -64,7 +64,8 @@ def test_what_anki_miner_answered_is_what_the_ring_says(ledger, tmp_path, lang, 
                                                  "note_id": None, "sentence": row["line"]}], deck="Mining")
     ledger.set_state(row["job_id"], "done")
     assert look()["state"] == swap.WAITS
-    assert _ring(lang) == door_routes.ASK_NONE.format(LEFT_WHY[outcome])
+    # (SAYS-SO: Anki Miner's own card for it is never said under *No card yet*)
+    assert _ring(lang) == (f"{LEFT_WHY[outcome]}." if outcome == "duplicate" else door_routes.ASK_NONE.format(LEFT_WHY[outcome]))
 
 
 @pytest.mark.parametrize("state, reason", [("failed", runner.MINE_FAILED), ("failed", runner.CRASH_FAILED),

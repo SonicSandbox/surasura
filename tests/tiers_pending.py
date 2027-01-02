@@ -16,7 +16,7 @@ another program's window, the Tk dashboard). It is the start's tier, never wheth
 
 TIMERS = {
     ('app/qt/stats_page.py', 'StatsPage.__init__', 'timer', 'QTimer', ''): (1, 'T1'),
-    ('app/qt/needs.py', 'NeedsYou.__init__', 'timer', 'QTimer', ''): (1, 'T1'),          # the pressed line's own words
+    ('app/qt/needs.py', 'NeedsYou.__init__', 'timer', 'QTimer', ''): (2, 'T1'),          # the pressed line's own words, the news that waited
     ('app/qt/needs.py', 'NeedsYou._do_add_audio.done', 'timer', 'QTimer.singleShot', '<lambda>'): (1, 'T2'),   # its ask unread
     ('app/qt/needs.py', 'NeedsYou._look_soon', 'timer', 'QTimer.singleShot', '<lambda>'): (1, 'T2'),
     ('app/qt/phone_card.py', 'PhoneCard.__init__', 'timer', 'QTimer', ''): (1, 'T1'),    # the code's seconds left
@@ -216,7 +216,6 @@ PENDING = {
     ('app/qt/needs.py', 'NeedsYou._do_choose_folder', 'pool', 'run_in_worker', 'own_folder.library_side'): (1, 'T1'),
     ('app/qt/needs.py', 'NeedsYou._do_choose_folder.pick', 'pool', 'run_in_worker', '_matched_inside'): (1, 'T1'),
     ('app/qt/needs.py', 'NeedsYou._do_move_cards.done', 'pool', 'run_in_worker', '<lambda>'): (1, 'T1'),
-    ('app/qt/needs.py', 'NeedsYou._do_swap_mend.done', 'pool', 'run_in_worker', '<lambda>'): (1, 'T1'),
     ('app/qt/needs.py', 'NeedsYou._do_swap_mend_drop', 'pool', 'run_in_worker', '<lambda>'): (1, 'T1'),
     ('app/qt/needs.py', 'NeedsYou._do_swap_mend_drop.done', 'pool', 'run_in_worker', '<lambda>'): (1, 'T1'),
     ('app/qt/needs.py', 'NeedsYou._forget.told', 'pool', 'run_in_worker', '<lambda>'): (1, 'T1'),

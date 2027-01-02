@@ -13,9 +13,9 @@ batch across note types is still one call and one Undo). One writer for every fi
   or {note id: field}; `tag`: put on every note filled (which path filled it); `by`: who asked, kept in the record.
 - **Only an empty field is filled:** each note read again under Anki's write lock just before it is written; a note
   gone, one whose type has no such field, or one whose field holds anything (sound, text, a space) is skipped with its
-  why — never overwritten; and once more right before its group is written (`CHUNK`), its clips stored: a field saved
-  in Anki meanwhile is skipped the same way. Nothing else of a note is written: one `updateNoteFields` naming that
-  field alone, then `addTags` with `tag`. **Counted once read back** (one question for the whole call): a note Anki didn't change (open
+  why — never overwritten; and once more right before its group is written (`CHUNK`), its clips stored, and a sound's
+  note right before its own write: a field saved in Anki meanwhile is skipped the same way. Nothing else of a note is
+  written: one `updateNoteFields` naming that field alone, then `addTags` with `tag`. **Counted once read back** (one question for the whole call): a note Anki didn't change (open
   in its editor) is skipped, `NOT_APPLIED`, never tagged or put on record; an Undo counts the same way.
 - **The clip** is stored once by its bytes (`surasura-sa-<sha1>.<ext>`; `deleteExisting` false: a file of the
   learner's is never replaced; the same clip for two notes is one file).
@@ -327,6 +327,15 @@ def fill(anki, ledger, clips, field=FIELD, tag=TAG, by="connect", texts=None, ve
         if prior:                                             # a swap's kept old text: its Undo puts it back
             rec["prior"] = prior
         _write_record(ledger, rid, rec, new=True)             # before Anki: a kill after a write is undone as any
+
+        def theirs(now, ids):
+            """Those of `ids` saved in Anki meanwhile (`now`, as read again): skipped, off the record below."""
+            for n in ids:
+                why = _why_not(now.get(n), _field_of(field, n), full, marked) or (
+                    CHANGED if _value_of(now[n], _field_of(field, n)) != prior.get(str(n), "") else None)
+                if why:
+                    skipped[n] = why
+                    del todo[n]
         try:
             stored, order = {}, sorted(todo)
             for k in range(0, len(order), CHUNK):
@@ -344,12 +353,10 @@ def fill(anki, ledger, clips, field=FIELD, tag=TAG, by="connect", texts=None, ve
                                    media=sorted(set(rec["media"]) | {stored[name]}))
                         _write_record(ledger, rid, rec)
                 if k or not texts:                            # (the first texts: read just now)
-                    now = _look(anki, part)
-                    since = {n: why for n in part for why in (_why_not(now.get(n), _field_of(field, n), full, marked) or (
-                        CHANGED if _value_of(now[n], _field_of(field, n)) != prior.get(str(n), "") else None),) if why}
-                    skipped.update(since)                     # saved in Anki meanwhile: theirs (off the record below)
-                    todo = {n: v for n, v in todo.items() if n not in since}
-                for n in part:
+                    theirs(_look(anki, part), part)
+                for i, n in enumerate(part):
+                    if i and not texts and n in todo:         # a sound: right before its own write, the others' done
+                        theirs(_by_id(anki.notes([n])), [n])
                     if n in todo:
                         anki.update(n, {_field_of(field, n): rec["notes"][str(n)]})
             held = _held(anki, {n: {_field_of(field, n): rec["notes"][str(n)]} for n in todo})
@@ -572,15 +579,19 @@ def _close_back(anki, ledger, owed):
     """The `replace` records an Undo has just put back (`owed`: [(id, record, `_put_back`'s answer)], no note twice),
     their notes read again in one question -> (emptied, kept, deleted). Only what Anki holds now counts: its tags off,
     each new file no note names deleted, its record closed `undone`. A note Anki didn't change (open in its editor):
-    `NOT_APPLIED`, its record left open for another try, nothing of it closed or taken off."""
+    `NOT_APPLIED`, its record left open for another try, nothing of it closed or taken off.
+    UNDO-AGAIN: the last note's tags are written twice. Anki's Browser, a card open in it, reads that note at the start
+    of every write and saves it again a moment later (0.3 s on the real one) with the tags it read: the last write was
+    lost (a tag left on, the old sentence's tag gone), and a look right after it still saw it there."""
     held = _held(anki, {n: v for _rid, _rec, (back, *_) in owed for n, v in back.items()})
-    emptied, kept, deleted = [], {}, []
+    emptied, kept, deleted, last = [], {}, [], None
     for rid, rec, (back, already, why, stored) in owed:
         kept.update(why)
         lost = [n for n in back if n not in held]
         done = sorted(already | (set(back) - set(lost)))
         for n in done:
             _tags_off(anki, n, rec)
+            last = n, rec
         emptied += done
         if lost:
             kept.update({n: NOT_APPLIED for n in lost})
@@ -588,6 +599,8 @@ def _close_back(anki, ledger, owed):
         elif done:
             deleted += _unused(anki, rec.get("media") or ())
             _write_record(ledger, rid, dict(rec, state=UNDONE, undone_at=_utc_now()))
+    if last:
+        _tags_off(anki, *last)
     return emptied, kept, deleted
 
 

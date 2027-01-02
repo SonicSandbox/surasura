@@ -100,6 +100,7 @@ IMPORT_JITEN = "Jiten…"
 IMPORT_JITEN_TIP = "Open the Jiten import: the words you know, from your Jiten account."
 IMPORT_FILE = "An Anki deck file…"
 IMPORT_FILE_TIP = "Open the deck-file import: the words you know, from an .apkg file."
+IMPORT_OPTIONAL = "No list? Just press Next."                     # PROVISIONAL
 KNOWN_LOANS = "Loanwords…"                       # YARDSTICK (PROVISIONAL): Your words' loanword sheet, offered here
 KNOWN_LOANS_TIP = "Mark the loanwords you'd know by sight (カメラ, テーブル) as known, in one press, after a look"
 SYNC_STARTED = "Reading the words you know from Anki…"
@@ -122,10 +123,14 @@ ROW_LINE = "{count} · {folder}"
 ROW_LINE_OURS = "{count} · copied into Surasura"          # a copy in its own data folder: never HighPriority (Hon-SM)
 ROWS_MORE = "and {n:,} more"
 COVERS = "Show covers"
-COVERS_LINE = ("Sends each show's AniList id or name to AniList, and a video's id to YouTube; gets a bilibili.com "
-               "video's picture from Bilibili's picture server. Near a show's last episode, also asks AniList whether "
-               "it is still airing, so it isn't finished early. Nothing else.")
-COVERS_TIP = "Covers found by show name; checks if it still airs.\n• Turn it off any time: Settings"
+# what goes online, in two lines at most (PROVISIONAL). A bilibili.com video's picture comes from Bilibili in a Japanese
+# library too: rare there, so its hover says it, and its line never says "Nothing else."
+COVERS_LINE = {"ja": "Gets covers online: AniList sees show names or ids; YouTube, which videos.",
+               "zh": "Gets covers online: AniList sees show names or ids; YouTube and Bilibili, which videos. "
+                     "Nothing else."}
+COVERS_TIP = {"ja": "Also asks AniList if a show still airs.\n• A bilibili.com video's picture comes from Bilibili\n"
+                    "• Turn it off any time: Settings",
+              "zh": "Also asks AniList if a show still airs.\n• Turn it off any time: Settings"}
 COVERS_PICTURE_NAME = "A plain tile becomes the show's cover"
 UPGRADE_SHOWS_LINE = ("Your known words and settings came over from Surasura 2. "
                       "Add the folders your shows and books are in.")
@@ -255,7 +260,7 @@ ORDER_OFF = "Card order is switched off: turn 順 on in Settings to use it."
 ORDER_ABSENT = "Card order (順) isn't part of this Surasura."
 ORDER_AUTOMATION_OFF = "Automatic actions are off in Settings: this starts once they're on."
 # Kantan-B1 (A2, PROVISIONAL): Anki closed — *Next* stays, and goes on as *Skip* does (nothing written)
-ORDER_WHEN_OPEN = "Once Anki is open, 順 turns amber: pick your deck there."
+ORDER_WHEN_OPEN = "Once Anki is open, press the amber 順 circle at the bottom of Surasura to pick your deck."
 ORDER_NEXT_TIP = "Skip Card order for now; pick your deck later in 順.\n• Enter"
 # Michi-C (A7B-1…A7B-3 PROVISIONAL): the shows behind the deck's new cards — the first sentence is *Needs you*'s
 # (`app/services/needs.backlog_head`: *Your 2,300 new cards come from 14 shows; 12 are on this PC.*), then one of these

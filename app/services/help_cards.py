@@ -23,13 +23,14 @@ from collections import namedtuple
 
 Card = namedtuple("Card", "id area settings try_it clip stills", defaults=(None, None, True, 0))
 
-# The 17 cards (§4.1), in *All help*'s order. `settings`: a `settings_catalog` row or section id; `try_it`: the
+# The 18 cards (§4.1), in *All help*'s order. `settings`: a `settings_catalog` row or section id; `try_it`: the
 # window's press (`TRY_IT`).
 CARDS = (
     Card("current", "screens", settings="mine_line"),
     Card("circles", "screens", clip=False, stills=9),
     Card("needs", "screens"),
     Card("finished", "screens", settings="finish_cards"),
+    Card("stats", "screens", clip=False),
     Card("stones", "library", settings="keep_watched"),
     Card("moving", "library"),
     Card("arrivals", "library", settings="placing_rules"),
@@ -51,7 +52,8 @@ AREAS = ("screens", "library", "words", "anki", "automatic", "more")   # *All he
 TRY_IT = ("sync_known", "mine_top", "junban", "update_journey")
 
 # The main ?'s card for the screen in view (HC-4); Settings' own section card, where its section has one (`SECTION`)
-SCREEN_CARD = {"current": "current", "finished": "finished", "needs": "needs", "settings": "automation"}
+SCREEN_CARD = {"current": "current", "finished": "finished", "stats": "stats", "needs": "needs",
+               "settings": "automation"}
 # (S2, the Settings revamp: keyed by chapter — Card look holds Backfill's rows, Ahead the cards made for you, Library
 # the arrivals, Tools today's Connections and 順's rows until the Tools screen)
 SECTION_CARD = {"know": "known", "card": "backfill", "level": "level", "library": "arrivals", "tools": "junban",
@@ -118,7 +120,7 @@ def tour(has_module=None):
 
 
 def screen_card(screen, section=None):
-    """The main ?'s card for `screen` (a tab: current · finished · needs · settings; `section`: Settings' section in
+    """The main ?'s card for `screen` (a tab: current · finished · stats · needs · settings; `section`: Settings' section in
     view), or None (*All help*)."""
     if screen == "settings" and section in SECTION_CARD:
         return SECTION_CARD[section]

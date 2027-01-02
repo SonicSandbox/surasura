@@ -35,11 +35,13 @@
 
 **Also:** **Piyo ぴよ** lets you practise with your own AI app, on your own words: stories with questions, chats, quizzes, drills (say, recognize or fill in your words), short writing tasks and workouts aimed at your most frequent mistakes, each answer corrected the same way, and how you're doing from your kept rounds.
 
+**📊 Stats** shows how far you've come in each language: the words you know, your titles, hours and cards, your next milestone, and for Japanese how much of each JLPT level you know.
+
 ## What it reads
 
-| 📺 Subtitles | 📖 Books | 🎧 Audiobooks | ▶️ YouTube · bilibili | 📝 Text | 🗂️ Anki decks |
-| :---: | :---: | :---: | :---: | :---: | :---: |
-| `.srt` `.ass` `.ssa`, named the way releases name them (`.ja`, `.ab`, `[jpn]`…) | EPUB, split by chapter | `.m4b` `.mp3` `.m4a`… with their transcript, joined to their book when there is one | A video's subtitles, from its link | `.txt` `.md`, or pasted | A deck's sentences (`.apkg`) |
+| 📺 Subtitles | 📖 Books | 📚 Manga | 🎧 Audiobooks | ▶️ YouTube · bilibili | 📝 Text | 🗂️ Anki decks |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `.srt` `.ass` `.ssa`, named the way releases name them (`.ja`, `.ab`, `[jpn]`…) | EPUB, split by chapter | `.mokuro` text, or page images Anki Miner reads (words, no cards yet) | `.m4b` `.mp3` `.m4a`… with their transcript, joined to their book when there is one | A video's subtitles, from its link | `.txt` `.md`, or pasted | A deck's sentences (`.apkg`) |
 
 Japanese and Chinese.
 
@@ -111,8 +113,7 @@ then PyInstaller, into `dist/Surasura/`; `--zip` also makes `dist/Surasura_v<ver
 
 **Soon**
 - Anki cards made only when you need them, even with Anki closed
-- The journey: replay a line where it was said, swap sentences, mark words from the page
-- Manga support
+- Cards from manga
 - Everything you've finished, on one wall
 
 **Later**
@@ -128,7 +129,7 @@ Ideas? Tell us on [Discord](https://discord.gg/Uy8mHymrRv).
 
 If you have any questions or are running into issues, please check out the [Q&A / FAQ Guide](https://github.com/SonicSandbox/surasura/blob/main/docs/Surasura%20FAQ.md). Still stuck, or just want to talk? Join us on [Discord](https://discord.gg/Uy8mHymrRv).
 
-Wondering why a word on your list or your card is cut the way it is? [How Parsing Works](https://github.com/SonicSandbox/surasura/blob/main/docs/How%20Parsing%20Works.md) shows, on one page, what Surasura counts as one word, with examples — it also opens from **Settings → Language & Parsing → How parsing works**.
+Wondering why a word on your list or your card is cut the way it is? [How Parsing Works](https://github.com/SonicSandbox/surasura/blob/main/docs/How%20Parsing%20Works.md) shows, on one page, what Surasura counts as one word, with examples — it also opens from **Settings → One word → How parsing works**.
 
 ## 🤝 Support & Issues
 

@@ -85,6 +85,18 @@ window.__held = async function () {
   await open(c, []); $('#stage .ln[data-li="1"] .tx').click(); $('#stage [data-act="pick"]').click(); await wait();
   ok("…⇄ on a free one says what it did before", /queued, Swap makes its new card/.test(said()) && mark(1) === "lit", [said(), mark(1)]);
 
+  // UNDO-AGAIN: a ⇄ taken back since the list was made: the list's ★ is on the sentence the card left, the record knows
+  // the one it holds. Before: ★ and the dim ⇄ on the one left, and ⇄ on the other refused as the card's own
+  const cw = J.wordNow(c.id)[0], dim = (p) => { $(`#stage .ln[data-li="${p}"] .tx`).click(); return $('#stage [data-act="pick"]').classList.contains("dim"); };
+  const mine = (...ps) => ps.map((p) => [norm(asCard(line(c.id, p)[0])), cw]);
+  await open(c, mine(1));
+  ok("the record says another of its sentences is on its card: ★ goes there", marks() === "- ★ -", marks());
+  ok("…⇄ is dim on that one, free on the one it left", dim(1) && !dim(0), [dim(1), dim(0)]);
+  await open(c, mine(0));
+  ok("the record says the list's own: ★ stays", marks() === "★ - -" && dim(0) && !dim(1), marks());
+  await open(c, mine(1, 0));
+  ok("two cards of the word, one on the list's: ★ stays", marks() === "★ - -", marks());
+
   // a card asked on this page for another word, from the very same sentence: this word's pick leaves it alone at once
   await open(f, []);
   rec = [{ id: 9, word: other, line: lid(id, 0), state: "pending", why: "Card asked." }]; await J.readSwaps(); J.go(f.i, f.wi); await wait();

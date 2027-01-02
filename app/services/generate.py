@@ -85,6 +85,15 @@ def can_cancel(state):
     return state.step not in STEPS or STEPS.index(state.step) < WRITING
 
 
+SAME = "nothing changed"                # a current state's message: your own run had nothing to do (the child's `skipped`)
+
+
+def _found_nothing(run):
+    """SAYS-SO: did a run you pressed end with nothing written — no analysis, and no journey drawn again?"""
+    kind, record = run.final or (None, {})
+    return not run.quiet and kind == "result" and record.get("skipped") == SAME and not record.get("drawn")
+
+
 class _Either:
     """Two cancel events as one, for `locks.take(cancel=…)`: set when either is."""
 
@@ -588,7 +597,7 @@ class GenerateController:
             # a cancel — the registry takes back the flag it set when it was asked.
             run.job.finish(ok=True, completed=True)
             self._tell_end(run, "current")
-            self._after(run, CURRENT)
+            self._after(run, CURRENT, message=SAME if _found_nothing(run) else None)
         else:
             # Kantan-B1 (A1): the child's own plain line when it said one ("Your list was written, but the report
             # couldn't be."); the log's path is the state's `log_path` (a hover's), never the line

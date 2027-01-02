@@ -19,11 +19,11 @@ from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPixmap, QRegio
 from PyQt6.QtWidgets import QAbstractItemView, QWidget
 
 from app import scrub, theme
-from app.qt import covers, motion, rows, stones, strings, style
+from app.qt import covers, motion, rows, stones, strings, style, title_art
 from app.services import view_rows
 
 CELL, CELL_H, GAP, TOP = 106, 150, 8, 6                    # px at 100 %, times the text size (the approved picture's)
-PANEL = 1.25                                               # an open title's height, in covers: what it says fills it (its words: later)
+PANEL = 1.4                                                # an open title's height, in covers (the approved picture's)
 AHEAD = 2                                                  # screens read ahead of a scroll
 STILL_S = .15                                              # the wall rests this long after a scroll
 HIDDEN_MB = 20                                             # of the covers' room kept while another tab shows
@@ -145,6 +145,7 @@ class Wall(rows.RowsView):
         self.tiles = covers.Tiles(self._covers_in, owner=self)
         self.large = covers.Tiles(lambda _refs: self.viewport().update(), room_mb=8, owner=self)
         self.usher = motion.Usher(self, self._lit)
+        self.art = title_art.TitleArt(self, self._art_moved)
         self.ghosts, self.figures = (), {}          # Goal's covers for the empty places · `stats.finished_page`'s answer
         self.panels = []
         self.picked_ep = None                       # the open title's episode the ring is on (its id)
@@ -249,6 +250,9 @@ class Wall(rows.RowsView):
         self.panels = [x for x in self.panels if x.key in keys]
         if self.model().open_key not in keys:
             self.model().open_key = None
+        self.art.set_look(title_art.Look(self.xs[-1] + self.cw, self.large.size[1] / d, self.large.size[0] / d, 0, d, f,
+                                         self.ground, rows.c("case-night").rgb(), self.lip, theme.RADII["cover-tile"]))
+        self.art.follow(self._row_named(self.model().open_key))
 
     def set_ghosts(self, refs):
         """Goal's covers for the empty places after *Add…*."""
@@ -261,6 +265,14 @@ class Wall(rows.RowsView):
         self.figures = figures
         if self.panels:
             self.viewport().update()
+
+    def _row_named(self, key):
+        i = self._row_of_key(key) if key is not None else None
+        return None if i is None else self.model().entries[i][1]
+
+    def _art_moved(self):
+        """The open title's art came, or its light went up a little."""
+        self.viewport().update(self.panel_rect(self.model().open_key) or QRect())
 
     def _place_of(self, key):
         row = self._row_of_key(key)
@@ -739,9 +751,10 @@ class Wall(rows.RowsView):
         cw = round(self.large.size[0] / self.dpr)
         x, side = cw + round(24 * f), round(30 * f)
         top = r.top() + max(0, round((h - 178 * f) / 2))        # (title, line, stones, numbers, the picked one's line)
-        more = QRect(r.right() - round(12 * f) - side, r.top() + round(12 * f), side, side)
+        clear = title_art.clear_part(r.width(), h, f, title_art.is_video(row.cover))    # its wide art's own: no words there
+        more = QRect(r.right() + 1 - clear - side, r.top() + round(10 * f), side, side)
         w = round(rows.TEXT.metrics("button-sm", 550).horizontalAdvance(strings.FIN_PUT_BACK) + 24 * f)
-        y, room = top + round(98 * f), r.right() - x - round(40 * f)
+        y, room = top + round(98 * f), more.right() - x - round(30 * f)     # (the last number off the brighter art)
         eps, most = row.episodes, max(1, int(room // (18 * f)) + 1)
         first = min(self.ep_first, max(0, len(eps) - most))
         if len(eps) > most:                         # more than the line holds: a stretch of it, moved on when one at its
@@ -787,18 +800,21 @@ class Wall(rows.RowsView):
         g, full = self.panel_parts(row, r), round(self.large.size[1] / d)
         p.save()
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
-        radius = theme.RADII["cover-tile"]
+        radius, art = theme.RADII["cover-tile"], self.art.of(row)
+        if art is not None and art[1:] == (True, 1.0):      # (nothing is painted under the art: a quarter of a frame)
+            p.setClipRect(QRect(r.left(), r.top(), g["cover"].width() + 1, r.height()))
         p.setPen(Qt.PenStyle.NoPen)                 # cut into the stone too, its lower edge lit
         p.setBrush(rows.c("case-lip"))
         p.drawRoundedRect(QRectF(r), radius, radius)
-        p.setBrush(rows.c("case-hole"))
+        p.setBrush(rows.c("case-night"))            # (its art's blacks are this colour: it has no edge)
         p.drawRoundedRect(QRectF(r).adjusted(0, 0, 0, -1.3), radius, radius)
-        p.setClipRect(r)
         for x, y, a in ((0, 9 * f, .9), (4 * f, 0, .5)):
             dark = QLinearGradient(r.left(), r.top(), r.left() + x, r.top() + y)
             dark.setColorAt(0, rows.faded("shadow", a))
             dark.setColorAt(1, rows.faded("shadow", 0))
             p.fillRect(QRectF(r.left(), r.top(), x or r.width(), y or r.height()), dark)
+        p.setClipRect(r)
+        self._paint_art(p, art, r, k, d)
         p.setOpacity(max(0.0, (k - .3) / .7))
         title = rows.heard_title(row)
         room = g["room"]
@@ -852,6 +868,24 @@ class Wall(rows.RowsView):
             p.drawPixmap(at, pix, QRectF(pix.rect()))
         p.restore()
 
+    def _paint_art(self, p, art, r, k, d):
+        """Its wide art, copied pixel for pixel; drawn larger or smaller only until the one for a new size is made."""
+        if art is None:
+            return
+        pix, as_large, light = art
+        left = self.large.size[0]
+        to = QRect(round(r.left() * d) + left, round(r.top() * d), round(r.width() * d) - left, self.large.size[1])
+        p.save()
+        if k < 1.0:
+            p.setClipRect(r.adjusted(0, 0, 0, -2))  # (the panel's own lower edge, until the art's is there)
+        p.setWorldTransform(QTransform.fromScale(1 / d, 1 / d))
+        p.setOpacity(light)
+        if as_large:
+            p.drawPixmap(to.topLeft(), pix)
+        else:
+            p.drawPixmap(to, pix)
+        p.restore()
+
     # --- opening and closing ------------------------------------------------------------------------------------------ #
     def _moving(self):
         return self._anim is not None and self._anim.alive
@@ -871,6 +905,7 @@ class Wall(rows.RowsView):
         if self._moving():
             self._anim.stop()
         model.open_key, self.picked_ep, self.ep_first = key, None, 0
+        self.art.open(self._row_named(key))
         if key is not None and all(x.key != key for x in self.panels):
             self.panels.append(_Panel(key))
         line, was = self._place_of(held) // self.cols, self.place_rect(self._place_of(held)).top()
@@ -897,6 +932,7 @@ class Wall(rows.RowsView):
         def done():
             self.panels = [x for x in self.panels if x.to]
             self._anim = None
+            self.art.stands()
             self.updateGeometries()
             self.viewport().update()
         self._anim = motion.clock().animate(theme.MOTION["title-open"], frame, on_done=done, owner=self)
@@ -908,6 +944,7 @@ class Wall(rows.RowsView):
             self._anim.stop()
         self.model().open_key, self.picked_ep, self.ep_first = None, None, 0
         self.panels, self._anim, self.figures = [], None, {}
+        self.art.clear()
         self.updateGeometries()
         self.viewport().update()
 
@@ -961,6 +998,9 @@ class Wall(rows.RowsView):
             motion.clock().animate(theme.MOTION["hover"], lambda v, key=key, a=self.glow.get(key, 0.0), to=to:
                                    self._glow_to(key, a + (to - a) * v, to), kind="fade", owner=self)
         self._glowing = want
+        under = next((entries[r][1] for r in (self._hover, self._focus_row()) if r is not None and r < len(entries)
+                      and entries[r][0] == rows.FINISHED), None)
+        self.art.near(under)
 
     def _glow_to(self, key, value, to):
         if (key in self._glowing) != bool(to):

@@ -91,6 +91,17 @@ def test_a_printed_title_is_found_and_cant_be_read_under_the_words(qapp):
     assert night.kind_of(titled) == "wide" and bare.shape[1:] == a.shape[1:]
 
 
+def test_a_printed_title_that_ends_just_past_the_words_leaves_no_half_letter_there(qapp):
+    titled = picture(1900, 400, "#101018", "#181420", .8, 10)
+    _l, right, _t, _b = night._letters(np, titled)[0]
+    at = next(k / 100 for k in range(50, 100) if 20 < (lambda x, wide: x + right * wide - (W - night.CLEAR))(
+        *night.laid((1900, 400), "wide", W, H, night.CLEAR, 1.5, k / 100)[:2]) < 120)
+    a, scale = made(titled, at=at)
+    edge = W - night.CLEAR
+    beside = luminance(a)[:, round((edge - 40) * scale):round((edge + 40) * scale)]
+    assert np.abs(beside[:, 12:] - beside[:, :-12]).max() < .03
+
+
 @pytest.mark.parametrize("at", (0.0, .25, .5, .85, 1.0))
 def test_wherever_the_subject_is_the_picture_reaches_the_panels_end(qapp, at):
     x, wide, high, up = night.laid((1900, 400), "wide", W, H, night.CLEAR, 1.5, at)

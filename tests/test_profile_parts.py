@@ -50,6 +50,7 @@ CALL_SITES = {
     "app/profile_reset.py": 1,
     "app/qt/settings_walk.py": 1,     # S4: the route's progress (settings_route.json)
     "app/qt/shell.py": 1,
+    "app/qt/title_art.py": 1,                   # FIN-ART: first_covers/ (local data, PARTS)
     "app/qt/stones.py": 1,                      # SOONER-WINDOW: stones/ (local data, PARTS)
     "app/replan_preview.py": 1,
     "app/report.py": 2,
@@ -62,7 +63,7 @@ CALL_SITES = {
     "app/services/card_chip.py": 1,               # Michi-CK2: card_chip_<lang>.json (PARTS: card_chip)
     "app/services/chores.py": 1,
     "app/services/covers.py": 4,
-    "app/services/covers_online.py": 6,
+    "app/services/covers_online.py": 8,        # (FIN-ART: the wide pictures, in the same cache)
     "app/services/tools_space.py": 2,    # S15: Tools' Space reads the covers' folder and the local root's drive (writes none)
     "app/services/first_run.py": 1,
     "app/services/generate.py": 1,

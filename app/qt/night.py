@@ -38,6 +38,17 @@ def kind_of(image):
     return "tall" if ratio < 1.15 else "frame" if ratio < 1.9 else "wide"
 
 
+def unbarred(image):
+    """A video's 4:3 frame without the black bars its 16:9 picture was laid between (YouTube's own smaller frames)."""
+    w, h = image.width(), image.height()
+    bar = (h - round(w * 9 / 16)) // 2
+    if abs(w / max(1, h) - 4 / 3) > .02:
+        return image
+    np = _np()
+    small = _planes(np, _scaled(image, 64, 48))
+    return image.copy(0, bar, w, h - 2 * bar) if max(small[:, :5].mean(), small[:, -5:].mean()) < 20 else image
+
+
 def scale_for(image, h, screen):
     """The pixels a px worth making: the screen's, but no more than the picture has (`h`: the panel's height), nor than
     `HIGH` of them (most banners have 400; what a 4K screen needs more is enlarged as it is shown)."""
@@ -59,6 +70,32 @@ def laid(size, kind, w, h, clear, screen, at, down=.5):
     else:
         x = max(w - wide, middle - at * wide)
     return x, wide, high, min(max(0, down * high - h / 2), max(0, high - h))
+
+
+def subject(image, share):
+    """Where a picture's subject is: (across, down), 0 to 1, `share` the clear part's width as a part of the picture's.
+    Worked out on a copy 96 pixels wide. What counts: skin-like colour where there is detail close by (a face has it, a
+    bare wall doesn't), then how far a place stands out from the picture's own ground, then detail."""
+    np = _np()
+    a = _planes(np, _scaled(image, 96, max(8, round(96 * image.height() / image.width())))).astype(np.float32)
+    r, g, b = a
+    light = .30 * r + .59 * g + .11 * b
+    edges = np.zeros(light.shape, np.float32)
+    edges[:, 1:] += abs(np.diff(light, axis=1))
+    edges[1:] += abs(np.diff(light, axis=0))
+    out = abs(a - np.median(a.reshape(3, -1), axis=1)[:, None, None]).mean(0)
+    skin = (r > 175) & (r - b > 18) & (r - b < 95) & (r - g > 4) & (r - g < 62) & (g >= b - 4)
+    score = edges / (edges.mean() + 1) + .5 * out / (out.mean() + 1)
+    if .01 < skin.mean() < .45:
+        score += 3.2 * skin * np.minimum(2, _box(np, _box(np, edges, 3, 0), 3, 1) / (edges.mean() + 1))
+    n = score.shape[1]
+    w = max(3, min(n, round(n * share)))
+    window = np.hanning(w + 2)[1:-1]
+    first = int(np.convolve(score.sum(0), window, "valid").argmax())
+    columns, rows = score[:, first:first + w].sum(0) * window, score[:, first:first + w].sum(1)
+    across = first + (columns * (np.arange(w) + .5)).sum() / max(columns.sum(), 1e-6)
+    down = (rows * (np.arange(len(rows)) + .5)).sum() / max(rows.sum(), 1e-6)
+    return round(float(across) / n, 3), round(float(down) / len(rows), 3)
 
 
 def _smooth(np, t):
@@ -275,7 +312,8 @@ def make(image, place, screen, ground, at=.5, down=.5, kind=None):
     # the fade is as long as ever; a picture without one is left alone
     for l, r, t, b in _letters(np, image) if kind == "wide" else ():
         across_ = _smooth(np, (X - x - l * wide) / 40 + 1) * _smooth(np, (x + r * wide - X) / 40 + 1)
-        across_ = across_ * (1 - _smooth(np, (X - (words + 30)) / 75))
+        if x + r * wide > words + 130:              # (one that ends just past the words: to its last letter, never half)
+            across_ = across_ * (1 - _smooth(np, (X - (words + 30)) / 75))
         down_ = _smooth(np, (Y + up - t * high) / 30 + 1) * _smooth(np, (b * high - Y - up) / 30 + 1)
         gone = (down_[:, None] * across_[None]).astype(np.float32)
         if gone.max() > 0:

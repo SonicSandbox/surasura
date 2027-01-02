@@ -16,6 +16,7 @@ another program's window, the Tk dashboard). It is the start's tier, never wheth
 
 TIMERS = {
     ('app/qt/wall.py', 'Wall.__init__', 'timer', 'QTimer', ''): (1, 'T1'),          # two-colour covers, a few a frame
+    ('app/qt/title_art.py', 'TitleArt.__init__', 'timer', 'QTimer', ''): (2, 'T1'),   # the art under the hand, or for a new size
     ('app/qt/wall.py', 'Wall._ask', 'timer', 'QTimer.singleShot', '<lambda>'): (1, 'T1'),     # the covers in sight, after this frame
     ('app/qt/stats_page.py', 'StatsPage.__init__', 'timer', 'QTimer', ''): (1, 'T1'),
     ('app/qt/needs.py', 'NeedsYou.__init__', 'timer', 'QTimer', ''): (2, 'T1'),          # the pressed line's own words, the news that waited

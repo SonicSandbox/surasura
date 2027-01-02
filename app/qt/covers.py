@@ -240,9 +240,14 @@ def _file_of(ref, language, data_dir):
 def _read_image(ref, language, data_dir):
     """(A worker.) A record's picture file, read whole and checked -> (its QImageReader, the buffer it reads, the path,
     (size, mtime_ns)), or None: no file, a placeholder, too big, not an image."""
-    from app.services import covers as disk
     path = _file_of(ref, language, data_dir)
-    if path is None or not disk.on_disk(path):
+    return None if path is None else _read_file(path)
+
+
+def _read_file(path):
+    """(A worker.) `_read_image`, by the file's path."""
+    from app.services import covers as disk
+    if not disk.on_disk(path):
         return None
     try:
         st = os.stat(path)
@@ -928,8 +933,14 @@ def fetcher():
 
 
 def ask_again():
-    """(GUI thread.) Every title may be asked again (after *Remove downloaded covers*: refetched while the switch is on)."""
+    """(GUI thread.) Every title may be asked again (after *Remove downloaded covers*: refetched while the switch is on);
+    the opened titles' art made from what went goes too."""
     _online["asked"] = set()
+    from app.qt import bridge, title_art
+    from app.services import window_idle
+    for art in list(title_art.SHOWN):
+        art.drop()
+    bridge.run_in_worker(title_art.forget_kept, tier=window_idle.T2)
 
 
 def resolver(opener):

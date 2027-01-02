@@ -444,7 +444,7 @@ MOTION = MappingProxyType({
     "page-light": 400, "page-light-tick": 32,    # a page just opened: one light across its places, and how often it is
     # painted (every frame costs a 4K window a whole flush: half as often is half the light's price)
     "page-light-wait": 400,              # ... and what it gives in all to covers still being read on its way
-    "title-open": 240, "month-stays": 700,   # a finished title opening in the wall · the month beside the scroll bar
+    "title-open": 240, "title-art": 420, "month-stays": 700,   # a finished title opening in the wall · the month beside the scroll bar
     "tooltip-delay": 380, "tooltip-again": 60,
     "tooltip-again-within": 500, "fit-debounce": 80, "drag-start-px": 6, "click-swallow-after-drag": 50,
     "auto-scroll-px-per-frame": 12, "auto-scroll-edge": 50, "auto-scroll-dock": 48,

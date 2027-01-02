@@ -30,6 +30,7 @@ TIER1 = {
     ('app/qt/finished.py', 'FinishedActions.figures', 'pool', 'run_in_worker', 'stats.finished_page|T1'): (
         1, "the hours in the heading of the page they look at"),
     ('app/qt/covers.py', 'Tiles.ask', 'pool', 'run_in_worker', 'self._work|T1'): (1, "the covers of the wall they look at"),
+    ('app/qt/title_art.py', 'TitleArt._go', 'pool', 'run_in_worker', '_picture|T1'): (1, "the art of the title they open"),
     ('app/qt/needs.py', 'sound_added.offer', 'pool', 'run_in_worker', '<lambda>|T1'): (1, "the toast's Undo: they wait for "
                                                                                    "the answer it shows"),
     ('app/qt/needs.py', 'NeedsYou._do_swap_mend.undo', 'pool', 'run_in_worker', '<lambda>|T1'): (

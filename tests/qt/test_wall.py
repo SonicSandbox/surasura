@@ -80,7 +80,7 @@ def test_an_open_title_says_what_it_is_in_a_panel_no_higher_than_it_needs(wall, 
     lst.set_figures({"hours": {e.id: 0.5 for e in row.episodes}, "grew": {e.id: (71, 100, 94, 100) for e in row.episodes}})
     lst.open_title(row.key)
     panel = lst.panel_rect(row.key)
-    assert panel.height() <= round(lst.ch * 1.25) + lst.q
+    assert panel.height() <= round(lst.ch * 1.4) + lst.q
     parts = [p for p in lst.delegate.parts(lst.model().entries[lst.order[0]], lst.visualRect(_index(lst)))]
     inside = [p for p in parts if p[0] in ("fin-ep", "pct", "status", "studying")]
     assert [p[3].id for p in inside if p[0] == "fin-ep"] == [e.id for e in row.episodes]

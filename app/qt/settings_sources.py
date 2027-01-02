@@ -409,9 +409,8 @@ class FoldersWindow(windows.SecondaryWindow):
         qpress.adopt(self.skip, _press_key(("skip", self.lines_of)), win=shell)   # opened again while it is checked
         skip_line.addWidget(self.skip)
         # lean B (2026-10-24, PROVISIONAL): a skip saved from here says so beside it, with the toast's one Undo
-        self.skip_said = QLabel(self.box)
+        self.skip_said = style.OneLine(self.box)          # (it names the folder: a long one never pushes *Undo* out)
         self.skip_said.setObjectName("windowline")
-        self.skip_said.setTextFormat(Qt.TextFormat.PlainText)
         self.skip_said.setVisible(False)
         skip_line.addWidget(self.skip_said)
         self.skip_undo = sc.Door(strings.TOAST_UNDO, tooltip=S.SOURCES_SKIP_UNDO_TIP, parent=self.box)
@@ -745,7 +744,8 @@ class FoldersWindow(windows.SecondaryWindow):
         self.skip_ticket = ticket
         self.skip_language = self.lines_of if ticket is not None else None
         if ticket is not None:
-            self.skip_said.setText(ticket.text)
+            self.skip_said.setText(style.breakable(ticket.text))
+            self.skip_said.setAccessibleName(ticket.text)
         self.skip_said.setVisible(ticket is not None)
         self.skip_undo.setVisible(ticket is not None)
 

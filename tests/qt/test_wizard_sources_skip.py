@@ -70,10 +70,10 @@ def test_skip_a_folder_shows_once_a_folder_is_picked_and_refuses_one_outside_wit
     _pick(wiz, first)
     assert not page.btn_skip.isHidden() and page.btn_skip.toolTip()
     _skip(wiz, elsewhere)
-    assert page.skips == [] and page.refused_line.text() == S.FOLDER_REFUSED.format(
+    assert page.skips == [] and page.refused_line.accessibleName() == S.FOLDER_REFUSED.format(
         folder=os.path.normpath(elsewhere), why=ls.SKIP_OUTSIDE)
     _skip(wiz, first)                                              # the folder itself: that's leaving it out
-    assert page.refused_line.text() == S.FOLDER_REFUSED.format(folder=os.path.normpath(first), why=ls.SKIP_IS_SOURCE)
+    assert page.refused_line.accessibleName() == S.FOLDER_REFUSED.format(folder=os.path.normpath(first), why=ls.SKIP_IS_SOURCE)
     card = _with_card(first)
     _skip(wiz, card)
     assert page.skips == [os.path.normpath(card)] and page.refused_line.isHidden()

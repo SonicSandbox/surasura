@@ -170,12 +170,7 @@ class FolderList(QWidget):
         for i, (line, path, count) in enumerate(self.lines):
             if i < len(lines):
                 where, words = lines[i]
-                if path._full != where:
-                    path._full = where
-                    path.setToolTip(where)
-                    path.setAccessibleName(where)
-                    path.updateGeometry()
-                    path._fit()
+                path.set_full(where)
                 if count.text() != words:
                     count.setText(words)
             if line.isHidden() == (i < len(lines)):

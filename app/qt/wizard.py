@@ -674,10 +674,17 @@ def _scrolled(page):
     return area
 
 
-def _breakable(text):
-    """`text` as drawn: a line may break after a path's backslash (a zero-width space there), so a long path wraps
-    instead of widening the window past the screen. Only in labels nobody selects (the breaks would be copied)."""
-    return text.replace("\\", "\\​")
+def _path_words(name, text, parent, language):
+    """A row's path, its middle left out when the row is narrow (`style.MiddleWords`: whole on hover)."""
+    lab = style.MiddleWords(text, parent)
+    lab.setObjectName(name)
+    f = lab.font()
+    f.setFamilies(list(theme.path_font_families(language)))      # a path's ¥ is a backslash again
+    lab.setFont(f)
+    return lab
+
+
+_breakable = style.breakable                         # (a sentence with a path in it wraps inside the path)
 
 
 def _split_path(text):
@@ -1397,7 +1404,8 @@ class KnownPage(_Page):
             b = _button(text, tip, lambda n=name: self.wiz.open_door(n), self.import_part)
             self.doors[name] = b
             doors.addWidget(b)
-        doors.addStretch(1)
+        self.import_line = _label("wizsub", S.IMPORT_OPTIONAL, self.import_part, wrap=True)    # *Next* needs none of
+        doors.addWidget(self.import_line, 1)              # them; beside them: under them it was below a small window
         self.box.addWidget(self.import_part)
         # YARDSTICK: Your words' *Loanwords…* sheet, offered here once (SPEC § 2.3; Japanese only: `_show`) — it
         # writes through the list's Known mark, never on its own (ROLES: Setup writes each answer through its owner)
@@ -1568,7 +1576,8 @@ class ShowsPage(_Page):
                                             self.folders_part, name="wizlink"), end=True)
         self.btn_skip.setVisible(False)
         pick.addWidget(self.btn_skip)
-        self.reading_line = _label("wizsub", "", self.folders_part)
+        self.reading_line = style.OneLine(self.folders_part)
+        self.reading_line.setObjectName("wizsub")
         f = self.reading_line.font()
         _tabular(f)
         self.reading_line.setFont(f)
@@ -1625,8 +1634,8 @@ class ShowsPage(_Page):
         self.rows.setContentsMargins(0, _px(4), 0, _px(4))
         self.rows.setSpacing(_px(8))
         self.box.addWidget(self.rows_part)
-        self.covers = SwitchRow(S.COVERS, S.COVERS_LINE, S.COVERS_TIP, self, recommended=True,
-                                picture=CoversPicture())
+        self.covers = SwitchRow(S.COVERS, S.COVERS_LINE[wiz.language], S.COVERS_TIP[wiz.language], self,
+                                recommended=True, picture=CoversPicture())
         self.box.addWidget(self.covers)
         samples = QHBoxLayout()
         self.btn_samples = qpress.room(_button(S.SAMPLES, S.SAMPLES_TIP, self.wiz.add_samples, self,   # W3.2 Q3
@@ -1645,6 +1654,10 @@ class ShowsPage(_Page):
 
     def answers(self):
         return {"covers": self.covers.switch.isChecked()}
+
+    def language_changed(self, language):
+        _set_text(self.covers.line, S.COVERS_LINE[language])
+        self.covers.switch.setToolTip(S.SWITCH_TIP.format(name=S.COVERS, tip=S.COVERS_TIP[language]))
 
     def entered(self):
         for b, name in ((self.btn_file, "files"), (self.btn_pick, "folder"), (self.btn_youtube, "youtube")):
@@ -1706,7 +1719,8 @@ class ShowsPage(_Page):
         self._paint_folders()
 
     def refuse(self, text):
-        _set_text(self.refused_line, text or "")
+        _set_text(self.refused_line, _breakable(text or ""))
+        self.refused_line.setAccessibleName(text or "")    # a reader hears the words, not the break marks
         _show(self.refused_line, bool(text))
         if not text:
             self.offer_folder(None)
@@ -1738,10 +1752,7 @@ class ShowsPage(_Page):
             line = QHBoxLayout(w)
             line.setContentsMargins(0, 0, 0, 0)
             line.setSpacing(_px(14))
-            name = _label("wizrowline", path, w)
-            f = name.font()
-            f.setFamilies(list(theme.path_font_families(self.wiz.language)))      # a path's ¥ is a backslash again
-            name.setFont(f)
+            name = _path_words("wizrowline", path, w, self.wiz.language)
             line.addWidget(name)
             b = _button(S.FOLDER_REMOVE, S.FOLDER_REMOVE_TIP, lambda p=path, r=remove: r(p), w, name="wizlink")
             b.setAccessibleName(S.FOLDER_REMOVE_NAME.format(folder=path))
@@ -1754,10 +1765,7 @@ class ShowsPage(_Page):
             line = QHBoxLayout(w)
             line.setContentsMargins(0, 0, 0, 0)
             line.setSpacing(_px(14))
-            name = _label("wizsub", S.SKIPPED_ROW.format(folder=path), w)
-            f = name.font()
-            f.setFamilies(list(theme.path_font_families(self.wiz.language)))
-            name.setFont(f)
+            name = _path_words("wizsub", S.SKIPPED_ROW.format(folder=path), w, self.wiz.language)
             line.addWidget(name)
             b = _button(S.SKIP_REMOVE, S.SKIP_REMOVE_TIP, lambda p=path: self.remove_skip(p), w, name="wizlink")
             b.setAccessibleName(S.SKIP_REMOVE_NAME.format(folder=path))
@@ -1855,7 +1863,8 @@ class ShowsPage(_Page):
         name = str(r.get("name") or "")
         tile = _Tile(name, w)
         line.addWidget(tile)
-        title = _label("wizrowname", name, w)
+        title = style.MiddleWords(name, w)                # (often a folder's name: a long one never widens the window)
+        title.setObjectName("wizrowname")
         title.setMinimumWidth(_px(190))
         line.addWidget(title)
         count = row_count(r)
@@ -2165,8 +2174,8 @@ class OrderPage(_Page):
         n, deck = self._moves_n, (self._moves_key or (None, None))[1]
         on = self.keep.switch.isChecked() and bool(n) and deck == (self.deck_box.currentText() or None)
         if on:
-            _set_text(self.moves_line, S.KEEP_ORDER_MOVES[0].format(deck=deck) if n == 1 else
-                      S.KEEP_ORDER_MOVES[1].format(n=n, deck=deck))
+            _set_text(self.moves_line, _breakable(S.KEEP_ORDER_MOVES[0].format(deck=deck) if n == 1 else
+                                                  S.KEEP_ORDER_MOVES[1].format(n=n, deck=deck)))
         _show(self.moves_line, on)
 
     # --- Michi-C (A7B-1…A7B-3): the shows behind the deck's new cards ------------------------------------------------- #

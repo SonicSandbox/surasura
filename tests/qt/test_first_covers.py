@@ -295,6 +295,27 @@ def test_before_the_first_frame_kept_pictures_come_and_no_other_is_read(qapp):
     assert wait_until(lambda: qcovers.decoded(other, 120, 60, 1.0, "art") is not None, 5)
 
 
+def test_the_first_frame_coming_while_the_file_is_still_read_starts_no_reading_of_the_pictures(qapp, monkeypatch):
+    ref = keep_one()
+    qcovers.clear()
+    first_covers._kept.clear()
+    qcovers.decodes[0] = 0
+    go, real, token = threading.Event(), first_covers._read_kept, object()
+    monkeypatch.setattr(first_covers, "_read_kept", lambda *a: (go.wait(5), real(*a))[1])
+    qcovers.hold(token)
+    first_covers.read("ja")
+    try:
+        assert qcovers.decoded(ref, 120, 60, 1.0, "art") is None
+        qcovers.release(token)
+        settle()
+        assert qcovers.decodes[0] == 0
+    finally:
+        qcovers.release(token)
+        go.set()
+    assert wait_until(lambda: qcovers.decoded(ref, 120, 60, 1.0, "art") is not None, 5)
+    assert qcovers.decodes[0] == 0
+
+
 # --- what is kept ------------------------------------------------------------------------------------------------------ #
 def test_the_same_pictures_are_written_once_and_after_a_start_not_at_all(qapp, monkeypatch):
     writes, real = [], first_covers._write
@@ -317,6 +338,16 @@ def test_the_file_stays_small_the_first_rows_pictures_first(qapp, monkeypatch):
         first_covers.keep("ja", [3, 1, 2], 1.0)
     written()
     assert [key[0] for key in first_covers._read_kept("ja", first_covers._look())] == [3, 1]
+
+
+def test_only_the_pictures_of_the_screen_it_closes_on_are_kept(qapp):
+    rel = "HighPriority/ダンジョン飯/poster.png"
+    poster("ja", rel)
+    for dpr in (1.0, 2.5):                                      # (the window went from one screen to a sharper one)
+        assert landed(ref_of(8, rel), 120, 60, dpr, "art") is not None
+    first_covers.keep("ja", [8], 2.5)
+    written()
+    assert [key[7] for key in first_covers._read_kept("ja", first_covers._look())] == [2.5]
 
 
 def test_only_the_rows_a_start_shows_are_kept_in_their_order(session):

@@ -975,6 +975,7 @@ PARTS = (
     ("install", "window_marks_*.json*", "window_pending", MOVES, STAYS),   # MARKS-HOLD: ✓s not written at a close
     ("install", "needs_seen_*.json", "needs_seen", MOVES, STAYS),
     ("install", "covers", "covers", MOVES, STAYS),
+    ("install", "first_covers", "window_cache", STAYS, STAYS),  # START-COVERS: the first screen's pictures, made again
     ("install", "stones", "window_cache", STAYS, STAYS),        # SOONER-WINDOW: the stones' drawn sheet, no library's own
     ("install", "journey", "journey_own_memo", MOVES, STAYS),   # JOURNEY-SPEED: the page's own-dictionary answers (own_dicts.Memo)
     ("install", "airing_*.json", "airing", MOVES, STAYS),        # AniList's answers, kept as covers are

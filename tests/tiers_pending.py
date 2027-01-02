@@ -15,6 +15,7 @@ another program's window, the Tk dashboard). It is the start's tier, never wheth
 """
 
 TIMERS = {
+    ('app/qt/shell.py', 'ShellWindow.__init__', 'timer', 'QTimer', ''): (1, 'T2'),     # the next start's pictures, kept
     ('app/qt/stats_page.py', 'StatsPage.__init__', 'timer', 'QTimer', ''): (1, 'T1'),
     ('app/qt/needs.py', 'NeedsYou.__init__', 'timer', 'QTimer', ''): (2, 'T1'),          # the pressed line's own words, the news that waited
     ('app/qt/needs.py', 'NeedsYou._do_add_audio.done', 'timer', 'QTimer.singleShot', '<lambda>'): (1, 'T2'),   # its ask unread

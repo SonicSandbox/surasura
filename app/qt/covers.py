@@ -17,6 +17,8 @@ and records them) — painted wherever the window shows a cover, the generated c
 - **Held by bytes** (`DISK_MB`, beside rows.py's generated covers and art: `COVERS_MB` + `ART_MB` + `DISK_MB` well inside
   the 64 MB budget), the oldest let go first; a disk cover read in place is held with its file's size and time, and
   `recheck()` (after each scan, on a worker) lets go of a picture whose file changed or went.
+- **The first screen's are there with its rows** (`first_covers.py`, START-COVERS): kept in a file from the last session,
+  read on a thread while the window is made; `decoded` takes one from there before it reads a picture file.
 - **The disk scan** (`start_scan(opener, language, writer)`): `services.covers.scan` on a thread of its own after the
   first frame (and when another library opens), over the store's feed read on that thread — once per open; a new start
   cancels the one running. It records through the writer.
@@ -39,6 +41,7 @@ from PyQt6.QtCore import QBuffer, QByteArray, QIODevice, QObject, QRectF, QSize,
 from PyQt6.QtGui import QImage, QImageReader, QLinearGradient, QPainter, QPainterPath, QPixmap
 
 from app import theme
+from app.qt import first_covers
 
 DISK_MB = 16                    # the decoded pictures kept, by bytes (a row's cover ~50 KB at 250 %, a standing one ~0.4 MB)
 SHAPES = ("row", "tile", "stack", "stand", "art")
@@ -69,6 +72,7 @@ decodes = [0]                   # pictures decoded (tests: one per key)
 class _Notifier(QObject):
     ready = pyqtSignal(object)                  # a work id: its picture landed (or was let go) — repaint what shows it
     scanned = pyqtSignal(object)                # (the scan's cancel token, covers handed on): a scan ended
+    kept_read = pyqtSignal()                    # the kept first screen was read (`first_covers.read`), or there is none
 
 
 def notifier():
@@ -76,6 +80,7 @@ def notifier():
     if not _notifier:
         n = _Notifier()
         n.scanned.connect(_scanned)
+        n.kept_read.connect(_start_deferred)
         _notifier.append(n)
     return _notifier[0]
 
@@ -103,14 +108,29 @@ def release(token):
     _HELD.discard(token)
     if _HELD:
         return
-    while _DEFERRED:
-        key, job = _DEFERRED.pop(0)
-        if key in _running:
-            _start(key, job)
+    _start_deferred()
     if _look["pending"] or _look["every"]:      # Hon a7: the titles that arrived meanwhile
         look(_look["opener"], ())
     if _online["pending"]:                      # --- W3.2 L3: the online asks held back meanwhile
         _flush_soon()
+
+
+def _start_deferred():
+    """The pictures asked for before the first frame, or while the kept ones were being read: each from there, else
+    decoded now."""
+    if first_covers.reading():
+        return                                  # (its end comes here again)
+    waiting, _DEFERRED[:] = _DEFERRED[:], []
+    for key, job in waiting:
+        if key not in _running:
+            continue                            # (let go meanwhile)
+        kept = first_covers.take(key)
+        if kept is not None:
+            _landed(key, kept)
+        elif _HELD:
+            _DEFERRED.append((key, job))
+        else:
+            _start(key, job)
 
 
 def clear(keep_holds=False):
@@ -122,6 +142,7 @@ def clear(keep_holds=False):
     _DEFERRED.clear()
     if not keep_holds:
         _HELD.clear()
+        first_covers.forget()
 
 
 # --- the door --------------------------------------------------------------------------------------------------- #
@@ -154,6 +175,9 @@ def decoded(ref, w, h, dpr, shape="row", on_ready=None, online=True):
         return hit[0]
     if key in _broken:
         return None
+    kept = first_covers.take(key)
+    if kept is not None:
+        return _hold(key, *kept)
     notifier()
     if key in _running:
         if on_ready is not None:
@@ -164,7 +188,7 @@ def decoded(ref, w, h, dpr, shape="row", on_ready=None, online=True):
     job = (tuple(ref), shape, int(w), int(h), float(dpr), _where["language"], _where["data_dir"],
            theme.RADII[_RADIUS[shape]] if shape in _RADIUS else 0, theme.ROW_LINE["art-focus"],
            theme.ROW_LINE["art-fade"], (rows.faded("shadow", 1.0), rows.faded("shadow", 0.0)))
-    if _HELD:
+    if _HELD or first_covers.reading():
         _DEFERRED.append((key, job))            # never inside the first frame: started at its release
     else:
         _start(key, job)
@@ -199,17 +223,22 @@ def _landed(key, out):
                 and _online["fetcher"]):
             ask((key[:4] + (False,),), gone=True)   # --- W3.2 L3 S3 / S4: its downloaded file went: asked again
     else:
-        image, path, stat = out
-        pix = QPixmap.fromImage(image)
-        pix.setDevicePixelRatio(image.devicePixelRatio())
-        _held[key] = (pix, path, stat)
-        _bytes[0] += _size(pix)
-        while len(_held) > 1 and _bytes[0] > DISK_MB * 1024 * 1024:
-            _bytes[0] -= _size(_held.popitem(last=False)[1][0])
+        _hold(key, *out)
         for cb in waiting:
             if cb is not None:
                 cb()
         notifier().ready.emit(key[0])
+
+
+def _hold(key, image, path, stat):
+    """A picture ready to paint, held -> its QPixmap. GUI thread."""
+    pix = QPixmap.fromImage(image)
+    pix.setDevicePixelRatio(image.devicePixelRatio())
+    _held[key] = (pix, path, stat)
+    _bytes[0] += _size(pix)
+    while len(_held) > 1 and _bytes[0] > DISK_MB * 1024 * 1024:
+        _bytes[0] -= _size(_held.popitem(last=False)[1][0])
+    return pix
 
 
 def _size(pix):
@@ -292,7 +321,7 @@ def recheck():
     """(GUI thread.) The pictures held whose files changed or went (a poster replaced in place, a file deleted) are
     let go, found on a worker; a broken one is tried again at its next paint."""
     _broken.clear()
-    files = [(key, path, stat) for key, (_pix, path, stat) in _held.items()]
+    files = [(key, path, stat) for key, (_pix, path, stat) in _held.items()] + first_covers.files()
     if not files:
         return
     from app.qt import bridge
@@ -315,6 +344,7 @@ def _stale(files):
 def _let_go(keys):
     works = set()
     for key in keys:
+        first_covers.take(key)
         hit = _held.pop(key, None)
         if hit is not None:
             _bytes[0] -= _size(hit[0])

@@ -33,6 +33,8 @@ TIER1 = {
         1, "the toast's Undo all: they wait for the answer it shows"),
     ('app/qt/stones.py', '_start', 'pool', 'run_in_worker', '<lambda>|T1'): (
         1, "the stones beside the rows in view: they stand without them until it lands"),
+    ('app/qt/first_covers.py', 'read', 'thread', 'window_idle.thread', 'run|T1'): (
+        1, "the first screen's pictures, read while the window is made: its rows are painted with them"),
     ('app/services/settings.py', 'SettingsService._start_unread', 'thread', 'window_idle.thread', 'self._read_late|T1'): (
         1, "the settings the open window stands on: until they are read it shows the defaults, and says so"),
     ('app/qt/stats_jlpt.py', 'JlptSection._know', 'pool', 'run_in_worker', 'grammar_marks.apply|T1'): (

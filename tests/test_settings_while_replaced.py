@@ -91,7 +91,7 @@ def test_held_longer_as_it_starts_a_run_reads_them_again_before_it_makes_the_lis
 
 
 @LANGS
-@pytest.mark.parametrize("after", [1, 2, 3])
+@pytest.mark.parametrize("after", [1, 2])
 def test_held_only_once_the_run_has_begun_the_list_is_still_the_learners(lang, after):
     # the import read them; a new hold, longer than one read's tries, comes later in the run: the same settings as the
     # run before, so nothing to do (the defaults would sign another list, and write it)

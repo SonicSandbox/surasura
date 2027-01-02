@@ -17,8 +17,8 @@ and records them) — painted wherever the window shows a cover, the generated c
 - **Held by bytes** (`DISK_MB`, beside rows.py's generated covers and art: `COVERS_MB` + `ART_MB` + `DISK_MB` well inside
   the 64 MB budget), the oldest let go first; a disk cover read in place is held with its file's size and time, and
   `recheck()` (after each scan, on a worker) lets go of a picture whose file changed or went.
-- **A wall of covers** (`Tiles`, FIN-WALL): many at once at one size, read in batches — one landing, one repaint a
-  batch — into opaque pictures of whole device pixels (their corners cut in the ground's colour), which draw as a plain
+- **A wall of covers** (`Tiles`, FIN-WALL): many at once at one size, read from one queue by a few threads — what is
+  looked at first, each shown as soon as it is there — into opaque pictures of whole device pixels (their corners cut in the ground's colour), which draw as a plain
   copy. Its own room (`WALL_MB`), the ones shown longest ago let go first.
 - **The disk scan** (`start_scan(opener, language, writer)`): `services.covers.scan` on a thread of its own after the
   first frame (and when another library opens), over the store's feed read on that thread — once per open; a new start
@@ -37,7 +37,7 @@ import os
 import sys
 import threading
 import weakref
-from collections import OrderedDict
+from collections import OrderedDict, deque
 
 from PyQt6.QtCore import QBuffer, QByteArray, QIODevice, QObject, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QImage, QImageReader, QLinearGradient, QPainter, QPainterPath, QPixmap
@@ -52,8 +52,8 @@ SHAPES = ("row", "tile", "stack", "stand", "art")
 _RADIUS = {"row": "cover-row", "tile": "cover-tile", "stack": "cover-stack", "stand": "cover-tile"}
 SHOWN = ("file", "user", "anilist", "tmdb", "youtube", "bilibili")      # the record's sources that name a picture
 
-WALL_MB = 64                    # a wall's own room (`Tiles`): three screens of it at 200 % in a 1500 x 1000 window
-TILE_BATCH = 6                  # covers a job reads: one landing and one repaint for all of them
+WALL_MB = 96                    # a wall's own room (`Tiles`) while it shows: 270 covers at 200 %, 480 at 150 %
+TILE_READERS = (6, 2)           # a wall's reading threads, at most: for what is looked at, and ahead of a scroll
 
 _held = OrderedDict()           # key -> (QPixmap, path, stat)
 _TILES = weakref.WeakSet()      # the walls' rooms (`clear`, `recheck`)
@@ -115,6 +115,10 @@ def release(token):
         key, job = _DEFERRED.pop(0)
         if key in _running:
             _start(key, job)
+    for tiles in list(_TILES):
+        back, tiles._held_back = tiles._held_back, []
+        for refs, *how in back:
+            tiles.ask(refs, *how)
     if _look["pending"] or _look["every"]:      # Hon a7: the titles that arrived meanwhile
         look(_look["opener"], ())
     if _online["pending"]:                      # --- W3.2 L3: the online asks held back meanwhile
@@ -324,19 +328,30 @@ def recheck():
 
 # --- a wall of covers (FIN-WALL) ---------------------------------------------------------------------------------- #
 class Tiles:
-    """One wall's covers at one size (`size`: device pixels): `get(ref)` -> the picture or None, `ask(refs, near)` reads
-    the missing ones on workers in batches, in the order given; `on_ready(refs)` once a batch is in. `ground`: the
-    colour its corners are cut in; `dim`: a faint grey picture (an empty place's). GUI thread."""
+    """One wall's covers at one size (`size`: device pixels): `get(ref)` -> the picture or None; `ask(refs, now)`
+    reads the missing ones on a few workers, all from one queue: what is looked at now before what a scroll comes to,
+    the newest asked first, in the order given. `on_ready(refs)` as they come, those that landed together in one call.
+    `ground`: the colour its corners are cut in; `dim`: a faint grey picture (an empty place's). `owner`: the widget
+    they are for (gone: nothing lands any more). GUI thread, but for `_work`."""
 
-    def __init__(self, on_ready, room_mb=WALL_MB):
+    def __init__(self, on_ready, room_mb=WALL_MB, owner=None):
+        from app.qt import bridge
         self.on_ready, self.room_mb = on_ready, room_mb
         self.size, self.radius, self.ground = (0, 0), 0, 0
         self.held = OrderedDict()                   # (ref, dim) -> (QPixmap, path, stat)
         self.bytes = 0
-        self.waiting = {}                           # ... asked for, its batch not in yet
+        self.waiting = set()                        # ... asked for, not in yet
         self.broken = set()
         self.read = 0                               # pictures asked from disk (tests, the bench)
-        self._turn = 0                              # an older size's or library's batch lands into nothing
+        self._turn = 0                              # an older size's or library's cover lands into nothing
+        self._lock = threading.Lock()               # the two queues and the readers' count
+        self._now, self._ahead = deque(), deque()   # ... keys still to read: looked at now, ahead of a scroll
+        self._readers = 0
+        self._landed = deque()                      # (turn, key, picture) the readers hand over
+        self._told = False                          # ... and whether the window knows there are some
+        self._held_back = []                        # asked for before the window's first frame
+        self._relay = bridge.Relay(owner)
+        self._relay.said.connect(self._in)
         _TILES.add(self)
 
     def set_look(self, size, radius, ground):
@@ -345,11 +360,14 @@ class Tiles:
             self.size, self.radius, self.ground = size, radius, ground
 
     def clear(self):
+        with self._lock:
+            self._now.clear()
+            self._ahead.clear()
+            self._turn += 1
         self.held.clear()
         self.waiting.clear()
         self.broken.clear()
         self.bytes = 0
-        self._turn += 1
 
     def get(self, ref, dim=False):
         hit = self.held.get((ref, dim))
@@ -362,37 +380,87 @@ class Tiles:
         """Whether its picture is still to come (not held, not one that can't be read)."""
         return (ref, dim) not in self.held and (ref, dim) not in self.broken and showable(ref)
 
-    def ask(self, refs, pressed, dim=False):
-        """`pressed`: what the learner looks at now (read at once); else ahead of a scroll, as the window rests."""
+    def unasked(self, refs):
+        """Those of `refs` nobody has asked for, or only to be read ahead: `ask(…, now=True)` brings them up."""
+        with self._lock:
+            ahead = set(self._ahead)
+        return [r for r in refs if (r, False) not in self.waiting or (r, False) in ahead]
+
+    def ask(self, refs, now, dim=False, hidden=False):
+        """`now`: what the learner looks at; else ahead of a scroll, as the window rests, or for
+        a page another tab hides (`hidden`)."""
         from app.qt import bridge
         from app.services import window_idle
-        if _HELD:                                   # never inside the window's first frame (`hold`)
+        if _HELD:                                   # never inside the window's first frame: asked at its `release`
+            self._held_back.append((tuple(refs), now, dim, hidden))
             return
-        todo = [r for r in dict.fromkeys(refs) if (r, dim) not in self.waiting and self.coming(r, dim)]
+        todo = [(r, dim) for r in dict.fromkeys(refs) if self.coming(r, dim)]
         if not dim and _online["fetcher"] is not None:
             ask(refs)
-        turn = self._turn
-        for k in range(0, len(todo), TILE_BATCH):
-            batch = todo[k:k + TILE_BATCH]
-            self.waiting.update(dict.fromkeys((r, dim) for r in batch))
-            self.read += len(batch)
-            job = (batch, self.size, self.radius, self.ground, dim, _where["language"], _where["data_dir"])
-            bridge.run_in_worker(decode_tiles, *job, pressed=pressed, tier=window_idle.T1,
-                                 then=lambda got, batch=batch: self._in(turn, batch, dim, got),
-                                 failed=lambda _info, batch=batch: self._in(turn, batch, dim, [None] * len(batch)))
+        with self._lock:
+            fresh = [k for k in todo if k not in self.waiting]
+            if now:                                 # (one waiting to be read ahead is looked at now: it moves up)
+                up = set(todo)
+                moved = up & set(self._ahead) | up & set(self._now)
+                for queue in (self._ahead, self._now):
+                    kept = [k for k in queue if k not in up]
+                    queue.clear()
+                    queue.extend(kept)
+                self._now.extendleft(reversed([k for k in todo if k in moved or k not in self.waiting]))
+            else:
+                self._ahead.extend(fresh)
+            want = min(TILE_READERS[0 if now else 1], len(self._now) + len(self._ahead)) - self._readers
+            self._readers += max(0, want)
+        self.waiting.update(fresh)
+        self.read += len(fresh)
+        for _ in range(want):
+            if hidden:
+                bridge.run_in_worker(self._work, _where["language"], _where["data_dir"], tier=window_idle.T2)
+            else:
+                bridge.run_in_worker(self._work, _where["language"], _where["data_dir"], tier=window_idle.T1)
 
-    def _in(self, turn, batch, dim, got):
-        if turn != self._turn:
-            return
-        for ref, out in zip(batch, got):
-            self.waiting.pop((ref, dim), None)
-            if out is None:
-                self.broken.add((ref, dim))
+    def _next(self):
+        """(A worker.) -> (turn, its look, the key to read now), or None: nothing left, this reader ends."""
+        from app.services import window_idle
+        if self._ahead and not self._now:
+            window_idle.wait()                      # (read ahead: while the window rests)
+        with self._lock:
+            queue = self._now or self._ahead
+            if queue:
+                return self._turn, (self.size, self.radius, self.ground), queue.popleft()
+            self._readers -= 1
+            return None
+
+    def _work(self, language, data_dir):
+        """(A worker.) Reads cover after cover until none is left; the window hears of those that are in."""
+        while (job := self._next()) is not None:
+            turn, look, (ref, dim) = job
+            try:
+                out = _decode_tile(tuple(ref), *look, dim, language, data_dir)
+            except Exception:
+                out = None                          # (broken: its two-colour cover)
+            self._landed.append((turn, (ref, dim), out))
+            if not self._told:
+                self._told = True
+                self._relay.call()
+
+    def _in(self, _said=None):
+        self._told = False                          # (before the queue is emptied: one added now is told of again)
+        refs = []
+        while self._landed:
+            turn, key, out = self._landed.popleft()
+            if turn != self._turn:
                 continue
-            self.held[(ref, dim)] = (QPixmap.fromImage(out[0]), out[1], out[2])
-            self.bytes += _size(self.held[(ref, dim)][0])
-        self.trim(self.room_mb)
-        self.on_ready(batch)
+            self.waiting.discard(key)
+            refs.append(key[0])
+            if out is None:
+                self.broken.add(key)
+                continue
+            self.held[key] = (QPixmap.fromImage(out[0]), out[1], out[2])
+            self.bytes += _size(self.held[key][0])
+        if refs:
+            self.trim(self.room_mb)
+            self.on_ready(refs)
 
     def trim(self, room_mb):
         while len(self.held) > 1 and self.bytes > room_mb * 1024 * 1024:
@@ -409,12 +477,8 @@ class Tiles:
         return works
 
 
-def decode_tiles(refs, size, radius, ground, dim, language, data_dir):
-    """(A worker.) Each cover of `refs` filling `size` device pixels, opaque -> [(QImage, its file, its stat) or None]."""
-    return [_decode_tile(tuple(ref), size, radius, ground, dim, language, data_dir) for ref in refs]
-
-
 def _decode_tile(ref, size, radius, ground, dim, language, data_dir):
+    """(A worker.) The cover filling `size` device pixels, opaque -> (QImage, its file, its stat), or None."""
     got = _read_image(ref, language, data_dir)
     if got is None:
         return None

@@ -7,14 +7,15 @@ place of its own (its name shows beside the scroll bar while it moves).
 - **Fast by how it draws:** covers are opaque pictures of whole device pixels (`covers.Tiles`), copied as they are under
   an unscaled painter; every place lies on a whole device pixel (`rows.whole_step`). A cover not read yet is an empty
   place, never a stand-in drawn to be thrown away; a title with no picture gets its two-colour cover a few a frame.
-- **Loading:** what is in sight is read first, from the eye outward; then the rows a scroll comes to. `motion.Usher`
-  lights it in, only while something is really loading.
+- **Loading:** the first screen is read while the page is still hidden and the window rests, so it is simply there. Else
+  what is in sight is read first, from the eye outward; then the rows a scroll comes to. `motion.Usher` lights it in.
 - **A title opens in place** (`_Panel`, one clock): the rows part, its cover goes to the panel's left. At rest nothing runs.
 """
 import math
+import time
 
 from PyQt6.QtCore import QModelIndex, QPoint, QPointF, QRect, QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPen, QTransform
+from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPen, QRegion, QTransform
 from PyQt6.QtWidgets import QAbstractItemView
 
 from app import theme
@@ -23,6 +24,8 @@ from app.services import view_rows
 
 CELL, CELL_H, GAP, TOP, PANEL_H = 106, 150, 8, 6, 268      # px at 100 %, times the text size (the approved picture's)
 AHEAD = 2                                                  # screens read ahead of a scroll
+STILL_S = .15                                              # the wall rests this long after a scroll
+HIDDEN_MB = 20                                             # of the covers' room kept while another tab shows
 DRAW_MS = 5                                                # a frame's room for two-colour covers
 
 
@@ -69,6 +72,7 @@ class Wall(rows.RowsView):
     add_requested = pyqtSignal()                    # the first empty place: *Add what you finished before…*
     at = {}                                         # entry index -> its place (class defaults: Qt asks while it is made)
     order, panels, months, cols, q, dpr, cw, ch, xs, step, head, ph = (), (), (), 1, 1, 1.0, CELL, CELL_H, (0,), 158, TOP, 0
+    _scrolled, _read_to = 0.0, None                 # when it was last scrolled · the last row of covers it read past
 
     def __init__(self, name, tooltips=None, parent=None):
         super().__init__(name, tooltips, parent)
@@ -76,9 +80,9 @@ class Wall(rows.RowsView):
         self.setItemDelegate(self.delegate)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)       # (a bar come or gone moves no cover)
         self.ground = QColor(rows.c("bg")).rgb()
-        self.tiles = covers.Tiles(self._covers_in)
-        self.large = covers.Tiles(lambda _refs: self.viewport().update(), room_mb=8)
-        self.usher = motion.Usher(self, self.viewport().update)
+        self.tiles = covers.Tiles(self._covers_in, owner=self)
+        self.large = covers.Tiles(lambda _refs: self.viewport().update(), room_mb=8, owner=self)
+        self.usher = motion.Usher(self, self._lit)
         self.ghosts, self.figures = (), {}          # Goal's covers for the empty places · `stats.finished_page`'s answer
         self.panels = []
         self.picked_ep = None                       # the open title's episode the ring is on (its id)
@@ -103,12 +107,24 @@ class Wall(rows.RowsView):
         self._lay()
         self.updateGeometries()
 
+    def _width(self):
+        """The covers' room across; hidden, what it will be (the shown list's: `RowsView.warm_like`)."""
+        like = self.warm_like
+        if self.isVisible() or like is None or like is self:
+            return self.viewport().width()
+        return like.width() - self.verticalScrollBar().sizeHint().width()
+
+    def showEvent(self, event):
+        self._lay()
+        self.usher.over()
+        super().showEvent(event)
+
     def _lay(self):
         self.dpr = self.viewport().devicePixelRatioF() or 1.0
         q = self.q = rows.whole_step(self.dpr)
         f = rows.fz()
         snap = lambda v: max(q, round(v / q) * q)
-        w, gap = self.viewport().width(), snap(GAP * f)
+        w, gap = self._width(), snap(GAP * f)
         self.cols = max(2, round((w + gap) / (CELL * f + gap)))
         self.cw = max(q, int((w - gap * (self.cols - 1)) / self.cols) // q * q)
         self.ch = snap(self.cw * CELL_H / CELL)
@@ -206,6 +222,16 @@ class Wall(rows.RowsView):
         bar.setSingleStep(max(self.q, round(self.step / 3 / self.q) * self.q))
 
     def scrollContentsBy(self, _dx, dy):
+        self._scrolled = time.monotonic()
+        line = self._line_at(0 if dy > 0 else self.viewport().height())
+        if line != self._read_to:                   # a new row of covers: the ones after it are read before they come
+            self._read_to = line
+            a, b = self._in_sight(AHEAD)
+            here, past = self._in_sight()
+            refs = self._refs(a, here)[::-1] if dy > 0 else self._refs(past, b)
+            for ref in refs:
+                self.tiles.get(ref)                 # (wanted soon: the last to go)
+            self.tiles.ask(refs, now=False)
         if self._moving():
             self.viewport().update()
         else:
@@ -234,9 +260,9 @@ class Wall(rows.RowsView):
         return self.model().index(self.order[min(to, last)], 0)
 
     # what the rows' list asks of its own geometry
-    def _in_sight(self, screens=0):
-        """(first, past the last) place on screen, with `screens` more each way."""
-        h = self.viewport().height()
+    def _in_sight(self, screens=0, h=None):
+        """(first, past the last) place on screen (`h` high), with `screens` more each way."""
+        h = h or self.viewport().height()
         a, b = self._line_at(-screens * h), self._line_at(h + screens * h)
         return max(0, a) * self.cols, min(self.places(), (b + 1) * self.cols)
 
@@ -259,10 +285,25 @@ class Wall(rows.RowsView):
         pass
 
     def _warm_one(self):
-        """At rest: the covers a scroll comes to next; hidden, the first screen's, so the page is simply there."""
-        if self.isVisible():
+        """At rest: the covers a scroll comes to next; hidden, the first screen's, so the page is simply there (the
+        oldest others let go). The shown list first, as it moves or warms its own rows."""
+        like = self.warm_like
+        if not self.isVisible():
+            if like is None or like is self or not like.isVisible():
+                return
+            if like._warm.isActive() or like.parting is not None or \
+                    time.monotonic() - like._moved < rows.WARM_IDLE_MS / 1000:
+                self._rest()
+                return
+            self._lay()
+            refs = self._refs(*self._in_sight(h=like.window().height()))
+            for ref in refs:
+                self.tiles.get(ref)                 # (used now: the last to go)
+            self.tiles.trim(HIDDEN_MB)
+            self.tiles.ask(refs, now=False, hidden=True)
+        else:
             a, b = self._in_sight(AHEAD)
-            self.tiles.ask(self._refs(a, b), pressed=False)
+            self.tiles.ask(self._refs(a, b), now=False)
             if self._month:
                 motion.clock().animate(theme.MOTION["month-stays"], self._month_goes, points="linear", kind="fade", owner=self)
 
@@ -286,7 +327,21 @@ class Wall(rows.RowsView):
         return [r for r in (entries[self.order[n]][1].cover for n in range(a, min(b, len(self.order)))) if r is not None]
 
     def _covers_in(self, refs):
-        self.usher.land(refs)                       # (its frame repaints them)
+        if self.isVisible():
+            if time.monotonic() - self._scrolled > STILL_S:       # (under a scroll a cover is simply there)
+                self.usher.land(refs)
+            self._lit(refs)                         # in the next frame, whatever its light
+
+    def _lit(self, keys):
+        """The places of `keys` (covers, or titles with none) painted again; None: every place."""
+        if keys is None:
+            return self.viewport().update()
+        keys, entries, where = set(keys), self.model().entries, QRegion()
+        for i, r in self._on_screen():
+            row = entries[i][1]
+            if row.cover in keys or row.cover_title in keys:
+                where += r
+        self.viewport().update(where)
 
     def _eye(self):
         at = self.viewport().mapFromGlobal(self.cursor().pos())
@@ -296,10 +351,10 @@ class Wall(rows.RowsView):
         """(A paint found places without their picture.) Read now, nearest the eye first."""
         eye, mid = self._eye(), QPoint(self.cw // 2, self.ch // 2)
         near = sorted(missing, key=lambda m: (m[0].topLeft() + mid - eye).manhattanLength())
-        fresh = [ref for _r, ref in near if (ref, False) not in self.tiles.waiting]
+        fresh = self.tiles.unasked([ref for _r, ref in near])
+        self.usher.begin((eye.x(), eye.y()), math.hypot(self.viewport().width(), self.viewport().height()))
         if fresh:
-            self.usher.begin((eye.x(), eye.y()), math.hypot(self.viewport().width(), self.viewport().height()))
-            QTimer.singleShot(0, lambda: self.tiles.ask(fresh, pressed=True))     # (after this frame: never beside it)
+            QTimer.singleShot(0, lambda: self.tiles.ask(fresh, now=True))     # (after this frame: never beside it)
 
     def _plain(self, title):
         """The two-colour cover of a title with no picture, or None: drawn a few a frame (`_draw_some`)."""
@@ -322,6 +377,7 @@ class Wall(rows.RowsView):
             for title in list(self._drawn)[:200]:
                 del self._drawn[title]
         self.usher.land(done)
+        self._lit(done)
         if self._to_draw:
             self._draw_timer.start(0)
 
@@ -380,6 +436,8 @@ class Wall(rows.RowsView):
         p.end()
         if missing:
             self._ask(missing)
+        elif self.usher.began is not None and clip.contains(self.viewport().rect()):
+            self.usher.over()
 
     def _paint_empty(self, p, _option):
         from PyQt6.QtWidgets import QStyleOptionViewItem
@@ -402,7 +460,7 @@ class Wall(rows.RowsView):
         if pix is not None:
             p.drawPixmap(r, pix)
         elif ref is not None and self.tiles.coming(ref, dim=True):
-            self.tiles.ask([ref], pressed=False, dim=True)
+            self.tiles.ask([ref], now=False, dim=True)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.setPen(QPen(rows.c("line"), 1, Qt.PenStyle.DashLine))
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -550,7 +608,7 @@ class Wall(rows.RowsView):
         big = self.large.get(row.cover) if row.cover is not None else None
         pix = big or (self.tiles.get(row.cover) if row.cover is not None else None) or self._drawn.get(row.cover_title)
         if big is None and row.cover is not None and self.large.coming(row.cover):
-            self.large.ask([row.cover], pressed=True)
+            self.large.ask([row.cover], now=True)
         if pix is not None:
             to = QRectF(r.left(), r.top(), g["cover"].width(), full)
             at = QRectF(*(a + (b - a) * k for a, b in zip((tile.x(), tile.y(), tile.width(), tile.height()),

@@ -1361,33 +1361,48 @@ class Overlay(QWidget):
 # --- the spinner ---------------------------------------------------------------------------------------------------- #
 # --- the usher (FIN-WALL): content that is still loading, lit in from where the eye is ------------------------------ #
 class Usher:
-    """A page's places while what belongs in them loads: a soft light runs over the empty places from the eye outward
-    (`place`), and each one's light comes up into its content from the moment that is there (`light`). One clock for
-    all of it; only light, nothing moves, so reduced motion keeps it (shorter). **It never makes anyone wait**: content
-    shows from the frame it lands in, a page with nothing to load never starts it, and it ends with the last one.
+    """A page's places while what belongs in them loads: once the wait can be felt (`usher-wait`), a soft light runs over
+    the empty places from the eye outward (`place`), and each one's light comes up into its content from the moment that
+    is there (`light`). Only light, nothing moves, so reduced motion keeps it (shorter). **It never makes anyone wait**:
+    content shows from the frame it lands in, a page with nothing to load never starts it, nothing runs while the
+    content may still be there in a moment, and it ends with the last one.
 
     `begin(eye, reach)` when something is missing · `land(keys)` as it comes · `light(key)` 0..1 (1: draw it plainly) ·
-    `place(x, y)` 0..1 · `on_frame()` repaints what shows it. Nothing to tidy up: its animation ends with its owner."""
+    `place(x, y)` 0..1 · `on_frame(keys)` repaints what shows it (None: every place). Nothing to tidy up: its animations
+    end with their owner."""
 
     def __init__(self, owner, on_frame):
         self.owner, self.on_frame = owner, on_frame
         self.born = {}                              # key -> when its content landed
         self.eye, self.reach, self.began = (0.0, 0.0), 1.0, None
-        self._anim = None
+        self._wave = self._lit = None
 
     def begin(self, eye, reach):
-        if self.began is None or not self.running():
-            self.eye, self.reach, self.began = eye, max(1.0, reach), clock().now()
-            self._run(duration("usher-wave"))
+        """(The wave runs over the first wait only: what a later scroll comes to lights up as it lands.)"""
+        if self.began is None:
+            self.eye, self.reach, self.began = eye, max(1.0, reach), clock().now() + duration("usher-wait")
+            self._wave = clock().animate(duration("usher-wait") + duration("usher-wave"), self._waved, points="linear",
+                                         kind="fade", owner=self.owner)
+
+    def _waved(self, _v):
+        if self.began is not None and clock().now() >= self.began:
+            self.on_frame(None)
 
     def land(self, keys):
         now = clock().now()
         for key in keys:
             self.born.setdefault(key, now)
-        self._run(duration("usher-light"))
+        if self._lit is not None and self._lit.alive:
+            self._lit.on_done = None
+            self._lit.stop()
+        self._lit = clock().animate(duration("usher-light"), lambda _v: self.on_frame(tuple(self.born)),
+                                    on_done=self._rest, kind="fade", owner=self.owner)
 
-    def running(self):
-        return self._anim is not None and self._anim.alive
+    def over(self):
+        """Nothing is missing any more: the wave stops where it is."""
+        self.began = None
+        if self._wave is not None and self._wave.alive:
+            self._wave.stop()
 
     def light(self, key):
         """How far the content of `key` has come up: 0.35 in its first frame (it can be read at once), then to 1."""
@@ -1396,29 +1411,22 @@ class Usher:
             return 1.0
         ms = duration("usher-light")
         t = (clock().now() - at) / (min(ms, theme.FAST) if clock().mode.reduced else ms)
-        if t >= 1.0 or freeze.frozen() or not self.running():
-            del self.born[key]
+        if t >= 1.0 or freeze.frozen() or self._lit is None or not self._lit.alive:
             return 1.0
         return 0.35 + 0.65 * ease(t)
 
     def place(self, x, y):
         """The light on an empty place at (x, y): up as the wave reaches it, then resting at a third."""
-        if self.began is None or freeze.frozen():
+        if self.began is None or freeze.frozen() or self._wave is None or not self._wave.alive:
             return 0.33
-        front = (clock().now() - self.began) / duration("usher-wave") * 1.4
+        front = max(0.0, clock().now() - self.began) / duration("usher-wave") * 1.4
         k = (front - math.hypot(x - self.eye[0], y - self.eye[1]) / self.reach) / 0.4
-        return 0.0 if k <= 0 else k if k < 1 else max(0.33, 2.0 - k)
-
-    def _run(self, ms):
-        if self.running():
-            self._anim.on_done = None
-            self._anim.stop()
-        self._anim = clock().animate(ms, lambda _v: self.on_frame(), on_done=self._rest, kind="fade", owner=self.owner)
+        return 0.33 if k <= 0 else 0.33 + 0.67 * k if k < 1 else max(0.33, 2.0 - k)
 
     def _rest(self):
-        self.began = None
+        keys = tuple(self.born)
         self.born.clear()
-        self.on_frame()
+        self.on_frame(keys)
 
 
 GLOW = 10                                       # px the pulse's glow reaches (theme.SHADOWS["bar-dot"]: blur 10)

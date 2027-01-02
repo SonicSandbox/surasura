@@ -573,7 +573,7 @@ def test_the_look_before_a_write_costs_one_question_a_sound_and_one_a_chunk_of_t
                                                                                                monkeypatch):
     clips = _silent_cards(door, lang, tmp_path)
     sa.fill(notes, ledger, clips)
-    assert door.asked.count("multi") == len(ALL) and door.asked.count("notesInfo") == 2
+    assert door.asked.count("multi") == 2 and door.asked.count("notesInfo") == 2 + len(ALL) - 2
     door.asked.clear()
     monkeypatch.setattr(sa, "CHUNK", 17)                # the 51 in three groups: the first was read just now
     sa.fill(notes, ledger, None, field="Hint", tag="u", texts={n: "x" for n in ALL})

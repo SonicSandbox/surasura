@@ -2827,6 +2827,8 @@ class ShellWindow(QMainWindow):
             lst = getattr(page, "list", None)
             if isinstance(lst, rows.RowsView):
                 lst.setCurrentIndex(QModelIndex())
+            if hasattr(lst, "forget_open"):             # ... nor the title standing open on the wall
+                lst.forget_open()
 
     def _show_switched(self, reader, writer):
         self._reader_shown = reader

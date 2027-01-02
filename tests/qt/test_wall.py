@@ -17,6 +17,8 @@ from tests.qt.test_covers_view import _covers_state, poster, ref_of, settle     
 from tests.qt.test_drag import _stones_sheet                                    # noqa: F401 (autouse)
 from tests.qt.test_finished import fin                                          # noqa: F401
 from tests.qt.test_rows_prestudied import seeded, window                        # noqa: F401
+from tests.qt.test_shell_library import _ask, _settings, _switched_to, opened    # noqa: F401
+from tests.test_library_store_support import migrated
 
 LANGUAGES = ("ja", "zh")
 GROUND = 0xff05070a
@@ -254,6 +256,32 @@ def test_a_longer_wait_lights_the_places_from_the_eye_outward(clock):
     u.begin((0, 0), 100)
     clock.advance(motion.duration("usher-wait") + motion.duration("usher-wave") * .3)
     assert u.place(0, 0) > u.place(60, 0) >= 0.33
+
+
+# --- another language's library ------------------------------------------------------------------------------------------ #
+@pytest.mark.parametrize("language, other", (("ja", "zh"), ("zh", "ja")))
+def test_a_language_switch_leaves_no_title_standing_open_on_the_other_librarys_wall(opened, language, other):
+    """Each store numbers its pieces from 1: the other library's title with the same key stood open in its place."""
+    stores = [migrated(one) for one in (language, other)]
+    for store in stores:                                        # (the first show of each, finished)
+        store.set_tier(list(store.ids("now"))[:4], "graduated")
+    _settings(target_language=language)
+    services, win = opened()
+    lst = win.page_widgets["finished"].list
+    assert wait_until(lambda: lst.order, 8)
+    win.show_tab("finished")
+    keys = {_row(lst, n).key for n in range(len(lst.order))}
+    lst.open_title(_row(lst).key)
+    lst.set_figures({"hours": {1: 1.0}, "grew": {}})
+    assert lst.panels and lst.model().open_key in keys
+    was = lst.model().open_key
+    _ask(services, win, other)
+    assert _switched_to(win, services, other, 30)
+    assert wait_until(lambda: lst.order, 8)
+    assert was in {_row(lst, n).key for n in range(len(lst.order))}, "the same key again: what this is about"
+    assert lst.model().open_key is None and not lst.panels and lst.picked_ep is None
+    for store in stores:
+        store.close()
 
 
 # --- the light as the page opens ------------------------------------------------------------------------------------------ #

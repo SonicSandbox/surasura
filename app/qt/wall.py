@@ -870,6 +870,15 @@ class Wall(rows.RowsView):
         self._anim = motion.clock().animate(theme.MOTION["title-open"], frame, on_done=done, owner=self)
         self.opened.emit(key)
 
+    def forget_open(self):
+        """Another library's titles are coming, whose keys can be the same ones: nothing stands open, nor its figures."""
+        if self._moving():
+            self._anim.stop()
+        self.model().open_key, self.picked_ep, self.ep_first = None, None, 0
+        self.panels, self._anim, self.figures = [], None, {}
+        self.updateGeometries()
+        self.viewport().update()
+
     def pick_ep(self, ep):
         self.picked_ep = None if self.picked_ep == ep.id else ep.id
         self.viewport().update(self.panel_rect(self.model().open_key) or QRect())

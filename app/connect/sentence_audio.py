@@ -14,8 +14,8 @@ batch across note types is still one call and one Undo). One writer for every fi
 - **Only an empty field is filled:** each note read again under Anki's write lock just before it is written; a note
   gone, one whose type has no such field, or one whose field holds anything (sound, text, a space) is skipped with its
   why — never overwritten; and once more right before its group is written (`CHUNK`), its clips stored, and a sound's
-  note right before its own write: a field saved in Anki meanwhile is skipped the same way. Nothing else of a note is written: one `updateNoteFields` naming that
-  field alone, then `addTags` with `tag`. **Counted once read back** (one question for the whole call): a note Anki didn't change (open
+  note right before its own write: a field saved in Anki meanwhile is skipped the same way. Nothing else of a note is
+  written: one `updateNoteFields` naming that field alone, then `addTags` with `tag`. **Counted once read back** (one question for the whole call): a note Anki didn't change (open
   in its editor) is skipped, `NOT_APPLIED`, never tagged or put on record; an Undo counts the same way.
 - **The clip** is stored once by its bytes (`surasura-sa-<sha1>.<ext>`; `deleteExisting` false: a file of the
   learner's is never replaced; the same clip for two notes is one file).

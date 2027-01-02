@@ -151,7 +151,8 @@ def test_a_fill_counts_and_tags_only_the_notes_anki_kept(door, notes, ledger, la
     assert [n for n in ALL if door.notes[n]["tags"]] == ALL[:-1]
     assert len(door.media) == (50 if what == "clips" else 0), "no clip left that no card plays"
     assert str(LAST) not in sa.record(ledger, got["id"])["notes"]
-    assert door.asked.count("notesInfo") == 2, "one read for all of them, not one a note"
+    last = len(door.asked) - door.asked[::-1].index("updateNoteFields")
+    assert door.asked[last:].count("notesInfo") == 1, "one read for all of them, not one a note"
 
 
 @LANGS

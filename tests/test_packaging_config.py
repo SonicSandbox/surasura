@@ -1137,6 +1137,17 @@ def _edit(text, old, new):
     return text.replace(old, new)
 
 
+# Installs since 3.0.28 carry this shape: a build with another is an installer update for every one of them (the
+# setup's window instead of the quick in-app update, and no preview goes in by itself). One changed word in the .iss is
+# enough. Change it here only when the installer really has to run on every learner's PC.
+RELEASED_SHAPE = "6ff0aec86a41ab14"
+
+
+def test_the_installer_is_still_the_released_one():
+    assert package_app.install_shape() == RELEASED_SHAPE, \
+        "packaging/surasura.iss changed: every installed Surasura would need the setup's window for this update"
+
+
 def test_the_install_shape_is_16_hex_of_the_shipped_iss():
     shape = package_app.install_shape()
     assert len(shape) == 16 and all(c in "0123456789abcdef" for c in shape)

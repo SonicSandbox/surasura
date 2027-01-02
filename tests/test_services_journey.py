@@ -887,3 +887,86 @@ def test_the_lists_are_never_read_once_a_newer_generate_dropped_the_stamp(monkey
                                                               "replan": lambda self, files: "result"}))
     keeper._landed(previous)
     assert reads == [] and logged == []
+
+
+# --- a whole Generate waits longer than a redraw (GENERATE-OWES) -------------------------------------------------- #
+@pytest.fixture
+def a_list():
+    """A plan file on disk: a list was made before (with none, the first one never waits the longer time)."""
+    with open(os.path.join(h.root(), "no-plan.json.gz"), "wb"):
+        pass
+
+
+def test_the_very_first_list_never_waits_the_longer_quiet_time(monkeypatch):
+    monkeypatch.setattr(J, "WHOLE_S", 30.0)
+    monkeypatch.setattr(J, "SETTLE_S", 0.2)
+    keeper, _c, _r, launches = _keeper(settings={"journey_settle_s": 0.2}, only_moved=lambda: None)
+    keeper.changed("store")                                 # the first files came in
+    assert h.until(lambda: launches.count() == 1, 5)
+    keeper.close()
+
+
+@pytest.mark.parametrize("reason, moved, rule", [("marked", None, True), ("level", None, True), ("settings", None, True),
+                                                 ("store", None, True), ("store", "owed", False), ("start", None, False),
+                                                 ("replan: known", None, False)])
+def test_a_press_that_owes_a_whole_generate_waits_the_longer_quiet_time_a_moves_redraw_and_a_look_dont(
+        reason, moved, rule, monkeypatch, a_list):
+    # Why: five ✓ seconds apart made two or three Generates, each half a minute of a laptop; a move's redraw takes
+    # seconds, and at a start nobody is pressing
+    monkeypatch.setattr(J, "WHOLE_S", 2.0)
+    monkeypatch.setattr(J, "SETTLE_S", 0.25)
+    keeper, _c, _r, launches = _keeper(settings={"journey_settle_s": 0.25}, only_moved=lambda: moved)
+    try:
+        keeper.changed(reason)
+        began = time.monotonic()
+        assert h.until(lambda: launches.count() == 1, 10)
+        waited = launches.times[0] - began
+        assert (waited >= 1.9) is rule and waited < 4, waited
+    finally:
+        keeper.close()
+
+
+def test_the_longer_quiet_time_gives_way_to_a_reader_a_time_of_ones_own_and_the_battery(monkeypatch, a_list):
+    monkeypatch.setattr(J, "WHOLE_S", 30.0)
+    monkeypatch.setattr(J, "SETTLE_S", 0.2)
+    for reason in ("marked", "store"):                      # known to be whole from the press · only once looked at
+        keeper, _c, _r, launches = _keeper(settings={"journey_settle_s": 0.2}, only_moved=lambda: None)
+        keeper.changed(reason)
+        time.sleep(0.9)
+        assert launches.count() == 0 and keeper.coming(), "it waits, and says that it comes"
+        keeper.want("journey")                              # *Journey ↗*: now
+        assert h.until(lambda: launches.count() == 1, 5)
+        assert not keeper.coming()
+        keeper.close()
+    keeper, _c, _r, launches = _keeper(settings={"journey_settle_s": 0.3}, only_moved=lambda: None)
+    keeper.changed("marked")                                # a quiet time set in the settings stands
+    assert h.until(lambda: launches.count() == 1, 5)
+    keeper.close()
+    keeper, _c, _r, launches = _keeper(settings={"journey_settle_battery_s": 0.2}, only_moved=lambda: None,
+                                       battery=lambda: True)
+    keeper.changed("marked")
+    assert h.until(lambda: launches.count() == 1, 5)
+    keeper.close()
+
+
+def test_five_marks_in_a_burst_make_one_generate_and_a_mark_found_taken_back_leaves_the_next_move_quick(monkeypatch, a_list):
+    monkeypatch.setattr(J, "WHOLE_S", 1.5)
+    monkeypatch.setattr(J, "SETTLE_S", 0.2)
+    owed = {"now": True}
+    keeper, _c, _r, launches = _keeper(settings={"journey_settle_s": 0.2}, pending=lambda: owed["now"],
+                                       only_moved=lambda: "owed" if owed.get("move") else None)
+    for _ in range(5):
+        keeper.changed("marked")
+        time.sleep(0.5)                                     # longer than today's quiet time, each of them
+    assert launches.count() == 0 and h.until(lambda: launches.count() == 1, 5)
+    keeper.close()
+    keeper, _c, _r, launches = _keeper(settings={"journey_settle_s": 0.2}, pending=lambda: owed["now"],
+                                       only_moved=lambda: "owed" if owed.get("move") else None)
+    owed["now"] = False                                     # ✓ and its Undo: the look finds nothing
+    keeper.changed("marked")
+    assert h.until(lambda: not keeper.coming(), 5) and launches.count() == 0
+    owed.update(now=True, move=True)
+    keeper.changed("store")
+    began = time.monotonic()
+    assert h.until(lambda: launches.count() == 1, 5) and launches.times[0] - began < 1.2
+    keeper.close()

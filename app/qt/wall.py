@@ -18,7 +18,7 @@ from PyQt6.QtCore import QModelIndex, QPoint, QPointF, QRect, QRectF, Qt, QTimer
 from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPen, QRegion, QTransform
 from PyQt6.QtWidgets import QAbstractItemView, QWidget
 
-from app import theme
+from app import scrub, theme
 from app.qt import covers, motion, rows, stones, strings, style
 from app.services import view_rows
 
@@ -388,7 +388,12 @@ class Wall(rows.RowsView):
                 self._rest()
                 return
             self._lay()
-            refs = self._refs(*self._in_sight(h=like.window().height()))
+            a, b = self._in_sight(h=like.window().height())
+            refs = self._refs(a, b)
+            for n in range(a, min(b, len(self.order))):       # ... and the titles with no picture, a few a turn
+                row = self.model().entries[self.order[n]][1]
+                if row.cover is None or self.tiles.get(row.cover) is None and not self.tiles.coming(row.cover):
+                    self._plain(row.cover_title)
             for ref in refs:
                 self.tiles.get(ref)                 # (used now: the last to go)
             self.tiles.trim(HIDDEN_MB)
@@ -442,6 +447,8 @@ class Wall(rows.RowsView):
 
     def _plain(self, title):
         """The two-colour cover of a title with no picture, or None: drawn a few a frame (`_draw_some`)."""
+        if scrub.drawing():                         # (a picture being taken: its own cover, scrubbed, never kept)
+            return rows.cover(title, self.cw, self.ch, self.dpr, large=True)
         pix = self._drawn.get(title)
         if pix is None and title not in self._to_draw:
             self._to_draw.append(title)
@@ -460,8 +467,9 @@ class Wall(rows.RowsView):
         if len(self._drawn) > 400:                  # (the oldest go: each is drawn again in a fraction of a frame)
             for title in list(self._drawn)[:200]:
                 del self._drawn[title]
-        self.usher.land(done)
-        self._lit(done)
+        if self.isVisible():
+            self.usher.land(done)
+            self._lit(done)
         if self._to_draw:
             self._draw_timer.start(0)
 
@@ -554,7 +562,7 @@ class Wall(rows.RowsView):
             p.setFont(rows.TEXT.font("row-sub", dpr=d))
             p.setPen(rows.c("ink-dim"))
             p.drawText(QRectF(r).adjusted(6, 6, -6, -6), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
-                       "＋\n" + strings.FIN_IMPORT)
+                       scrub.shown("＋\n" + strings.FIN_IMPORT))
         p.restore()
 
     def dress(self, p, row, r, k, focused=False):
@@ -569,9 +577,9 @@ class Wall(rows.RowsView):
         if k > 0:
             p.setOpacity(k)
             g = QLinearGradient(0, r.top() + r.height() * .25, 0, r.bottom())
-            g.setColorAt(0, QColor(4, 7, 12, 0))
-            g.setColorAt(.55, QColor(4, 7, 12, 215))
-            g.setColorAt(1, QColor(4, 7, 12, 245))
+            g.setColorAt(0, rows.faded("shadow", 0))
+            g.setColorAt(.55, rows.faded("shadow", .84))
+            g.setColorAt(1, rows.faded("shadow", .96))
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(g)
             p.drawRoundedRect(QRectF(r), radius, radius)
@@ -587,7 +595,7 @@ class Wall(rows.RowsView):
             p.setFont(rows.TEXT.font("row-sub", 600, d))
             p.setPen(rows.c("ink"))
             p.drawText(QRectF(r.left() + 7, back.top() - 40 * f, r.width() - 14, 36 * f),
-                       Qt.AlignmentFlag.AlignBottom | Qt.TextFlag.TextWrapAnywhere, rows.heard_title(row))
+                       Qt.AlignmentFlag.AlignBottom | Qt.TextFlag.TextWrapAnywhere, scrub.shown(rows.heard_title(row)))
         picked = row.key in self.picked_rows
         if picked or focused or k > 0:
             p.setOpacity(1.0 if picked or focused else k)
@@ -597,7 +605,7 @@ class Wall(rows.RowsView):
         p.setOpacity(1.0)
         if row.studying:
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(4, 7, 12, 200))
+            p.setBrush(rows.faded("shadow", .78))
             box = QRectF(r.left() + 5, r.top() + 5, 20 * f, 20 * f)
             p.drawEllipse(box)
             rows.icon(p, "up", box.adjusted(4, 4, -4, -4), rows.c("accent"), width=1.6)

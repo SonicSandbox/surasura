@@ -137,3 +137,50 @@ def test_a_busy_first_answer_keeps_its_room_and_is_asked_again(tmp_path):
         e.evaluate("window.__busy = false, true")
         assert e.open_wait(f"{BOX}.innerText.includes('1 card made')", 12)
         assert not e.errors()
+
+
+SAID = """(() => { const [one, two] = document.querySelectorAll('#stage [data-ec] .l'); return one.innerText.replace(/\\s+/g, ' ').trim(); })()"""
+
+
+@pytest.mark.parametrize("language, words", [("ja", ["腰かける", "台座", "胴体"]), ("zh", ["味道", "老板", "小吃"])])
+def test_the_end_card_says_how_many_of_its_cards_are_left_to_study_and_when_those_come(tmp_path, language, words):
+    # why: "11 cards made · in about 3 days · 57 before them", ten of the 11 learned: only the one left comes then
+    rows, plan, w = _setup(language)
+    path = str(tmp_path / f"journey-{language}.html")
+    jr.write_page(jr.build(language, rows, facts=_facts(), plan=plan, pitch=_NoPitch(), stamp="1765300000000"),
+                  journey_template(), path)
+    a, b, c = words
+    with Edge() as e:
+        assert e.open("file:///" + path.replace("\\", "/"))
+        e.evaluate("localStorage.clear(), sessionStorage.clear()")
+        e.evaluate(FAKE.replace('if (route !== "episode/cards")', 'if (route === "episode/cards" && window.__answer) return { ok: true, '
+                   'other: {}, left: {}, waits: [], again: [], wait: "x", coming: false, open: false, off: false, ...window.__answer };\n'
+                   '  if (route !== "episode/cards")'))
+
+        def said(cards, learned, queue):
+            answer = json.dumps({"cards": cards, "learned": learned, "queue": queue})
+            e.evaluate(f"window.__answer = {answer}, window.__J.go(0, 1), window.__J.EC.clear(), window.__J.go(0, 2), true")
+            assert e.open_wait(f"{BOX} && !{BOX}.innerText.includes('…')")
+            return e.evaluate(SAID)
+        e.evaluate("window.__J.hello(), true")
+        e.open_wait("window.__J.D.state === 'on'")
+        q = {"limit": 25, "ahead": 57}
+        assert said({a: None, b: None, c: 3}, [a, b], q) == "★ 3 cards made 1 left to study · in about 3 days · 57 before it"
+        assert said({a: None, b: 2, c: 3}, [a], q) == "★ 3 cards made 2 left to study · the next in about 2 days · 57 before it"
+        assert "The last in about 3 days" in e.evaluate(f"window.__J.tipText({BOX}.querySelector('[data-tip]'))")
+        assert said({a: 3, b: 3, c: 3}, [], q) == "★ 3 cards made 3 left to study · in about 3 days · 57 before them"
+        assert said({a: None, b: None, c: 3}, [], q) == ("★ 3 cards made 3 left to study · the next in about 3 days · "
+                                                         "57 before it")             # the others are begun already
+        assert "The last" not in e.evaluate(f"window.__J.tipText({BOX}.querySelector('[data-tip]'))")
+        assert said({a: None, b: None, c: None}, [a], None) == "★ 3 cards made 2 left to study"
+        assert said({a: None, b: None, c: None}, [a, b, c], None) == "★ 3 cards made ✓ all learned"
+        assert said({a: None}, [a], None) == "★ 1 card made ✓ learned"
+        assert said({a: None, b: None, c: None}, [a], {"limit": 0, "ahead": 0}) == (
+            "★ 3 cards made 2 left to study · Anki’s limit is 0 new cards a day")
+        # the known words not read: nothing said of them, and no day said of a card it isn't true of
+        assert said({a: None, b: None, c: 3}, None, q) == "★ 3 cards made the next in about 3 days · 57 before it"
+        assert said({a: None, b: None, c: None}, None, None) == "★ 3 cards made"
+        # marked ✓ on the page a moment ago: learned at once, and the count before the first of the rest isn't known
+        e.evaluate("window.__J.go(0, 0), window.__J.markWord('known'), true")
+        assert said({w[0]: 1, b: 3}, [], {"limit": 25, "ahead": 2}) == "★ 2 cards made 1 left to study · in about 3 days"
+        assert not e.errors()

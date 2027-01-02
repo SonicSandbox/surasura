@@ -631,7 +631,10 @@ def episode_cards(body, app):
               read (`undo.load_queue`); None: not known (no run today, not placed yet, no longer new). The day counts
               today's new cards as studied already (no record says), so a card never comes later than it says
               while you study each day's.
-      queue   {"limit", "ahead"}: that deck's limit, and the new cards before the first of these; None: not known
+      learned the words of `cards` counted as known now, by the ✓ chip's own rule (`card_chip.known_words`): no day
+              is said of them; None: not known
+      queue   {"limit", "ahead"}: that deck's limit, and the new cards before the first of these not learned yet; None:
+              not known
       other   {word: why}: its card is from another episode · left {word: why}: Connect made none, its own reason
               (`level.left_rows`, the ⋯'s *Not made from this episode*)
       waits   the words of `left` whose card comes all the same, no press · again: those of them Connect looks at again
@@ -646,7 +649,7 @@ def episode_cards(body, app):
             or not isinstance(words, list) or len(words) > CARDS_MOST or not all(isinstance(w, str) for w in words)):
         raise door.RouteError(NOT_READ, "refused")
     from app.connect import level
-    from app.services import prestudied
+    from app.services import card_chip, prestudied
     store = prestudied._open(lang)
     try:
         row = store.item(item)
@@ -657,11 +660,15 @@ def episode_cards(body, app):
         rows = level.left_rows(lang, (item,), store, lambda _lang: (None, {(w, "") for w in words}, {name: words}))
     finally:
         store.close()
-    days, queue = _new_days(lang, {w: notes for w, notes in made.items() if notes})
+    made = {w: notes for w, notes in made.items() if notes}
+    known = card_chip.known_words(lang) if made else None
+    learned = None if known is None else [w for w in made if w in known]
+    days, queue = _new_days(lang, {w: notes for w, notes in made.items() if w not in (known or ())})
+    days.update(dict.fromkeys(learned or ()))   # (no day either: a page drawn before reads a day only beside `queue`)
     left = {r["word"]: r["why"] for r in rows if not r["carded"]}
     out = _cards_wait(lang, item, row)
     waits, again = _still_to_come(left, row)
-    return {"cards": days, "queue": queue, **out, "left": left, "waits": waits, "again": again,
+    return {"cards": days, "learned": learned, "queue": queue, **out, "left": left, "waits": waits, "again": again,
             "other": {r["word"]: r["why"] for r in rows if r["carded"]}}
 
 

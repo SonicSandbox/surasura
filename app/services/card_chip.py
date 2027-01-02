@@ -96,6 +96,24 @@ def _store_known(store, last):
     return sig, json.loads(store.get_meta("known_lemmas") or "[]")
 
 
+def known_words(language):
+    """(Any thread.) The words counted as known, by the one rule the chip counts with (`_store_known`), for a reader with
+    no counter of its own (the journey's end card, CARDS-SAY); None: none kept yet, or not readable now."""
+    from app import token_index
+    try:
+        store = token_index.open_reader(language)
+        if store is None:
+            return None
+        try:
+            got = _store_known(store, None)
+        finally:
+            store.close()
+    except Exception as e:
+        print(f"Card chip: the known words couldn't be read ({e!r})")
+        return None
+    return None if got is None else set(got[1])
+
+
 def _listed_words(language, ids):
     """{item_id: {word: on the list then}} from Connect's ledger (read-only), or None when it can't be read now."""
     try:

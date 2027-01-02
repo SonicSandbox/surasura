@@ -340,6 +340,11 @@ def art(title, w, h, dpr, ref=None):
 
 
 # --- icons (painted: one colour, recoloured per state, 05 §5.6) ----------------------------------------------------- #
+# the star on Anki's mark: its ten points from its centre, in the icon's width
+_STAR = [(r * math.cos(a), r * math.sin(a)) for r, a in ((0.09 if k % 2 else 0.22, math.pi * k / 5 - math.pi / 2)
+                                                         for k in range(10))]
+
+
 def icon(p, kind, rect, colour, width=1.6):
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -422,12 +427,10 @@ def icon(p, kind, rect, colour, width=1.6):
     elif kind == "anki":                             # Anki's mark: a card with a star on it
         p.drawRoundedRect(r.adjusted(w * 0.16, h * 0.06, -w * 0.16, -h * 0.06), 1.8, 1.8)
         star = QPainterPath()
-        cx, cy, ro, ri = x + w * 0.5, y + h * 0.5, w * 0.22, w * 0.09
-        for k in range(10):
-            a = math.pi * k / 5 - math.pi / 2
-            rad = ro if k % 2 == 0 else ri
-            pt = QPointF(cx + rad * math.cos(a), cy + rad * math.sin(a))
-            star.moveTo(pt) if k == 0 else star.lineTo(pt)
+        cx, cy = x + w * 0.5, y + h * 0.5
+        star.moveTo(cx + w * _STAR[0][0], cy + w * _STAR[0][1])
+        for dx, dy in _STAR[1:]:
+            star.lineTo(cx + w * dx, cy + w * dy)
         star.closeSubpath()
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(colour)
@@ -468,11 +471,20 @@ def icon(p, kind, rect, colour, width=1.6):
     p.restore()
 
 
-STATUS_ICON = {"in_anki": "check", "mining": "mining", "waiting": "waiting", "mine_rest": "check", "mine": "mine",
+STATUS_ICON = {"mining": "mining", "waiting": "waiting", "mine_rest": "check", "mine": "mine",
                "no_media": "no_media", "no_subs": "waiting",           # SRC W1b: a video waiting for its subtitle
                "asked": "waiting",                                     # R47: an ask Connect has read
                "books": "waiting",                                     # alpha 4 M1: waits for Anki Miner to read books
                "retry": "mine"}                                        # Mattias #5: Anki Miner stopped on it: Try again
+
+
+def status_icon(status):
+    """The icon a status draws. In Anki: the card's own sign beside its number, the ✓ only where no card is left — one
+    choice for the closed row, Up Next, an opened episode's pill and a Finished row (CARDS-SAY)."""
+    if status.kind == "in_anki":
+        return "anki" if status.label else "check"
+    return STATUS_ICON.get(status.kind, "dot")
+
 
 # --- P4.1 L2: the stones' actions (4.1.11; RUNBOOK C2, C3, C6, IK S7). A status that is a button: Waiting's icon is
 # *Mine now*, Mine is *Mine this*, No video offers *Link…* (alpha 4 M1: *Mine text* gone). Its part's payload is an `Ask` (`id`: its first
@@ -857,8 +869,8 @@ def paint_pill(p, status, rect, dpr=1.0, audio=False):
     else:                                           # row 38: the icon alone, centred
         ic = QRectF(rect.center().x() - 6.5, rect.center().y() - 6.5, 13, 13)
     colour = style.qcolor(col[ink])
-    kind = STATUS_ICON.get(status.kind, "dot")
-    icon(p, "no_audio" if audio and kind == "no_media" else kind, ic, colour)
+    kind = status_icon(status)
+    icon(p, "no_audio" if audio and kind == "no_media" else kind, ic, colour, width=1.3 if kind == "anki" else 1.6)
     if text:
         TEXT.draw(p, ic.right() + 6 * f, rect.center().y(), text, "status-pill", rect.right() - ic.right() - 6 * f,
                   colour, dpr=dpr)
@@ -2490,8 +2502,7 @@ class RowDelegate(QStyledItemDelegate):
             return
         side = rl("anki-icon")
         if status.kind == "in_anki":                 # CARD-LEFT: none left to study — the ✓ alone
-            icon(p, "anki" if status.label else "check", QRectF(r.left() + 2, mid - side / 2, side, side), c("ok"),
-                 width=1.3)
+            icon(p, status_icon(status), QRectF(r.left() + 2, mid - side / 2, side, side), c("ok"), width=1.3)
             if status.label:
                 TEXT.draw(p, r.left() + 2 + side + 5, mid, status.label, "status-pill", r.width(), c("ok"), weight=700,
                           dpr=dpr, elide=False)

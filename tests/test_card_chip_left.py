@@ -300,7 +300,7 @@ def test_a_first_screens_cache_from_before_the_update_reads_its_own_cards_and_ne
         assert rows[0].episodes[0].status.label == "9", "its own cards, as when not counted yet"
         st, _ = vr.status_of([types.SimpleNamespace(cards=9, mined=True, mining=False, missing=False, removed=False,
                                                     in_top=False, deleted=False, waiting=False)], "video", None, 22)
-        assert st.label == "9" and st.tip == vr.STRINGS["tip_in_anki"].format(n=9)
+        assert st.label == "9" and st.tip == "9 cards made from this episode"
     finally:
         WORKS.clear()
 

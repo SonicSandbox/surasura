@@ -272,6 +272,7 @@ class LibraryReader:
         self.chips = chips
         self._elsewhere = None if chips is None else {}
         self._elsewhere_new = False
+        self._chip_numbers = None                   # CARDS-SAY: the numbers' version the counter was last told
         self._chip_rows = {}                        # key -> the row the last build asked for
         if chips is not None:
             import weakref
@@ -598,8 +599,10 @@ class LibraryReader:
             old -= {tuple(e.id for e in r.episodes) for r in rows if r.status is not None and r.status.kind == "in_anki"}
             if ids or old:
                 self.chips.forget(ids, old)
-        if asks or keys:
-            self.chips.want(asks, keys)
+        version = self._numbers_version
+        if asks or keys or version != self._chip_numbers:      # CARDS-SAY: other numbers, other new words
+            self._chip_numbers = version
+            self.chips.want(asks, keys, version)
 
     def _seed_chips(self):
         """The last answers on disk, until the counter answers (the first build after the first screen keeps the

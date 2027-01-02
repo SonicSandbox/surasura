@@ -39,15 +39,19 @@ counts its words once. Qt-free (`tests/test_import_guard.py`); the rows say what
   known yet and how many are. Beside them, {("level", key):
   (at, below)}: of the cards Connect made from it, how many words were on the list (*at your level*) and how many
   were i+1 words below it (Sonic's lean A, 2026-11-18: *Only i+1* makes both; the hover says so honestly) — from the
-  job's pick (`ledger.listed_of`), only where every made word says which. Handed on (`on_change`) only
+  job's pick (`ledger.listed_of`), only where every made word says which. And {("new", key): (n, none)}: of the n words
+  its *N new* counts (`new_words`: the window's numbers, in memory), how many have no card now (CARDS-SAY) — none said
+  while Anki's new cards were never read or the words made can't be. Handed on (`on_change`) only
   when one moved, as one new dict; the reader rebuilds only the rows whose answer moved (S19).
 
 Everything runs on this counter's own worker — never the window's thread, nor the reader's — and, in the window's
 process, only while the window rests (`window_idle`: a round starts when it is idle, and the cold read of the mined
 files waits out a young window stretch between files, as the reader's build does between rows).
 """
+import itertools
 import json
 import os
+import re
 import threading
 import time
 from array import array
@@ -57,6 +61,7 @@ from app.services import window_idle
 SAVE_S = 30.0                 # answers moving: written at most this often (the studied words: whenever they change)
 RETRY_S = 5.0                 # the token store couldn't be read (locked, busy): the round is tried again this much later
 CACHE_VERSION = 1
+_KATAKANA = re.compile("[ァ-ヶ]")
 _NONE = frozenset()          # (an item in no row: nothing to add, no set made for it)
 
 
@@ -167,7 +172,7 @@ class Chips:
 
     def __init__(self, language, on_change=None, worker=None, open_tokens=None, data_dir=None, read_made=None,
                  read_backlog=None, backlog_stamp=None, cache_file=None, clock=None, read_listed=None, tokenize=None,
-                 read_known=None, read_left=None):
+                 read_known=None, read_left=None, new_words=None):
         from app.services.automation import Worker
         self.language = language
         self.on_change = on_change
@@ -183,7 +188,9 @@ class Chips:
         self._clock = clock or time.monotonic
         self._tokenize = tokenize                  # Kyou-KN: the analyzer's, made on this worker when a kana card asks
         self._read_known = read_known or _store_known      # CARD-LEFT: (store, last sig) -> (sig, lemmas) | None
+        self.new_words = new_words                 # CARDS-SAY: item_id -> its new words' spellings | None
         self._lock = threading.Lock()
+        self._numbers = None                       # the numbers' version the reader last built with
         self._asks = {}                    # item_id -> its newest ask (rel_path, disk, cards)
         self._row_asks = set()             # the rows of several files asked
         self._owed = False
@@ -213,6 +220,11 @@ class Chips:
         self._known_sig = None             # the store's `known_sig` they were read at
         self._level = {}                   # item_id -> (at your level, below it) of the cards it made (lean A)
         self._no_card = {}                 # RR-FIX (C): item_id -> ((word, why), …) its newest pick made no card for
+        self._new = {}                     # CARDS-SAY: item_id -> its new words (`_spelled`), as `_new_at` had them
+        self._new_at = None                # the numbers' version they were read at
+        self._spelling = {}                # a new word's spellings -> their ints, as the last read held them
+        self._folded = frozenset()         # ints: the backlog's katakana words in hiragana (Japanese)
+        self._made_read = False            # the words made could be read when last asked
         self._tokens = None
         self._dirty_at = None              # when the answers on disk fell behind
         self._handed = {}
@@ -257,8 +269,13 @@ class Chips:
                 self._seed = {k: n for k, n in out.items() if not (type(k) is tuple and k[:1] == ("level",))}
         return out
 
-    def want(self, asks, rows=()):
+    def want(self, asks, rows=(), numbers=None):
+        """(The class's words.) `numbers`: the version of the numbers the rows were built with — another one, a round
+        reads the new words again (CARDS-SAY)."""
         with self._lock:
+            if numbers is not None and numbers != self._numbers:
+                self._numbers = numbers
+                self._owed = True
             for item_id, ask in asks.items():
                 if ask is None:
                     if self._asks.pop(item_id, None) is not None:
@@ -338,7 +355,9 @@ class Chips:
                     asks, rows = dict(self._asks), set(self._row_asks)
                     studied, self._studied_new = self._studied_new, None
                     said, self._said_new = self._said_new, None
+                    numbers = self._numbers
                 try:
+                    self._read_new(asks, numbers)
                     self._count(asks, rows, studied, said)
                 except Exception as e:                 # (review H-F3) never half-applied: all counted again
                     print(f"Card chip: a count failed, counted again at the next ask ({e!r})")
@@ -356,6 +375,7 @@ class Chips:
         self._studied, self._backlog, self._backlog_at = set(), set(), None
         self._backlog_said = frozenset()
         self._known, self._known_sig = frozenset(), None
+        self._new, self._new_at, self._made_read = {}, None, False
         if self._studied_words is not None:
             with self._lock:
                 if self._studied_new is None:
@@ -392,6 +412,42 @@ class Chips:
             analyzer.SANITIZE_JA = True
             self._tokenize = analyzer.JapaneseTokenizer().tokenize
         return self._tokenize
+
+    def _read_new(self, asks, numbers):
+        """(The worker.) CARDS-SAY: the new words of the asked episodes (`new_words`, in memory: no file), all again when
+        the numbers moved, else the episodes asked since."""
+        if self.new_words is None or numbers is None:
+            return
+        held, new, was = self._new if numbers == self._new_at else {}, {}, self._spelling
+        self._spelling = {} if not held else was           # (kept for the words still new: most are, a drop later)
+        try:
+            for i in asks:
+                if i not in held:
+                    window_idle.pause()
+                new[i] = held[i] if i in held else self._spelled(self.new_words(i), was)
+            self._new = new
+        except Exception as e:                         # never the ✓'s count with it: no line until they are read
+            print(f"Card chip: the new words couldn't be read ({e!r})")
+            self._new = {}
+        self._new_at = numbers
+
+    def _spelled(self, words, was):
+        """New words as the count reads them: (every spelling's int, each word's own) — a Japanese one in katakana under
+        its hiragana too, as the backlog's (`_folded`) — or None. `was`: the words the last read spelled."""
+        if words is None:
+            return None
+        each = []
+        for w in words:
+            got = was.get(w)
+            if got is None:
+                said = w
+                if self.language == "ja" and any(map(_KATAKANA.search, w)):
+                    from app.anki_match import fold_kana
+                    said = {*w, *map(fold_kana, w)}
+                got = tuple(map(self._int, said))
+            self._spelling[w] = got
+            each.append(got)
+        return frozenset(itertools.chain.from_iterable(each)), each
 
     def _count(self, asks, rows, studied, said=None):
         window_idle.wait()                             # Up next 2: a round starts while the window rests
@@ -446,7 +502,11 @@ class Chips:
                 self._backlog_at = stamp
                 pairs = frozenset(w for w in words if isinstance(w, tuple))
                 self._backlog_said = pairs
-                new = {self._int(w) for w in {w for w in words if isinstance(w, str)} | self._read_in(pairs)}
+                plain = {w for w in words if isinstance(w, str)}
+                new = {self._int(w) for w in plain | self._read_in(pairs)}
+                if self.language == "ja":
+                    from app.anki_match import fold_kana
+                    self._folded = frozenset(self._int(fold_kana(w)) for w in plain if _KATAKANA.search(w))
                 swap(self._backlog, new)
                 self._backlog = new
         known_before = self._known
@@ -463,6 +523,8 @@ class Chips:
             if looked is None or looked[2] != ask[2]:
                 made_owed.append(item_id)
         made = self._read_made(self.language, made_owed) if made_owed else {}
+        if made_owed:
+            self._made_read = made is not None
         listed = self._read_listed(self.language, made_owed) if made_owed and made is not None else None
         if made_owed and made is not None and listed is None:
             self._failed = True                        # (review L-S1) the ledger busy: its split read again later
@@ -770,6 +832,20 @@ class Chips:
             words = tuple({w: (w, why) for i in key for w, why in left.get(i, ())}.values())
             if words:
                 out[("left", key)] = words
+        # CARDS-SAY: of its new words, the ones no card holds now — never one the line above names already
+        if self._made_read and self._backlog_at is not None:
+            bare, on = {}, self._ref.keys()                    # item_id -> its new words with no card
+            for i, got in self._new.items():
+                if got is not None:
+                    hits = (on & got[0]) | (self._folded & got[0])
+                    bare[i] = [w for w in got[1] if hits.isdisjoint(w)] if hits else got[1]
+            for key in [*bare, *self._rows]:
+                held = [i for i in (key if type(key) is tuple else (key,)) if i in bare]
+                n = sum(len(self._new[i][1]) for i in held)    # (each word is new in one file: once)
+                if n:
+                    named = {ids.get(w) for w, _why in out.get(("left", key), ())}
+                    out[("new", key)] = (n, sum(len(bare[i]) if not named else
+                                                sum(1 for w in bare[i] if named.isdisjoint(w)) for i in held))
         return out
 
     def _hand(self):
@@ -825,7 +901,7 @@ class Chips:
                             if (w, s) in self._reads],
                   "items": {str(k): list(n) for k, n in handed.items() if not isinstance(k, tuple)},
                   "rows": {",".join(map(str, k)): list(n) for k, n in handed.items()
-                           if isinstance(k, tuple) and k[:1] not in (("level",), ("left",))},     # (C: never kept)
+                           if isinstance(k, tuple) and k[:1] not in (("level",), ("left",), ("new",))},   # (never kept)
                   "levels": {(str(k[1]) if not isinstance(k[1], tuple) else ",".join(map(str, k[1]))): list(n)
                              for k, n in handed.items() if isinstance(k, tuple) and k[:1] == ("level",)}}
         tmp = f"{path}.tmp"

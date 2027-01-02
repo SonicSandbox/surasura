@@ -2903,6 +2903,13 @@ class Numbers:
             rel = {f_of[i]: files[f_of[i]][0] for i in ids if i in f_of}
             return TitleAnswer(new, before, eng is not self._engine, self._plan_path(), key, self._data_dir, rel)
 
+    def new_words(self, item_id):
+        """CARDS-SAY (any thread): the words this item's *N new* counts (`Engine.new_words`), or None when its row shows
+        none or the last plan's, kept (faded)."""
+        with self._lock:
+            shown = self._shown
+            return None if shown is None or shown[0] is not self._engine else shown[0].new_words(item_id)
+
     def held_new(self, titles):
         """WL-5 (any thread): *Best to mine next*'s count, the rows' rule (`Engine.held_new`: as if at the top of
         Current) — `titles`: each a list of item ids, a title's unwatched files in its order. -> (stamp, data_dir,

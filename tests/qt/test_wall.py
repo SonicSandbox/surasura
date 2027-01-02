@@ -387,6 +387,17 @@ def test_what_a_scroll_comes_to_starts_no_light(slow):
     assert lst.usher.began is None
 
 
+def test_the_covers_room_is_small_and_grows_with_the_screen_within_bounds():
+    """1,000 titles scrolled to the end kept 96 MB of covers, whatever the screen showed."""
+    low, high = qcovers.WALL_MB
+    tiles = qcovers.Tiles(lambda _refs: None)
+    for size, covers, room in (((159, 225), 36, low), ((320, 440), 55, None), ((320, 440), 400, high)):
+        tiles.set_look(size, 8, GROUND)
+        tiles.screens(covers)
+        assert tiles.room_mb == room if room else low < tiles.room_mb < high
+        assert room == high or tiles.fits() >= 2 * covers, "the screen's own, and as much again ahead of a scroll"
+
+
 def test_no_more_is_read_ahead_than_the_covers_room_holds_beside_the_screens_own(wall, monkeypatch):
     """A very large window: covers read ahead pushed out the ones on screen, which were then read again."""
     _seed, _win, lst = wall()

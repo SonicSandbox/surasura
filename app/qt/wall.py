@@ -242,6 +242,7 @@ class Wall(rows.RowsView):
         if look[0] != self.tiles.size:
             self._drawn.clear()
         self.tiles.set_look(*look)
+        self.tiles.screens((self.viewport().height() // self.step + 1) * self.cols)
         big = self.ph - gap
         self.large.set_look((round(snap(big * CELL / CELL_H) * d), round(big * d)), theme.RADII["cover-tile"] * d, self.ground)
         keys = {self.model().entries[i][1].key for i in self.order}

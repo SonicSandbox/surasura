@@ -52,7 +52,7 @@ SHAPES = ("row", "tile", "stack", "stand", "art")
 _RADIUS = {"row": "cover-row", "tile": "cover-tile", "stack": "cover-stack", "stand": "cover-tile"}
 SHOWN = ("file", "user", "anilist", "tmdb", "youtube", "bilibili")      # the record's sources that name a picture
 
-WALL_MB = 96                    # a wall's own room (`Tiles`) while it shows: 270 covers at 200 %, 480 at 150 %
+WALL_MB = (40, 96)              # a wall's own room (`Tiles`) while it shows: 2.5 screens of its covers, within these
 TILE_READERS = (6, 2)           # a wall's reading threads, at most: for what is looked at, and ahead of a scroll
 
 _held = OrderedDict()           # key -> (QPixmap, path, stat)
@@ -334,7 +334,7 @@ class Tiles:
     `ground`: the colour its corners are cut in; `dim`: a faint grey picture (an empty place's). `owner`: the widget
     they are for (gone: nothing lands any more). GUI thread, but for `_work`."""
 
-    def __init__(self, on_ready, room_mb=WALL_MB, owner=None):
+    def __init__(self, on_ready, room_mb=WALL_MB[0], owner=None):
         from app.qt import bridge
         self.on_ready, self.room_mb = on_ready, room_mb
         self.size, self.radius, self.ground = (0, 0), 0, 0
@@ -461,6 +461,11 @@ class Tiles:
         if refs:
             self.trim(self.room_mb)
             self.on_ready(refs)
+
+    def screens(self, covers):
+        """`covers` fit on the screen: room for 2.5 screens of them, so a scroll meets none still to be read."""
+        mb = 2.5 * covers * self.size[0] * self.size[1] * 4 / 1024 / 1024
+        self.room_mb = min(max(WALL_MB[0], mb), WALL_MB[1])
 
     def fits(self):
         """How many pictures of this size its room holds."""

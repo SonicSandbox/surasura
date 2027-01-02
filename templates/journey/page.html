@@ -2347,7 +2347,7 @@ function setRowHtml(s) {
   return `<div class="srow" data-set="${s.k}"><span class="sl">${esc(s.name)} <button class="q" data-shelp="${s.k}" aria-label="About ${esc(s.name)}">?</button></span><span class="seg">${s.opts.map(([val, t]) => `<button data-val="${esc(JSON.stringify(val))}" class="${String(v) === String(val) ? "on" : ""}">${esc(t)}</button>`).join("")}</span>${wait}${data}</div>`;
 }
 function openSettings() {
-  sheet("set-sheet", `<h3>The journey's settings</h3><div class="counts">The same rows as Settings › App › Journey in Surasura.</div>${SETTINGS.map(setRowHtml).join("")}<div id="shelp"></div>`);
+  sheet("set-sheet", `<h3>The journey's settings</h3><div class="counts">The same rows as Settings › Journey page in Surasura.</div>${SETTINGS.map(setRowHtml).join("")}<div id="shelp"></div>`);
 }
 function drawSetRow(k) {                                // the settings sheet: only the row that changed
   const el = document.querySelector(`#set-sheet .srow[data-set="${k}"]`), s = SETTINGS.find((x) => x.k === k);

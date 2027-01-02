@@ -1,7 +1,7 @@
 # How Surasura Reads Your Content
 
 - What counts as one word — so your list and your cards make sense
-- Every **Setting** below is in Settings › Language & Parsing
+- Every **Setting** below is in Settings › One word
 - **Right** = hand-checked on a 2,000-file library
 - ⚖️ = left as it is, on purpose
 - Sentences with a serious mistake: **1 in 9 → 1 in 27**

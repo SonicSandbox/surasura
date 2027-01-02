@@ -10,8 +10,8 @@ An update changes only the program. **Your library, known words, word lists and 
 3. Not now? **Later** keeps it in the bar. **Skip this version** doesn't offer it again (the next one comes as usual);
    **Settings › App › Offer vX again** brings it back. **What's new ↗** opens its notes.
 
-- **Settings › App › Check for updates**: off, Surasura asks GitHub nothing at start.
-- **Settings › App › Update automatically**: one-click updates for small releases. A big release always downloads by
+- **Settings › App › Updates › Off**: Surasura asks GitHub nothing at start.
+- **Settings › App › Updates › One click**: one-click updates for small releases. A big release always downloads by
   hand: **Download** opens its page.
 - An update that can't finish (no internet) leaves your version running, and one cut off (a power cut) finishes or
   undoes itself at your next sign-in. What went wrong is noted in

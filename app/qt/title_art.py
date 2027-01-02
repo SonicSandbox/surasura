@@ -61,6 +61,7 @@ class TitleArt(QObject):
         self._asking, self._ask_next = False, None
         self._rise = self._rising = None
         self._stale = set()                     # its banner came meanwhile: let go as it closes
+        self._early = set()                     # it came while its title was closing: shown from its next opening
         self._near = QTimer(self, singleShot=True, interval=NEAR_MS, timeout=self._read_near)
         self._settle = QTimer(self, singleShot=True, interval=SETTLE_MS, timeout=self._again)
         self._near_row, self._open_row = None, None
@@ -81,13 +82,14 @@ class TitleArt(QObject):
         """(its picture, whether it is as large as its panel, how far its light is up), or None."""
         key = (row.key, row.cover)
         got = self.held.get(key)
-        return None if got is None else (got[0], got[1] == self._look(row), self.lit if key == self._rising else 1.0)
+        return None if got is None or key in self._early else (got[0], got[1] == self._look(row), self.lit if key == self._rising else 1.0)
 
     def open(self, row):
         """`row`'s title opens (None: what stood open closes). Its kept art is read at once; it is made only when the panel
         stands (`stands`): beside the opening both would take twice as long."""
         self.key, self._open_row = None if row is None else (row.key, row.cover), row
         if row is not None:
+            self._early.discard(self.key)
             if self.key in self.held:
                 self.held.move_to_end(self.key)
             self._want(row, make=False)
@@ -100,6 +102,8 @@ class TitleArt(QObject):
         for key in self._stale - {self.key}:
             self._stale.discard(key)
             self.held.pop(key, None)
+        self._early.clear()
+        self._let_go()
 
     def follow(self, row):
         """The open title as a newer view tells it: another cover is another picture."""
@@ -134,6 +138,7 @@ class TitleArt(QObject):
         self._settle.stop()
         self.held.clear()
         self._stale.clear()
+        self._early.clear()
         self.key = self._next = self._ask_next = self._near_row = self._open_row = None
 
     # --- made and read, one at a time --------------------------------------------------------------------------------- #
@@ -177,15 +182,23 @@ class TitleArt(QObject):
                 fresh = key not in self.held
                 self.held[key] = (QPixmap.fromImage(image), look, source)
                 self.held.move_to_end(key)
-                for old in [k for k in self.held if k != self.key and k != key][:max(0, len(self.held) - HELD)]:
-                    del self.held[old]
-                if key == self.key:
+                self._let_go(key)
+                if key != self.key:
+                    if fresh and any(x.key == key[0] for x in self.view.panels):
+                        self._early.add(key)
+                else:
                     if fresh:
                         self._come_up(key)
                     self.changed()
             if make and not wide and key == self.key:
                 self._ask(row, turn)
         self._go()
+
+    def _let_go(self, new=None):
+        """The longest unused past `HELD` go; one whose title still stands in the wall, or closes, stays."""
+        stay = {self.key, new} | {k for k in self.held if k[0] in {x.key for x in self.view.panels}}
+        for old in [k for k in self.held if k not in stay][:max(0, len(self.held) - HELD)]:
+            del self.held[old]
 
     def _come_up(self, key):
         """The first time: out of the dark, as light. With less motion it is simply there."""

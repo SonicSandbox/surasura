@@ -4,6 +4,7 @@ import pytest
 
 pytest.importorskip("PyQt6")
 from PyQt6.QtCore import QPoint, QRect, Qt
+from PyQt6.QtGui import QImage, QPainter, QRegion
 from PyQt6.QtTest import QTest
 
 from app.qt import covers as qcovers
@@ -138,6 +139,76 @@ def test_the_month_stands_beside_the_scroll_bar_never_over_a_cover(wall):
     assert month.name == lst.months[lst._in_sight()[0]]
     covers_at = QRect(lst.viewport().mapTo(page, QPoint(0, 0)), lst.viewport().size())
     assert not month.geometry().intersects(covers_at) and page.rect().contains(month.geometry())
+
+
+def _screen_after(before, after, did, d):
+    """What is on the screen once `did` (the viewport's moves and repaints, in their order) was done to `before`."""
+    dev = lambda r: QRect(round(r.x() * d), round(r.y() * d), round(r.width() * d), round(r.height() * d))
+    out, painted = before.copy(), QRegion()
+    for what in did:
+        if what[0] == "paint":
+            painted += what[1]
+            continue
+        rect, dy = what[1:]
+        to = rect.translated(0, dy) & rect
+        part, p = out.copy(dev(to.translated(0, -dy))), QPainter(out)
+        p.drawImage(dev(to).topLeft(), part)
+        p.end()
+        painted += QRegion(rect) - QRegion(to)
+    if not painted.isEmpty():
+        p = QPainter(out)
+        p.scale(d, d)
+        p.setClipRegion(painted)
+        p.resetTransform()
+        p.drawImage(0, 0, after)
+        p.end()
+    return out
+
+
+@pytest.mark.parametrize("language, covers_by, ms", (("ja", 1, 16), ("zh", 1, 16), ("ja", 3, 16), ("zh", 3, 90)))
+def test_every_frame_of_an_opening_leaves_the_screen_as_a_whole_repaint_would(wall, clock, monkeypatch, language, covers_by, ms):
+    """A frame moves the lines of covers on the screen and paints only what changed: a rectangle short, and a cover's
+    trail or a strip of the old picture stays there until something else paints it. Large covers: several lines, that
+    scroll; `ms`: a slow machine's long steps."""
+    monkeypatch.setattr(wall_module, "CELL", wall_module.CELL * covers_by)
+    monkeypatch.setattr(wall_module, "CELL_H", wall_module.CELL_H * covers_by)
+    _seed, _win, lst = wall(language)
+    vp, did = lst.viewport(), []
+    clock.advance(2000, 16)                             # (the page's own light is over)
+    settle()
+    update, scroll = vp.update, vp.scroll
+    monkeypatch.setattr(vp, "update", lambda *w: (did.append(("paint", QRegion(w[0]) if w else QRegion(vp.rect()))), update(*w)))
+    monkeypatch.setattr(vp, "scroll", lambda dx, dy, *r: (did.append(("move", r[0] if r else vp.rect(), dy)), scroll(dx, dy, *r)))
+
+    def shot():
+        pic = vp.grab().toImage().convertToFormat(QImage.Format.Format_RGB32)
+        pic.setDevicePixelRatio(1)
+        return pic
+
+    last, moved = len(lst.order) - 1, 0
+    half = lambda: lst.open_title(_row(lst, 1).key)
+    steps = [(lambda: lst.open_title(_row(lst).key), 99), (half, 4), (lambda: lst.open_title(_row(lst, last).key), 5),
+             (lambda: lst.pick_ep(_row(lst, last).episodes[0]), 1), (lambda: lst.open_title(_row(lst).key), 99),
+             (lambda: lst.open_title(None), 99)]
+    for n, (act, frames) in enumerate(steps):
+        act()
+        did.clear()
+        before = shot()                                 # (the press itself paints nothing: its first frame does)
+        for frame in range(frames):
+            clock.advance(ms, ms)
+            mine = list(did)
+            after = shot()
+            did.clear()
+            moved += any(w[0] == "move" for w in mine)
+            on_screen = _screen_after(before, after, mine, lst.dpr)
+            if on_screen != after:                      # (a rounded corner may be one of 255 off where it was cut)
+                off = [(x, y) for y in range(after.height()) for x in range(after.width())
+                       if max(abs(a - b) for a, b in zip(on_screen.pixelColor(x, y).getRgb(), after.pixelColor(x, y).getRgb())) > 1]
+                assert not off, (n, frame, off[0], off[-1], len(off))
+            before = after
+            if not lst._moving() and not mine:
+                break
+    assert moved > 5, "the lines are moved, not painted again"
 
 
 # --- the heading's hours ------------------------------------------------------------------------------------------------ #

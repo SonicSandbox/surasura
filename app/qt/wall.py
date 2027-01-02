@@ -10,6 +10,7 @@ place of its own (its name shows beside the scroll bar while it moves: `_Month`,
 - **Loading:** the first screen is read while the page is still hidden and the window rests, so it is simply there. Else
   what is in sight is read first, from the eye outward; then the rows a scroll comes to. `motion.Usher` lights it in.
 - **A title opens in place** (`_Panel`, one clock): the rows part, its cover goes to the panel's left. At rest nothing runs.
+  A frame of it moves the lines of covers as they stand on the screen and paints only what changed (`_slid`).
 """
 import math
 import time
@@ -154,6 +155,7 @@ class Wall(rows.RowsView):
         self.glow = {}                              # row key -> how far its hover look is in
         self._glowing = set()
         self._anim = None
+        self._parting = False                       # an opening's frame is setting its places now
         self._drawn = {}                            # a title with no picture -> its two-colour cover at this size
         self._to_draw = []
         self.month = _Month(self, parent or self)
@@ -356,6 +358,8 @@ class Wall(rows.RowsView):
             for ref in refs:
                 self.tiles.get(ref)                 # (wanted soon: the last to go)
             self.tiles.ask(refs, now=False)
+        if self._parting:
+            return                                  # (an opening's own frame, the last too: it moves the lines itself)
         if self._moving():
             self.viewport().update()
         else:
@@ -556,6 +560,10 @@ class Wall(rows.RowsView):
         gaps = QRegion(clip)                                         # the ground between the places only: a cover is
         for _n, r in places:                                         # whole, and painting under it is half its cost
             gaps -= QRegion(r)
+        for x in self.panels:                                        # (an open one's corners alone show the stone)
+            r, edge = self.panel_rect(x.key) or QRect(), theme.RADII["cover-tile"]
+            if r.height() > 2 * edge:
+                gaps -= QRegion(r.adjusted(0, edge, 0, -edge)) + QRegion(r.adjusted(edge, 0, -edge, 0))
         if not gaps.isEmpty():
             p.setClipRegion(gaps)
             p.fillRect(event.rect(), rows.c("case-stone"))
@@ -797,15 +805,18 @@ class Wall(rows.RowsView):
         if r is None or i is None or not clip.intersects(r.adjusted(0, -self.step, 0, 0)):
             return
         row, k, d, f = self.model().entries[i][1], panel.k, self.dpr, rows.fz()
-        g, full = self.panel_parts(row, r), round(self.large.size[1] / d)
+        g = self.panel_parts(row, r)
         p.save()
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         radius, art = theme.RADII["cover-tile"], self.art.of(row)
-        if art is not None and art[1:] == (True, 1.0):      # (nothing is painted under the art: a quarter of a frame)
-            p.setClipRect(QRect(r.left(), r.top(), g["cover"].width() + 1, r.height()))
+        under = art is None or art[1:] != (True, 1.0)       # (nothing is painted under the art: a quarter of a frame)
+        p.setClipRect(r if under else QRect(r.left(), r.top(), g["cover"].width() + 1, r.height()))
         p.setPen(Qt.PenStyle.NoPen)                 # cut into the stone too, its lower edge lit
         p.setBrush(rows.c("case-lip"))
+        p.save()
+        p.setClipRect(r.adjusted(0, max(0, r.height() - radius - 2), 0, 0), Qt.ClipOperation.IntersectClip)
         p.drawRoundedRect(QRectF(r), radius, radius)
+        p.restore()
         p.setBrush(rows.c("case-night"))            # (its art's blacks are this colour: it has no edge)
         p.drawRoundedRect(QRectF(r).adjusted(0, 0, 0, -1.3), radius, radius)
         for x, y, a in ((0, 9 * f, .9), (4 * f, 0, .5)):
@@ -856,17 +867,19 @@ class Wall(rows.RowsView):
                 p.drawEllipse(at, 14 * f, 14 * f)
                 rows.TEXT.draw(p, g["x"], g["said"], self.ep_tip(ep), "row-title", room, rows.c("ink"), dpr=d)
         p.setClipping(False)
-        tile = self.place_rect(self._place_of(panel.key))            # its cover on its way from the wall
         big = self.large.get(row.cover) if row.cover is not None else None
         pix = big or (self.tiles.get(row.cover) if row.cover is not None else None) or self._drawn.get(row.cover_title)
         if big is None and row.cover is not None and self.large.coming(row.cover):
             self.large.ask([row.cover], now=True)
-        if pix is not None:
-            to = QRectF(r.left(), r.top(), g["cover"].width(), full)
-            at = QRectF(*(a + (b - a) * k for a, b in zip((tile.x(), tile.y(), tile.width(), tile.height()),
-                                                          (to.x(), to.y(), to.width(), to.height()))))
-            p.drawPixmap(at, pix, QRectF(pix.rect()))
+        if pix is not None:                         # its cover on its way from the wall
+            p.drawPixmap(self._flying(panel, r), pix, QRectF(pix.rect()))
         p.restore()
+
+    def _flying(self, panel, r):
+        """Where an open title's cover is, between its place in the wall and its panel's left."""
+        tile, d = self.place_rect(self._place_of(panel.key)), self.dpr
+        to = (r.left(), r.top(), round(self.large.size[0] / d), round(self.large.size[1] / d))
+        return QRectF(*(a + (b - a) * panel.k for a, b in zip(tile.getRect(), to)))
 
     def _paint_art(self, p, art, r, k, d):
         """Its wide art, copied pixel for pixel; drawn larger or smaller only until the one for a new size is made."""
@@ -923,20 +936,91 @@ class Wall(rows.RowsView):
             x.k = x.start
 
         def frame(v):
-            for x in self.panels:
-                x.k = x.start + (x.to - x.start) * v
-            self.updateGeometries()
-            bar.setValue(round((start + (go - start) * v) / self.q) * self.q)
-            self.viewport().update()
+            was, self._parting = self._stood(), True
+            try:
+                for x in self.panels:
+                    x.k = x.start + (x.to - x.start) * v
+                self.updateGeometries()
+                bar.setValue(round((start + (go - start) * v) / self.q) * self.q)
+            finally:
+                self._parting = False
+            moves, painted = self._slid(was)
+            for rect, dy in moves:
+                self.viewport().scroll(0, dy, rect)
+            self.viewport().update(painted)
 
         def done():
+            changed = QRegion()
+            for x in self.panels:                   # (a closed one's cover lies in the wall again)
+                changed += self.place_rect(self._place_of(x.key)) if not x.to else self.panel_rect(x.key)
             self.panels = [x for x in self.panels if x.to]
             self._anim = None
             self.art.stands()
             self.updateGeometries()
-            self.viewport().update()
+            self.viewport().update(changed)
         self._anim = motion.clock().animate(theme.MOTION["title-open"], frame, on_done=done, owner=self)
         self.opened.emit(key)
+
+    def _stood(self):
+        """Where an opening's pieces are, before a frame moves them: (the lines that are open, how far down each band of
+        covers between them lies, where each band but the last ends, each panel's place and its cover's)."""
+        bar = self.verticalScrollBar().value()
+        lines = sorted({self._place_of(x.key) // self.cols for x in self.panels if self._place_of(x.key) is not None})
+        ends = [self._y(n + 1) - bar for n in lines]
+        down = [-bar] + [y - self.head - (n + 1) * self.step for n, y in zip(lines, ends)]
+        rects = {x.key: self.panel_rect(x.key) for x in self.panels}
+        return lines, down, ends, {x.key: (rects[x.key], self._flying(x, rects[x.key]).toAlignedRect())
+                                   for x in self.panels if rects[x.key] is not None}
+
+    def _slid(self, was):
+        """From where the pieces stood (`_stood`) to where they stand now -> ([(rect, dy): what it holds moves down by dy],
+        the region to paint). A band of covers, its open title at its foot, moves as it is; painted again are the title's
+        cover on its way, its words in their light, its panel's foot, and what wasn't on screen."""
+        now, view = self._stood(), self.viewport().rect()
+        if was[0] != now[0] or self.usher.arriving:
+            return [], QRegion(view)
+        w, h, moves, order, painted = view.width(), view.height(), [], [], QRegion()
+        tops, was_ends, ends = (lambda e: [0] + e), was[2] + [h], now[2] + [h]
+        for n, (a, b, to_a, to_b, x, y) in enumerate(zip(tops(was[2]), was_ends, tops(now[2]), ends, was[1], now[1])):
+            dy = y - x
+            # what stays of it, on screen before and after
+            a, b = max(a, to_a - dy, 0, -dy), min(b, to_b - dy, h, h - dy) if n < len(was[2]) else min(h, h - dy)
+            bare = QRegion(QRect(0, max(0, to_a), w, max(0, min(h, to_b) - max(0, to_a))))
+            if b > a:
+                bare -= QRegion(QRect(0, a + dy, w, b - a))
+                if dy:
+                    moves.append((n, QRect(0, min(a, a + dy), w, b - a + abs(dy)), dy))
+            painted += bare
+        for n, rect, dy in moves:                   # a band never lands on one still to be moved
+            above = next((i for i, m in enumerate(order) if m[0] == n - 1), None)
+            if above is not None and ends[n - 1] > was_ends[n - 1]:
+                order.insert(above, (n, rect, dy))
+            else:
+                order.append((n, rect, dy))
+        for key, (r, cover) in now[3].items():
+            line = self._place_of(key) // self.cols
+            n = now[0].index(line)
+            dy, end, (old, flew) = now[1][n] - was[1][n], now[2][n], was[3][key]
+            painted += self.place_rect(self._place_of(key))
+            painted += cover.adjusted(-1, -1, 1, 1)
+            painted += flew.adjusted(-1, -1, 1, 1).translated(0, dy)
+            over = flew.adjusted(-1, -1, 1, 1) & QRect(0, was[2][n], w, h)       # (what hung over the line below)
+            if not over.isEmpty():
+                painted += over.translated(0, now[1][n + 1] - was[1][n + 1])
+            foot = min(old.bottom() + dy, r.bottom()) - theme.RADII["cover-tile"] - 3
+            if foot < r.top() + 2 * theme.RADII["cover-tile"] or sum(x // self.cols == line for x in
+                                                                     map(self._place_of, now[3])) > 1:
+                foot = r.top()                      # (hardly open; or two of one line, one over the other)
+            painted += QRect(0, foot, w, max(0, end - foot))
+            painted += self._words(key, r)
+        return [(rect, dy) for _n, rect, dy in order], painted & view
+
+    def _words(self, key, r):
+        """All of an open title's panel that its words, stones and buttons stand in (`panel_parts`)."""
+        f, h, left = rows.fz(), self.large.size[1] / self.dpr, round(self.large.size[0] / self.dpr)
+        clear = title_art.clear_part(r.width(), round(h), f, title_art.is_video(self._row_named(key).cover))
+        top = r.top() + round(max(0, (h - 178 * f) / 2))
+        return QRect(left, min(r.top() + round(10 * f), top), r.width() - clear - left + 2, round(178 * f) + top - r.top()) & r
 
     def forget_open(self):
         """Another library's titles are coming, whose keys can be the same ones: nothing stands open, nor its figures."""

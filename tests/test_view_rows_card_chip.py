@@ -64,7 +64,7 @@ def test_the_check_counts_the_cards_left_to_study_and_its_hover_keeps_the_record
                               "episodes")
     assert view.rows[1].episodes[0].status.tip.startswith("1 card left to study · ")
     assert view.rows[2].status.label == "", "a one-file row: its file's answer"
-    assert vr.spoken(ep1.status) == "20 in Anki"
+    assert vr.spoken(ep1.status, ep1.elsewhere) == "20 cards left to study"
     assert vr.spoken(view.rows[2].status) == "In Anki, no cards left to study"
 
 
@@ -74,9 +74,8 @@ def test_not_counted_yet_reads_as_before_and_an_episode_not_in_anki_has_no_count
     an answer (the chip shows only on rows in Anki), and its row's status is the one it had (not *N in Anki*)."""
     items = _three_shows(language)
     before = vr.build(items, WORKS, {}, cards=CARDS, language=language).rows[0]
-    assert before.episodes[0].status.label == "9" and before.episodes[0].status.tip == vr.STRINGS["tip_in_anki"].format(
-        n=9)
-    assert before.status.tip == vr.STRINGS["tip_in_anki_k"].format(k=3, n=15)
+    assert before.episodes[0].status.label == "9" and before.episodes[0].status.tip == "9 cards made from this episode"
+    assert before.status.tip == "15 cards made from its 3 episodes"
     some = vr.build(items, WORKS, {}, cards={1: 9}, elsewhere={1: (20, 11), 2: (6, 0), (1, 2, 3): (40, 3)},
                     language=language).rows[0]
     assert some.episodes[0].status.label == "20"
@@ -166,7 +165,7 @@ class _Counter:
     def seeded(self):
         return dict(self._seeded)
 
-    def want(self, asks, rows=()):
+    def want(self, asks, rows=(), numbers=None):
         self.asks.append((dict(asks), set(rows)))
 
     def forget(self, ids, rows=()):

@@ -6023,6 +6023,7 @@ def library_for(language, settings, freeze_gc=False):
         play=play.Looks(language),                          # row 55: ▶ only where its file is found
         chips=card_chip.Chips(language),                    # Michi-CK2: the ✓ counts every word with a card
         coalesce=True)                                      # a4: a burst of commits is a few views a second
+    reader.chips.new_words = numbers.new_words              # CARDS-SAY: the words each *N new* counts
     _wake_on_feed(feed, reader)                             # P4.1 L2
     writer = moves.Writer(_opener, language, journal_file=moves.journal_path(language), numbers=numbers,
                           words=strings.MOVE_WORDS,

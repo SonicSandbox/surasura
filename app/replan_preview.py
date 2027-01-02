@@ -814,13 +814,19 @@ class Host:
         job.probe, self._probe = self._probe, None    # `_may_write`'s, this job's: the run asks Anki nothing again
         self._working(True)
         began = time.monotonic()
+        waited = []                 # ORDER-EMPTY: whom it waited for, in the log beside the time that wait is part of
+
+        def on_wait(holder):
+            waited.append(str((holder or {}).get("verb") or "another writer"))
+            self._tell(anki_connect.waiting_line(holder))
         try:
             report = reposition.run(settings, progress=self._progress(job), refresh=False, wait=None,
                                     cancel=self._cancel, verb=VERB, job=job,
-                                    on_wait=lambda holder: self._tell(anki_connect.waiting_line(holder)))
+                                    on_wait=on_wait)
         finally:
             self._working(False)
-        _log_took(self.language, f"{kind}'s write to Anki ({len(report.get('written') or [])} cards)",
+        _log_took(self.language, f"{kind}'s write to Anki ({len(report.get('written') or [])} cards)"
+                  + (f", with a wait for {waited[0]}," if waited else ""),
                   time.monotonic() - began, at_least=0.0)
         self._sync_at = self._due_sync(settings)
         if report.get("stands_aside") or report.get("one_deck"):

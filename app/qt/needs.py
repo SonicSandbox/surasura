@@ -3809,7 +3809,8 @@ class NeedsYou(QObject):
 
         def undo():
             self._undoing = True
-            bridge.run_in_worker(lambda: self.mend_back(read_settings() or {}, lang), then=back, failed=failed)
+            bridge.run_in_worker(lambda: self.mend_back(read_settings() or {}, lang), then=back, failed=failed,
+                                 tier=window_idle.T1)
 
         def back(got):
             self._undoing, got = False, got or {}

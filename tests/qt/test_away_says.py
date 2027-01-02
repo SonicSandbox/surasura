@@ -16,7 +16,7 @@ import pytest
 
 pytest.importorskip("PyQt6")
 
-from app import anki_connect
+from app import anki_connect, locks
 from app.connect import swap, tidy
 from app.connect.ledger import Ledger
 from app.qt import strings
@@ -180,16 +180,17 @@ def test_the_swap_that_waited_comes_by_itself_once_undo_all_ran_out(away, monkey
 
 
 @LANGS
-@pytest.mark.parametrize("error", ["reviewing", "no answer", "an error"])
+@pytest.mark.parametrize("error", ["reviewing", "in use", "no answer", "an error"])
 def test_undo_all_refused_for_now_is_offered_again(away, monkeypatch, language, error):
     # before: why, in the bar, and no *Undo all* left anywhere, though a second press would have worked
     win, ny, anki, _ids = away(language)
     _put_away(win, ny)
     if error == "reviewing":
         monkeypatch.setattr(anki, "reviewing", lambda: True)
-    anki.refuse = {"no answer": anki_connect.AnkiError("closed"), "an error": OSError(28, "No space left")}.get(error)
+    busy = locks.Busy("anki", {"verb": "junban", "label": "Surasura"})
+    anki.refuse = {"in use": busy, "no answer": anki_connect.AnkiError("closed"), "an error": OSError(28, "No space left")}.get(error)
     _undo_all(win).click()
-    why = {"reviewing": anki_connect.REVIEWING, "no answer": "Anki didn't answer", "an error": "No space left"}[error]
+    why = {"reviewing": anki_connect.REVIEWING, "in use": anki_connect.busy_message(busy), "no answer": "Anki didn't answer", "an error": "No space left"}[error]
     assert wait_until(lambda: why in (_up(win) or ""), 5), (_up(win), win.bar_line.full())
     assert anki.queues(900) == [-1] * N
     said = _up(win)
@@ -300,6 +301,14 @@ def test_a_swap_told_under_an_earlier_time_is_told(language):
     assert not card.unseen and card.key == f"swapped:7:{LATER}"         # seen, never answered: its card, no news
     [card] = _cards(language, [f"swapped:7:{MADE}", f"swapped:9:{MADE}"], n=3)
     assert card.data["id"] == 8
+
+
+@LANGS
+def test_of_the_times_a_swap_was_told_under_the_newest_counts(language):
+    """Numbers of a ledger before this one beside its own, in any order."""
+    made = [("k", {"id": 7, "asked": ASKED})]
+    old, now = "swapped:7:2026-11-01T00:00:00Z", f"swapped:7:{MADE}"
+    assert all("k" in service._with_told(made, keys) for keys in ([old, now], [now, old]))
 
 
 @LANGS

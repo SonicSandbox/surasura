@@ -158,25 +158,33 @@ def made_over_time(made_at):
     return {"total": total, "undated": undated, "months": _by_month(dated)}
 
 
+def gone_through(item):
+    """Whether the learner has been through a library item: marked watched, or in Finished."""
+    return bool(item.get("watched") or item.get("tier") == FINISHED)
+
+
 def hours_watched(items, hours_of, timed=None):
     """The library's items and `hours_of(rel_path)` -> hours or None -> {"total", "undated", "months": [[month, hours
     watched in it], …]}: every watched item's hours (none known: 0), by the month it was marked watched. `timed`: {item
     id: [hours, month]} Ukai timed on it — the item counts once, the larger of the two (a rewatch or a part watched
-    never adds a second time), and an item Ukai timed but not marked watched counts its timed hours, in Ukai's month."""
+    never adds a second time), and an item Ukai timed but not marked watched counts its timed hours, in Ukai's month.
+    An item in Finished counts as watched whether it was marked or not (FIN-WALL: what was *finished before* came in
+    unmarked and read 0 hours), undated without a date."""
     dated, total, undated = {}, 0.0, 0.0
     for item in items or ():
         clock = (timed or {}).get(item.get("id"))
-        if not item.get("watched") and not clock:
+        done = gone_through(item)
+        if not done and not clock:
             continue
         hours = 0.0
-        if item.get("watched"):
+        if done:
             try:
                 hours = float(hours_of(item.get("rel_path")) or 0.0)
             except (TypeError, ValueError):
                 hours = 0.0
             if not math.isfinite(hours) or hours < 0:
                 hours = 0.0                               # one file's odd length: none, never the figure's
-        m = month_of(item.get("watched_at")) if item.get("watched") else None
+        m = month_of(item.get("watched_at")) if done else None
         if clock:
             hours = max(hours, float(clock[0] or 0.0))
             m = m or clock[1]
@@ -958,6 +966,36 @@ def _known_entries(user_files_dir, language):
         return []
 
 
+def finished_page(language, data_dir=None, user_files_dir=None, settings=None, open_tokens=None):
+    """FIN-WALL: what the Finished page shows beside its covers -> {"total": the hours of everything in Finished (the
+    Stats page's own figure, `finished_hours`), "hours": {item id: its hours}, "grew": {item id: (known, counted when
+    it came, known, counted when it was finished)}, for an item with both snapshots}, or None without a ready store.
+    Read only, on a worker."""
+    from app import library_store
+    from app.path_utils import get_data_path, get_user_files_path
+    data_dir = data_dir or get_data_path(language)
+    store = library_store.open_store(language, data_dir, user_files_dir or get_user_files_path(language),
+                                     role="reader", busy_wait=0.5)
+    if store is None:
+        return None
+    try:
+        with store._reading():
+            items = [it for it in _items(store)[0] if it.get("tier") == FINISHED]
+            growth = store.growth_of([it["id"] for it in items], kinds=("added", "done", "last")) if items else {}
+            sessions = ukai_sessions(language)
+            timed = ukai_split(sessions, store.paired_item)[0] if sessions else {}
+    finally:
+        store.close()
+    hours_of = _hours_reader(language, data_dir, items, settings, open_tokens)
+    hours = {it["id"]: finished_hours([it], hours_of, timed) for it in items}
+    grew = {}
+    for item, kinds in growth.items():
+        then, now = kinds.get("added"), kinds.get("done") or kinds.get("last")
+        if then and now and then["counted"] and now["counted"]:
+            grew[item] = (then["known"], then["counted"], now["known"], now["counted"])
+    return {"total": sum(hours.values()), "hours": hours, "grew": grew}
+
+
 def _figure_record(user_files_dir, language):
     """The known-words figure's record for the language's KnownWord.json (`token_index.known_figure_record`), or None."""
     import os
@@ -968,12 +1006,12 @@ def _figure_record(user_files_dir, language):
 
 def _hours_reader(language, data_dir, items, settings, open_tokens):
     """rel_path -> its file's hours by `word_selection.file_hours`' rule (the length the token store keeps; a file it
-    holds none for counted as one with no times), for the watched items, in one statement."""
+    holds none for counted as one with no times), for the items gone through, in one statement."""
     import os
     from app import word_selection
     from app.services.density import selection
     minutes, speed = selection(settings)
-    rels = {it["rel_path"] for it in items if it.get("watched") and it.get("rel_path")}
+    rels = {it["rel_path"] for it in items if gone_through(it) and it.get("rel_path")}
     full = {rel: os.path.join(data_dir, *rel.split("/")) for rel in rels}
     lengths = {}
     tokens = None

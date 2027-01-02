@@ -304,10 +304,14 @@ def test_current_known_with_nothing_counted_has_no_percent():
     assert stats.current_known([_tiered(1, "now")], {}) == {"pct": None, "titles": 0, "known": 0, "counted": 0}
 
 
-def test_finished_hours_are_the_watched_hours_of_finished_titles_only():
-    items = [_tiered(1, "graduated"), _tiered(2, "now"), _tiered(3, "graduated", watched=0)]
+def test_finished_hours_count_every_finished_title_marked_watched_or_not():
+    """FIN-WALL: what was *finished before* came in unmarked: 200 old shows read 0 hours. A file in Finished counts
+    once, in Stats' hours too (undated: no month it was watched in); one only waiting on the list still doesn't."""
+    items = [_tiered(1, "graduated"), _tiered(2, "now", watched=0), _tiered(3, "graduated", watched=0)]
     hours = {"Show/ep01.srt": 0.5, "Show/ep02.srt": 0.4, "Show/ep03.srt": 9.0}
-    assert stats.finished_hours(items, hours.get) == pytest.approx(0.5)
+    assert stats.finished_hours(items, hours.get) == pytest.approx(9.5)
+    every = stats.hours_watched(items, hours.get)
+    assert every["total"] == pytest.approx(9.5) and every["undated"] == pytest.approx(9.5)
 
 
 def test_this_months_figure_is_the_newest_month_only_when_it_is_this_month():

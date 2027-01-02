@@ -553,15 +553,112 @@ def identity(name, folder_name=None, bare_numbers=False):
                 retimed, stem, release, key, year)
 
 
-def season_episode(name):
+FINAL = "final"                     # VIDEO-SEASON: a season said with no number (`The Final Season`, `最終章`)
+_FINAL_SEASON = re.compile(r"\s*(?:\b(?:the\s+)?final\s+season|最終(?:章|季|シーズン)|最终(?:章|季))$", re.I)
+_PART_END = re.compile(r"[\s\-–~:]+(?:(?:Part|Pt|Cour)\.?\s?\d{1,2}|第?\s*\d\s*クール|[前後后]編|[前后後]篇)$", re.I)
+_SEASON_TIGHT = re.compile(r"第\s*(\d{1,2}|[一二三四五六七八九十])\s*[期季]$")         # `風森第二期`: no space before it
+
+
+def _said_at_end(text):
+    """The season a show's or a folder's name says at its end -> its number, `FINAL`, or None: `_season`'s reading, its
+    tags (`(01-13)`, `[BD]`), a part after it (`Season 3 Part 2`) and a release's dots aside. A bare number is the
+    show's own (`Mob Psycho 100`, `86`), never a season."""
+    name = unicodedata.normalize("NFKC", mended(text or ""))
+    name = _TAGS.sub(" ", name).replace("_", " ")
+    if " " not in name.strip():
+        name = name.replace(".", " ")
+    name = _SPACES.sub(" ", name).strip(" -–~._")
+    name = _PART_END.sub("", name)
+    base, said = _season(name)
+    if said is not None:
+        return said
+    tight = _SEASON_TIGHT.search(name)
+    if tight:
+        return _KANJI_NUMBER.get(tight.group(1)) or int(tight.group(1))
+    return FINAL if _FINAL_SEASON.search(name) else None
+
+
+def _folders_say(path):
+    """The season `path`'s folders say: the one it is in, or up to two above it that are only a season (`S02/Webrip/`).
+    A folder that is only `Season 1` inside one that names a later season (`Show II/S01/`: each season's release
+    numbered from 1) says the later one."""
+    parts = [p for p in str(path or "").replace("\\", "/").split("/")[:-1] if p]
+    for up, part in enumerate(reversed(parts[-3:])):
+        kind = season_folder(mended(part))
+        if kind == "special":
+            return None
+        if kind is not None:
+            above = _said_at_end(parts[-up - 2]) if kind == 1 and len(parts) > up + 1 else None
+            return above or kind
+        said = _said_at_end(part) if up == 0 else None
+        if said is not None:
+            return said
+    return None
+
+
+def _name_says(path):
+    """(the season `path`'s file name writes beside its episode, None for none; the one its show's name says)."""
+    raw = unicodedata.normalize("NFKC", mended(str(path or "").replace("\\", "/").rsplit("/", 1)[-1]))
+    plain = _TAGS.sub(" ", _EXT.sub("", raw)).replace("_", " ")
+    if " " not in plain.strip():
+        plain = plain.replace(".", " ")
+    m = _SEASON_EP.search(plain)
+    if m:
+        return int(m.group(1)), _said_at_end(plain[:m.start()])
+    return None, _said_at_end(identity(path).show)
+
+
+def season_of(*paths, title=""):
+    """VIDEO-SEASON, the one rule for which season of its show a file is (Connect's look, ▶'s and *Find videos*):
+    `paths` the file and, for a library copy, its original; `title` its show's title -> (season or None, sure).
+
+    What the show says counts over the file's own number: a release that numbers each season from 1 (`S02/Show
+    II.S01E10`) is that season's. The show says it in its name before the episode, in its folders and in its title. A
+    number above 1 is never such a release's, so against the show's it is a doubt, as two places that say two seasons
+    are (the file's number with its name or folder behind it stays) -> (the file's own number, False): nothing is taken
+    on it. Specials (`S00`) keep their own. Nothing said: the file's number, as written."""
+    written, near = None, set()
+    for path in paths:
+        if not isinstance(path, str) or not path:
+            continue
+        own, shown = _name_says(path)
+        written = own if written is None else written
+        near |= {shown, _folders_say(path)} - {None}
+    if written == 0:
+        return 0, True
+    said = near | ({_said_at_end(title)} - {None})
+    if not said:
+        return written, True
+    if len(said) == 1:
+        one = next(iter(said))
+        return (one, True) if written in (None, 1, one) else (written, one == FINAL)
+    return (written, written is not None and written > 1 and written in near)
+
+
+def seasons_apart(paths, other, title=None):
+    """Is the file `paths` name (`season_of`'s) surely of another season than `other` (another file's path)? Never on
+    a doubt, nor where either says none, or says it with no number (`FINAL`). `title()`: its show's title, read only
+    when `other` says a season."""
+    two, known = season_of(other)
+    if not known or two in (None, FINAL):
+        return False
+    one, sure = season_of(*paths, title=title() if title is not None else "")
+    return sure and one not in (None, FINAL, two)
+
+
+def season_episode(name, origin=None, title=None):
     """#809: (season, episodes, part, special) when the name writes its place as `SxxEyy` (`S04E14`, `S01E05-E06`) —
     the one marker that names a season and an episode together, so two names of one episode written in two ways (a
     Netflix subtitle, a fansub's video) read alike — else None (`- 05`, `第5話`: no season written beside it). Read
-    from `identity` (no pattern of its own but the marker's)."""
+    from `identity` (no pattern of its own but the marker's). With a `title` ("" when none is known; `origin` the
+    original a library copy was made from): the season is the show's (`season_of`), None in doubt."""
     n = identity(name)
     if n.season is None or not n.episodes or not _SEASON_EP.search(n.release):
         return None
-    return n.season, n.episodes, n.part, n.special
+    if title is None:
+        return n.season, n.episodes, n.part, n.special
+    season, sure = season_of(name, origin, title=title)
+    return (season, n.episodes, n.part, n.special) if sure else None
 
 
 def _after(text):

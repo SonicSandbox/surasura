@@ -1,0 +1,194 @@
+"""A video of the wrong season (VIDEO-SEASON): which season of its show a file is, one rule for Connect's own look,
+▶ and *Find videos* (`episode_names.season_of`).
+
+The report: a release that numbers each season from 1 writes `S01E10` in season 2's folder, under season 2's title, and
+the one video that wrote `S01E10` was season 1's. Nobody is asked in Connect's look or on ▶, so a card got season 1's
+picture and sound under season 2's sentence. What the show says counts over the file's own number, and nothing is
+taken on a doubt; the pairs that were right before stay.
+
+Made-up shows in Japanese and Chinese, tiny files in temp folders.
+"""
+import os
+
+import pytest
+
+from app.connect import library, videos
+from app.episode_names import FINAL, season_episode, season_of, seasons_apart
+from app.services import needs
+from tests.connect.test_video_by_season_episode import _index, _same, _steps, _subtitle, _video
+
+SHOWS = [  # (title, the show's folder, season 2's subtitle, season 1's video, season 2's video)
+    ("風守りの宿 Season 2", "風守りの宿", "S02/風守りの宿 S2 (01-13)/風守りの宿 II.S01E10.JA.srt",
+     "S01/風守りの宿 - S01E10 [1080p].mkv", "S02/風守りの宿 - S02E10 [1080p].mkv"),
+    ("云上客栈 第二季", "云上客栈", "第二季/云上客栈 第二季.S01E10.zh-Hans.srt",
+     "第一季/云上客栈.S01E10.1080p.mkv", "第二季/云上客栈.S02E10.1080p.mkv"),
+]
+
+
+@pytest.fixture(params=SHOWS, ids=["ja", "zh"])
+def show(request, tmp_path):
+    title, folder, sub, first, second = request.param
+
+    class Show:
+        pass
+    s = Show()
+    s.title, s.rel, s.videos = title, f"Graduated/{folder}/{sub}", tmp_path / "Videos"
+    s.data = tmp_path / "data"
+    s.sub = _subtitle(str(s.data / "Graduated" / folder / sub))
+    s.first, s.second = str(s.videos / folder / first), str(s.videos / folder / second)
+    return s
+
+
+def _look(tmp_path, show):
+    return _index(tmp_path, deep=[str(show.videos)]).episode(show.sub, None, show.title, ())
+
+
+# --- the rule ------------------------------------------------------------------------------------------------------ #
+@pytest.mark.parametrize("path, title, want", [
+    ("風守り/S02/風守り II.S01E10.srt", "風守り Season 2", (2, True)),             # the report: three places say 2
+    ("風守り II/S01/風守り.S01E10.srt", "", (2, True)),                          # each season a folder of its own
+    ("云上/第二季/云上.S01E10.srt", "", (2, True)),
+    ("云上客栈第二季.S01E10.srt", "", (2, True)),                                  # no space before it
+    ("Kazamori/Kazamori 2nd Season S01E10.mkv", "", (2, True)),
+    ("Kazamori/Kazamori.Season.3.S01E10.mkv", "", (3, True)),
+    ("Kazamori Season 3 Part 2/Kazamori S01E05.srt", "", (3, True)),
+    ("Kazamori/S02/Webrip/Kazamori.S01E10.srt", "", (2, True)),
+    ("Kazamori S2/Kazamori - 10.srt", "", (2, True)),                             # no season beside its number
+    ("Kazamori The Final Season/Kazamori.S01E10.srt", "", (FINAL, True)),         # a season, its number not said
+    # as written, as before
+    ("Kazamori/Kazamori.S01E10.srt", "Kazamori", (1, True)),
+    ("Kazamori/Kazamori - S02E14.mkv", "Kazamori", (2, True)),
+    ("Kazamori/S04/Kazamori S04E01.mkv", "Kazamori Season 4", (4, True)),
+    ("Kazamori/S02/Kazamori.S00E01.srt", "Kazamori Season 2", (0, True)),         # a special keeps its own
+    ("Mob Psycho 100/Mob Psycho 100.S01E10.srt", "Mob Psycho 100", (1, True)),    # a show's own numeral
+    ("86/86.S01E10.srt", "86", (1, True)),
+    ("K/K.S01E10.srt", "K", (1, True)),
+    ("Kazamori/Kazamori - 10.srt", "Kazamori", (None, True)),
+    ("Kazamori Final Season/Kazamori.S04E10.srt", "", (4, True)),
+    # two places that disagree: a doubt
+    ("Kazamori/S01/Kazamori II.S01E10.srt", "", (1, False)),
+    ("Kazamori/S01/Kazamori.S01E10.srt", "Kazamori Season 2", (1, False)),
+    ("Kazamori/S02/Kazamori.S03E10.srt", "", (3, False)),
+    ("Kazamori/S03/Kazamori.S03E10.srt", "Kazamori Season 2", (3, True)),         # ... its folder behind the number
+])
+def test_the_season_the_show_says_counts_over_the_files_own_number(path, title, want):
+    assert season_of(path, title=title) == want
+
+
+def test_a_copy_is_read_with_its_originals_folders():
+    copy, origin = "data/ja/Library/風守り/風守り.S01E10.ja.srt", "D:\\Anime\\風守り\\S02\\風守り.S01E10.ja.srt"
+    assert season_episode(copy, origin, "風守り") == (2, (10,), None, False)
+    assert season_episode(copy, None, "風守り") == (1, (10,), None, False)
+
+
+def test_two_files_are_of_two_seasons_only_when_both_surely_say_so():
+    assert seasons_apart(("風守り/S2/風守り - 10.srt", None), "V/風守り/S1/風守り - 10.mkv")
+    assert not seasons_apart(("風守り/S2/風守り - 10.srt", None), "V/風守り/風守り - 10.mkv"), "the video says none"
+    assert not seasons_apart(("風守り/風守り.S01E10.srt", None), "V/S01/風守り II.S01E10.mkv"), "a doubt"
+    assert not seasons_apart(("風守り Final Season/風守り - 10.srt", None), "V/風守り S4/風守り - 10.mkv")
+
+
+# --- Connect's own look and ▶: nobody is asked ----------------------------------------------------------------------- #
+def test_the_look_nobody_is_asked_in_never_takes_another_seasons_video(tmp_path, show):
+    _video(show.first)
+    assert _look(tmp_path, show) == (None, 0), "season 1's S01E10 is not season 2's"
+    _video(show.second)
+    assert _same(_look(tmp_path, show)[0], show.second), "season 2's own, whatever number the subtitle writes"
+
+
+def test_connects_step_and_play_say_the_same(tmp_path, show, monkeypatch):
+    from app.services import play
+    _video(show.first)
+    monkeypatch.setattr(library, "show_videos", lambda store, item: library.ShowVideos(show.title, (), (7,)))
+    monkeypatch.setattr("app.path_utils.get_data_path", lambda lang: str(show.data))
+
+    def both():
+        index = _index(tmp_path, deep=[str(show.videos)])
+        monkeypatch.setattr(videos, "index_path", lambda lang: index.path)
+        found, _why = play._find("ja", show.rel, "subtitle", {}, {}, play._finder("ja"),
+                                 show=lambda: library.ShowVideos(show.title, (), ()))
+        return _steps(show.sub, index, None).video("ja", {"id": 1, "item_id": 7}), found
+    assert both() == (None, None)
+    _video(show.second)
+    connects, plays = both()
+    assert _same(connects, show.second) and _same(plays, show.second)
+
+
+def test_a_video_of_the_same_name_in_another_seasons_folder_is_not_this_ones(tmp_path, monkeypatch):
+    monkeypatch.setattr(library, "show_videos", lambda store, item: library.ShowVideos("風守り", (), (7,)))
+    # both seasons numbered from 1 and named alike: the name look took the one it found, wherever it was
+    sub = _subtitle(str(tmp_path / "data" / "ja" / "Library" / "風守り" / "S2" / "風守り - 10.ja.srt"))
+    _video(str(tmp_path / "Videos" / "風守り" / "S1" / "風守り - 10.mkv"))
+    names = videos.names_for(sub)
+    index = _index(tmp_path, deep=[str(tmp_path / "Videos")])
+    assert index.find(names, of=(sub, None)) is None
+    assert _steps(sub, index, None).video("ja", {"id": 1, "item_id": 7}) is None
+    mine = _video(str(tmp_path / "Videos" / "風守り" / "S2" / "風守り - 10.mkv"))
+    index = _index(tmp_path, deep=[str(tmp_path / "Videos")])
+    assert _same(index.find(names, of=(sub, None)), mine), "two of one name: the one of its own season"
+
+
+def test_only_the_title_says_the_season_of_a_video_named_the_same(tmp_path, monkeypatch):
+    sub = _subtitle(str(tmp_path / "data" / "ja" / "Library" / "云上客栈" / "云上客栈.S01E10.zh.srt"))
+    _video(str(tmp_path / "Videos" / "第一季" / "云上客栈.S01E10.mkv"))
+    titles = []
+    monkeypatch.setattr(library, "show_videos",
+                        lambda store, item: titles.append(item) or library.ShowVideos("云上客栈 第二季", (), (7,)))
+    index = _index(tmp_path, deep=[str(tmp_path / "Videos")])
+    assert _steps(sub, index, None).video("zh", {"id": 1, "item_id": 7}) is None
+    mine = _video(str(tmp_path / "Videos" / "第二季" / "云上客栈.S01E10.mkv"))
+    index = _index(tmp_path, deep=[str(tmp_path / "Videos")])
+    assert _same(_steps(sub, index, None).video("zh", {"id": 1, "item_id": 7}), mine)
+    assert titles
+
+
+def test_a_link_made_by_hand_stands_whatever_season_its_name_says(tmp_path, show):
+    first = _video(show.first)
+    _video(show.second)
+    linked = {"producer": "surasura", "video_path": first}
+    steps = _steps(show.sub, _index(tmp_path, deep=[str(show.videos)]), None, pairing=linked)
+    assert _same(steps.video("ja", {"id": 1, "item_id": 7}), first)
+
+
+def test_an_answer_the_journey_kept_under_the_old_rule_is_looked_for_again(tmp_path, monkeypatch):
+    from app.services import play
+    monkeypatch.setattr(videos, "index_path", lambda lang: str(tmp_path / "none.json"))
+
+    def key():
+        return play._memo_key("ja", "subtitle", [], "", [], {}, {}, {})
+    now = key()
+    monkeypatch.setattr(play, "LOOK_RULE", "")
+    assert key() != now
+
+
+# --- Find videos ----------------------------------------------------------------------------------------------------- #
+def _find(show, number=10, places=None):
+    line = needs.NeedLine(key="item:7", text="Ep 10", item_id=7, label="Ep 10", number=number, rel_path=show.rel,
+                          actions=())
+    return needs._find_one(line, str(show.data), ((), tuple(places or (str(show.videos),))), show.title,
+                           needs._Lister())
+
+
+def test_find_videos_shows_another_seasons_as_a_question_never_as_found(show):
+    first = _video(show.first)
+    label, path, why = _find(show)
+    assert (label, path) == ("Ep 10", None), "nothing to link"
+    assert why == needs.STRINGS["why_season"].format(name=os.path.basename(first), s=1)
+    assert "found" not in why and why.endswith("Season 1?")
+    second = _video(show.second)
+    _label, path, why = _find(show)
+    assert _same(path, second) and "found" in why
+
+
+def test_find_videos_finds_a_later_season_numbered_plainly_and_asks_about_the_first(tmp_path, show):
+    show.rel = show.rel.rsplit("/", 1)[0] + "/10.srt"            # no season written beside its number
+    _video(show.first)
+    _label, path, why = _find(show)
+    assert path is None and why.endswith("Season 1?")
+    _video(show.second)
+    assert _same(_find(show)[1], show.second)
+
+
+def test_find_videos_never_asks_about_another_shows_same_number(tmp_path, show):
+    _video(str(tmp_path / "Videos" / "Other" / "別の話 - S01E10.mkv"))
+    assert _find(show)[2] == needs.STRINGS["why_none"].format(n="S02E10")

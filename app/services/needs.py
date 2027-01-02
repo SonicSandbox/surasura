@@ -501,6 +501,8 @@ STRINGS = {
                                                          "video folders)",
     "why_found_named": "→ …\\{name} ✓ found: the one in a folder named like the show",
     "why_none": "✗ nothing with \"{n}\" in its name", "why_many": "✗ {k} videos have \"{n}\" in their names: choose one",
+    # VIDEO-SEASON (PROVISIONAL): the same number in another season, or in one its names disagree on — never *found*
+    "why_season": "…\\{name} · Season {s}?", "why_season_unsure": "…\\{name} · which season?",
     "why_cloud": "✗ \"{n}\" is still in the cloud: download it first",
     "why_no_number": "✗ its name has no episode number to look for",
     # alpha 4 D2: one line over 3+ cards that share a reason (`_reason_lines`)
@@ -2857,27 +2859,30 @@ def _sources(language, data_dir):
 
 def _find_one(line, data_dir, places, title, lister):
     from app.connect import runner
-    from app.episode_names import identity, season_episode
+    from app.episode_names import _season, season_episode, season_of
     if line.number is None:
         return line.label, None, STRINGS["why_no_number"]
     shown = f"{line.number:02d}" if isinstance(line.number, int) else str(line.number)   # LM1a: `- 12.5` is 12.5
     show = os.path.join(data_dir, *[p for p in _norm(line.rel_path).split("/")[:-1] if p])
     want = season_episode(_norm(line.rel_path).rsplit("/", 1)[-1])
+    own_season, sure = season_of(line.rel_path, title=title or "")          # VIDEO-SEASON: the show's, over its name's
     if want is not None:                            # #809: a subtitle that writes `S04E14` is looked for as it
-        shown = _season_episode_label(want)
+        shown = _season_episode_label((own_season,) + want[1:] if sure and isinstance(own_season, int) else want)
+    doubtful = []                                   # (the episode by its name's numbers, its season another's or unsure)
 
     def fits(path):
-        """#809: the line's episode by its number; when the subtitle writes `SxxEyy`, never a video that writes
-        another (S01E14 is not S04E14) or whose own season says another (`Season 1/Show - 14.mkv`: its folder's, or
-        its name's `S1`), and one that writes the same fits whatever number the rest reads."""
+        """#809: the line's episode by its number (both names write `SxxEyy`: its episodes, part and special) in the
+        line's season — VIDEO-SEASON: the season the show says for each (`episode_names.season_of`, Connect's own look's
+        and ▶'s rule). One whose name alone says it is the episode is kept as a doubt, never found."""
         name = os.path.basename(path)
-        if want is None:
-            return view_rows.episode_number(name) == line.number
         its = season_episode(name)
-        if its is not None:
-            return its == want
-        season = identity(name, folder_name=os.path.basename(os.path.dirname(path))).season
-        return view_rows.episode_number(name) == line.number and season in (None, want[0])
+        number = its[1:] == want[1:] if want and its else view_rows.episode_number(name) == line.number
+        season, known = season_of(path)
+        if number and sure and known and (None in (season, own_season) or season == own_season):
+            return True
+        if number and (want is None or (its[0] if its else season) in (None, want[0])):
+            doubtful.append((path, season if known and isinstance(season, int) else None))
+        return False
 
     def matching(paths):
         return [p for p in paths if fits(p)]
@@ -2920,6 +2925,11 @@ def _find_one(line, data_dir, places, title, lister):
             if len(close) == 1:
                 return line.label, close[0], STRINGS["why_found_named"].format(name=os.path.basename(close[0]))
             return line.label, None, STRINGS["why_many"].format(k=len(there), n=shown)
+    base = _fold(_season(title or "")[0])           # (`Overlord` of `Overlord Season 2`: a doubt is this show's)
+    for path, season in doubtful:
+        if runner._on_disk(path) and (_telling(base) and base in _fold(path) or any(n in _fold(path) for n in names)):
+            return line.label, None, STRINGS["why_season" if season is not None else "why_season_unsure"].format(
+                name=os.path.basename(path), s=season)
     if cloud:                                       # every match a cloud placeholder: never opened, never taken
         return line.label, None, STRINGS["why_cloud"].format(n=shown)
     return line.label, None, STRINGS["why_none"].format(n=shown)

@@ -145,7 +145,6 @@ def test_hover_and_keyboard_focus_show_the_same_put_back_and_more(fin, monkeypat
         hov, foc, at_rest = hover.copy(r), focus.copy(r), rest.copy(r)
         assert hov == foc                                               # the same button, by hand or by key
         assert hov != at_rest                                           # and not there at rest
-    assert win.page_widgets["finished"].list.delegate.renders > 0
 
 
 def test_every_part_of_a_finished_row_has_a_tooltip_and_the_window_stays_wired(fin):
@@ -185,10 +184,18 @@ def test_the_more_button_and_the_keyboard_open_the_same_menu(fin):
     win.finished.last_menu = None
     lst.setFocus()
     lst.setCurrentIndex(lst.model().index(i, 0))
-    QTest.keyClick(lst, Qt.Key.Key_Return)
+    QTest.keyClick(lst, Qt.Key.Key_Return)                              # Enter opens the title in place …
+    assert lst.model().open_key == row.key and win.finished.last_menu is None
+    QTest.keyClick(lst, Qt.Key.Key_Return)                              # … and on the open one, its ⋯
     assert win.finished.last_menu is not None
     assert [a.text() for a in win.finished.last_menu.actions()] == by_hand
     assert by_hand[:2] == [strings.FIN_MENU["what-if"][0], strings.FIN_MENU["put-back"][0]]
+    win.finished.last_menu.close()
+    win.finished.last_menu = None
+    QTest.keyClick(lst, Qt.Key.Key_Space)                               # closed again, the menu key reaches it too
+    assert lst.model().open_key is None
+    QTest.keyClick(lst, Qt.Key.Key_Menu)
+    assert [a.text() for a in win.finished.last_menu.actions()] == by_hand
     win.finished.last_menu.close()
 
 

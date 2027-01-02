@@ -223,8 +223,8 @@ def test_one_card_is_one_card_never_one_cards(window):
 
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_a_finished_work_pre_studied_lights_its_row_alone_and_its_hover_names_them(window, monkeypatch, language):
-    """A Finished row draws no string: the sparkle sits at its cover's shoulder, and its hover names the pre-studied
-    files. Marking two repaints that Finished row alone (Current's rows are the same objects); an Undo takes it off.
+    """A finished title draws no string while it is closed: the sparkle sits at its cover's shoulder, and its hover
+    names the pre-studied files. Marking two repaints that cover alone (Current's rows are the same objects); an Undo takes it off.
     What is asserted is what looks different and what is painted: any change inside Finished (a mined date, a cover —
     on the base too, F-JS1) hands the list its month labels made anew, which compare equal and are never repainted."""
     seed, win = window(language)
@@ -234,14 +234,14 @@ def test_a_finished_work_pre_studied_lights_its_row_alone_and_its_hover_names_th
     cur_entries = current(win).model().entries
     win.show_tab("finished")                                  # a hidden list paints nothing: Finished on screen
     _settle(fin)
-    renders = fin.delegate.renders
+    paints, whole = fin.delegate.paints, len(fin._on_screen())      # (`_settle` paints the whole screen once itself)
     drawn = _blits(monkeypatch)
     seed.library.commit(items=[{"id": e.id, "prestudied_at": STAMP} for e in eps])
     assert wait_until(lambda: fin.model().entries[i][1] is not row)
     assert _looks(fin) == [i], "that Finished row alone looks different"
     _settle(fin)
-    assert fin.delegate.renders == renders + 1, "its picture painted once, no other row's"
-    assert drawn.count(("pre", "spark")) == 1, "the sparkle on its cover, once"
+    assert fin.delegate.paints == paints + 1 + whole, "its cover painted once, no other title's"
+    assert drawn.count(("pre", "spark")) == 2, "the sparkle on its cover, once a painting"
     drawn.clear()
     assert rows.finished_pre(fin.model().entries[i][1]) == tuple(e.label for e in eps)
     tips = [tip for name, _r, tip, _p in _parts(fin, i) if name == "pre"]
@@ -251,10 +251,8 @@ def test_a_finished_work_pre_studied_lights_its_row_alone_and_its_hover_names_th
     seed.library.commit(items=[{"id": e.id, "prestudied_at": None} for e in eps])
     assert wait_until(lambda: fin.model().entries[i][1] is not marked)
     assert _looks(fin) == [i] and rows.finished_pre(fin.model().entries[i][1]) == ()
-    paints = fin.delegate.paints
     _settle(fin)
-    assert fin.delegate.paints > paints, "the row is painted again"
-    assert fin.delegate.renders == renders + 1, "from its picture before the mark, still kept: nothing drawn afresh"
+    assert fin.delegate.paints == paints + 2 * (1 + whole), "its cover is painted again, no other title's"
     assert ("pre", "spark") not in drawn
     assert [name for name, *_ in _parts(fin, i) if name == "pre"] == []
 

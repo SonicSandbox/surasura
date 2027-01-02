@@ -21,12 +21,13 @@ from tests.qt.test_drag import _stones_sheet   # noqa: F401  (autouse: the stone
 @wc.counts("app/qt/screens.py:FinishedPage", "scroll")
 def test_finished_wheel_notch_paints_only_the_strip_that_came_into_view(fin):
     """A wheel notch on the Finished list: Qt moves what is drawn and the list paints only the strip that came into
-    view (plus the scroll bar), and no widget is made or view built. What a wrong answer would cost a learner: every
+    view (plus the scroll bar, and the month beside it), and no widget is made or view built. What a wrong answer would cost a learner: every
     notch repainting the whole Finished page while scrolling back through what was finished."""
     seed, win, writer, estimator = fin()
-    win.resize(win.width(), 300)          # the seed's ~7 finished rows fit a tall window: a short one lets the list scroll
-    wc.rest(200)
+    win.resize(win.width(), 300)          # the seed's ~7 finished titles are one line: an open one lets the wall scroll
     lst = lst_of(win)
+    lst.open_title(finished_rows(win)[0][1].key)
+    wc.rest(200)
     vp = lst.viewport()
     bar = lst.verticalScrollBar()
     assert bar.maximum() > 0
@@ -34,17 +35,17 @@ def test_finished_wheel_notch_paints_only_the_strip_that_came_into_view(fin):
     toast = wc.rect_in_window(win.toasts.card).adjusted(-48, -48, 48, 48)
     bottom = QRect(0, wc.rect_in_window(win.dock).top() - 24, win.width(), win.height())
     progress = win.findChild(QWidget, "progress")
-    allowed = [toast, bottom] + ([wc.rect_in_window(progress)] if progress is not None else [])
-    for _ in range(3):
+    allowed = [toast, bottom, QRect(view.right(), view.top(), win.width() - view.right(), view.height())] + ([wc.rect_in_window(progress)] if progress is not None else [])
+    for turn in (-120, 120, -120):        # (two lines and an open title: one notch down is most of the way)
         v0 = bar.value()
         with wc.measure(win) as w:
             pos = QPointF(vp.width() / 2, vp.height() / 2)
             QApplication.sendEvent(vp, QWheelEvent(pos, QPointF(vp.mapToGlobal(pos.toPoint())), QPoint(0, 0),
-                                                   QPoint(0, -120), Qt.MouseButton.NoButton,
+                                                   QPoint(0, turn), Qt.MouseButton.NoButton,
                                                    Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase,
                                                    False))
         moved = wc.exposed(v0, bar.value())
-        assert moved > 0
+        assert moved > 0 and (bar.value() > v0) == (turn < 0)
         assert w.union_in(view) <= (moved + wc.STRIP_SLACK_PX) * vp.width(), (moved, w.report())
         assert w.paints_outside_rect(wc.rect_in_window(lst), *allowed) == [], w.report()
         assert w.created == 0 and w.builds == 0, w.report()

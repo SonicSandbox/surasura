@@ -24,7 +24,7 @@ from PyQt6 import sip
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen, QTransform
 from PyQt6.QtWidgets import (QFrame, QLabel, QProxyStyle, QPushButton, QStyle, QStyleFactory, QStyleOptionButton,
-                             QStylePainter)
+                             QStylePainter, QWidget)
 
 from app import scrub, theme
 
@@ -685,12 +685,15 @@ def follow_language(app, language, script=None):
              for worn in (("ja", None), ("zh", None), ("zh", "t"))}
     app.setFont(app_font(_state["text_size"], language, script))
     _state["language"] = language                        # first: what a widget measures again reads it
-    for w in app.allWidgets():
-        font = w.font()
-        families = moved.get(tuple(font.families()))
-        if families is not None:                         # the new ones already too: only inherited, a parent reached
-            font.setFamilies(families)                   # later could hand the old ones back (the word card's scroll)
-            w.setFont(font)
+    # Parents first (allWidgets comes in another order every run): a scroll area with a sheet of its own (the word
+    # card's) gives its viewport its own face again whenever the viewport's is set, the old one if its turn is later.
+    for top in [w for w in app.allWidgets() if w.parentWidget() is None]:
+        for w in (top, *top.findChildren(QWidget)):
+            font = w.font()
+            families = moved.get(tuple(font.families()))
+            if families is not None and families != font.families():
+                font.setFamilies(families)
+                w.setFont(font)
     return (time.perf_counter() - t0) * 1000
 
 

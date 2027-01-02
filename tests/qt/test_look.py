@@ -312,6 +312,27 @@ def test_another_language_reaches_every_widget_and_the_stylesheet_is_never_put_o
     second.close()
 
 
+def test_every_part_follows_the_language_whatever_order_qt_names_the_widgets_in(opened, monkeypatch):
+    """Qt names the widgets in another order every run. A scroll area with a sheet of its own (the word card's) gives
+    its viewport its own face each time the viewport's is set: reached before its scroll area, the viewport kept the
+    face of the language left, in one run of three. Here the children are always named first."""
+    from app.qt import word_peek
+    win, _services = opened
+    card = word_peek.WordPeek(win)                             # closed, as it stands in the window
+    QApplication.processEvents()
+    every = QApplication.allWidgets
+
+    def depth(w):
+        return 0 if w.parentWidget() is None else 1 + depth(w.parentWidget())
+    monkeypatch.setattr(QApplication, "allWidgets", lambda *_app: sorted(every(), key=depth, reverse=True))
+    assert card.scroll.viewport().font().families() == _families("ja")
+    for left, came in (("ja", "zh"), ("zh", "ja"), ("ja", "zh")):
+        style.follow_language(QApplication.instance(), came)
+        QApplication.processEvents()
+        assert card.scroll.viewport().font().families() == _families(came)
+        assert [w for w in every() if w.font().families() == _families(left)] == []
+
+
 def test_what_opens_after_a_language_follows_it_and_a_size_picked_then_still_reaches_every_part(opened):
     """A label made after the switch takes the new language's face; one that was there before it still follows a live
     text size, and keeps that face (its family is its own now: the sheet must still win on size and weight)."""

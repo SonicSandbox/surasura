@@ -34,8 +34,12 @@ TMDB is skipped in 3.0's first cut (no key in source, CI or tests: the seam is `
   video it downloads: the same request `_video` makes for a title's cover (its throttle, its headers, its cache — kept
   there as `video-<hash>`, recorded on no title), only with the switch on; a thumbnail already cached is used with no
   request, and `_video` uses the window's in turn.
+- **`wide(want)`** (a worker's call; FIN-ART, 2027-01-02) — an opened title's wide picture, asked for that title alone,
+  once: AniList's `bannerImage` by its id, or a YouTube video's larger frame (`maxresdefault.jpg`), kept in the cache as
+  `banner-<hash>`; one that has none is remembered (`.none`, asked again after `NONE_DAYS`). `wide_kept(language, want)`:
+  the file alone, nothing asked.
 - **`remove_downloaded()`** — *Remove downloaded covers*: `Writer.forget_covers` (the records cleared, then the cache's
-  files they named deleted: `drop_cached`) and the window's thumbnails (`video-*`) deleted; the user's covers and the
+  files they named deleted: `drop_cached`) and the window's own (`video-*`, `banner-*`) deleted; the user's covers and the
   art beside their files stay; a book's cover comes back with the next disk scan (N5).
 """
 import json
@@ -53,6 +57,7 @@ from app import path_utils
 from app import tls
 from app.episode_names import season_folder, show_key
 from app.services import airing, covers
+from app.services.covers import IMAGE_EXTS
 
 ANILIST_API = "https://graphql.anilist.co"
 YTIMG = "https://i.ytimg.com"
@@ -67,12 +72,13 @@ MAX_JSON = 2 << 20                  # bytes: an answer past this isn't AniList's
 CANDIDATES = 5                      # *Change cover…*'s top candidates
 SEARCH_PAGE = 10                    # a title search's answers the gate looks at
 WAIT_S = 0.5
+NONE_DAYS = 30                      # a title without a wide picture is asked again this long after
 NOT_ANIME = ("drama", "youtube", "podcast", "audiobook", "book", "lightnovel", "manga", "text")
 #   a title its user (or its files) say isn't anime: AniList is never asked its name (books online: not at first, C6)
 _OPEN = (None, "generated")         # an unlocked cover a fetch may write over
 _VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")        # a YouTube video's id (`downloader.video_id`'s)
 
-Q_IDS = ("query ($ids: [Int]) { Page(perPage: 50) { media(id_in: $ids) { id coverImage { extraLarge large } } } }")
+Q_IDS = ("query ($ids: [Int]) { Page(perPage: 50) { media(id_in: $ids) { id bannerImage coverImage { extraLarge large } } } }")
 Q_SEARCH = ("query ($search: String) { Page(perPage: 10) { media(search: $search, type: ANIME) { id format episodes "
             "seasonYear startDate { year } title { romaji english native } synonyms relations { edges { relationType "
             "node { id format } } } coverImage { extraLarge large } } } }")
@@ -369,9 +375,33 @@ def drop_cached(paths):
     return n
 
 
+def wide_kept(language, w):
+    """(A worker.) The cache's file of a title's wide picture (`Fetcher.wide`), or None."""
+    source, ref = _wide_ref(w)
+    return ref and _wide_file(language, source, ref, IMAGE_EXTS)
+
+
+def _wide_ref(w):
+    """What a title's wide picture is asked by: ("anilist", its id) · ("youtube", its video's) · (None, None)."""
+    number = w.anilist_id or (w.cover_ref if w.cover_source == "anilist" else None)
+    if str(number or "").isdigit():
+        return "anilist", str(number)
+    return ("youtube", w.video_id) if _VIDEO_ID.fullmatch(str(w.video_id or "")) else (None, None)
+
+
+def _wide_file(language, source, ref, exts):
+    folder = path_utils.get_covers_cache_path()
+    for ext in exts:
+        path = os.path.join(folder, _cache_name(language, "banner", f"{source}:{ref}", ext))
+        if os.path.isfile(path):
+            return path
+    return None
+
+
 def drop_window_pictures():
-    """(*Remove downloaded covers*, on its worker.) The YouTube window's thumbnails (`video-*`, `Fetcher.video_cover`)
-    deleted from the covers cache, with any `.part` beside them -> how many. A title's cover that took one is cleared
+    """(*Remove downloaded covers*, on its worker.) The YouTube window's thumbnails (`video-*`, `Fetcher.video_cover`) and
+    the opened titles' wide pictures (`banner-*`, `Fetcher.wide`) deleted from the covers cache, with any `.part` beside
+    them -> how many. A title's cover that took one is cleared
     with the others first (`drop_cached`); another library's is asked again (S3 / S4)."""
     folder = path_utils.get_covers_cache_path()
     n = 0
@@ -380,7 +410,7 @@ def drop_window_pictures():
     except OSError:
         return 0
     for name in names:
-        if name.startswith("video-"):
+        if name.startswith(("video-", "banner-")):
             try:
                 os.remove(os.path.join(folder, name))
                 n += not name.endswith(".part")
@@ -426,6 +456,10 @@ class Throttle:
 
 class _Failed(Exception):
     """A request that didn't answer (offline, refused, a server's error, an answer that isn't one): retried later."""
+
+
+class _NotThere(_Failed):
+    """A picture its server hasn't (404): not asked again soon."""
 
 
 class LookupFailed(Exception):
@@ -760,6 +794,31 @@ class Fetcher:
             return None
         return "cache:" + name
 
+    # --- an opened title's wide picture (FIN-ART) --------------------------------------------------------------------- #
+    def wide(self, w):
+        """(A worker's call: waits for its answer.) The file of a title's wide picture: kept, or asked now, the way
+        `video_cover` asks. None, quietly: it has none (remembered), nothing to ask by, `covers_download` off, offline."""
+        source, ref = _wide_ref(w)
+        if ref is None or not self._go():
+            return None
+        kept = _wide_file(self.language, source, ref, IMAGE_EXTS)
+        none = _wide_file(self.language, source, ref, (".none",))
+        if kept is not None or none is not None and time.time() - os.path.getmtime(none) < NONE_DAYS * 86400:
+            return kept
+        try:
+            if source == "youtube":
+                url = f"{self.ytimg}/vi/{ref}/maxresdefault.jpg"
+            else:
+                media = (self._post({"ids": [int(ref)]}, Q_IDS).get("Page") or {}).get("media") or ()
+                url = next((m.get("bannerImage") for m in media if isinstance(m, dict) and m.get("id") == int(ref)), None)
+            data, ext = self._image(url) if url else (b"", ".none")
+        except _NotThere:
+            data, ext = b"", ".none"
+        except _Failed:
+            return None
+        path = os.path.join(path_utils.get_covers_cache_path(), _cache_name(self.language, "banner", f"{source}:{ref}", ext))
+        return path if covers._write_whole(path, data) and data else None
+
     # --- requests ---------------------------------------------------------------------------------------------------- #
     def _find(self, name, first=False):
         data = self._post({"search": name}, Q_SEARCH, first)
@@ -829,6 +888,8 @@ class Fetcher:
             with _open(request, self._allowed) as r:
                 data = r.read(covers.MAX_IMAGE + 1)
         except (OSError, ValueError, urllib.error.URLError) as e:
+            if getattr(e, "code", None) == 404:
+                raise _NotThere() from e
             print(f"Covers online: an image didn't come ({type(e).__name__})")
             raise _Failed() from e
         ext = covers.image_ext(data) if len(data) <= covers.MAX_IMAGE else None

@@ -761,6 +761,77 @@ def test_offline_or_a_broken_answer_is_quietly_no_picture_and_nothing_kept(anili
     assert f.video_cover("dQw4w9WgXcQ") is None and len(anilist.gets) == 1
 
 
+# --- an opened title's wide picture (FIN-ART): the same service and switch, for that title alone ---------------------- #
+def _wide_files():
+    return sorted(n for n in os.listdir(path_utils.get_covers_cache_path()) if n.startswith("banner-"))
+
+
+@pytest.fixture
+def no_wide_kept():
+    O.drop_window_pictures()
+    yield
+    O.drop_window_pictures()
+
+
+def test_a_banner_is_asked_by_the_titles_id_alone_once_and_only_with_the_switch_on(anilist, no_wide_kept):
+    """Opening a title may cost AniList one query by its id and one picture, and nothing with *Covers* off; opened again
+    it costs nothing: else a learner looking through what they finished would use up the minute their new titles' covers
+    need."""
+    show = want(5, "四月は君の嘘", anilist_id=900201)
+    anilist.media[anilist.add(900201, "Shigatsu wa Kimi no Uso")]["bannerImage"] = f"{anilist.base}/img/banner.jpg"
+    off = fetcher(Pen(), anilist, on=False)
+    assert off.wide(show) is None and anilist.posts == [] and anilist.gets == []
+    f = fetcher(Pen(), anilist)
+    path = f.wide(show)
+    assert os.path.isfile(path) and os.path.basename(path).startswith("banner-")
+    assert [body["variables"] for body, _h in anilist.posts] == [{"ids": [900201]}]
+    assert [p for p, _h in anilist.gets] == ["/img/banner.jpg"]
+    assert f.wide(show) == path == O.wide_kept("ja", show) and len(anilist.posts) == 1 and f.writer.covers == []
+    own = want(6, "四月は君の嘘", source="anilist", ref="900201", path="cache:x.jpg")
+    assert O.wide_kept("ja", own) == path, "a title known by its cover's id alone"
+    assert O.wide_kept("zh", show) is None
+
+
+def test_a_title_without_a_banner_is_remembered_and_asked_again_a_month_later(anilist, no_wide_kept):
+    show = want(5, "蟲師", anilist_id=900202)
+    anilist.media[anilist.add(900202, "Mushishi")]["bannerImage"] = None
+    f = fetcher(Pen(), anilist)
+    assert f.wide(show) is None and f.wide(show) is None and len(anilist.posts) == 1 and anilist.gets == []
+    none = os.path.join(path_utils.get_covers_cache_path(), _wide_files()[0])
+    old = time.time() - 31 * 86400
+    os.utime(none, (old, old))
+    anilist.media[900202]["bannerImage"] = f"{anilist.base}/img/late.jpg"
+    assert f.wide(show) and len(anilist.posts) == 2
+
+
+def test_a_videos_larger_frame_or_none_where_youtube_has_none(anilist, no_wide_kept, monkeypatch):
+    """YouTube answers 404 where a video has no large frame: remembered. Offline is another thing: asked at the next
+    opening."""
+    f = fetcher(Pen(), anilist)
+    video = want(5, "京都を歩く", video_id="dQw4w9WgXcQ", kind="youtube")
+    assert f.wide(video) and anilist.gets[-1][0] == "/vi/dQw4w9WgXcQ/maxresdefault.jpg" and anilist.posts == []
+    other, calls = want(6, "猫の島", video_id="aaaaaaaaaaa", kind="youtube"), []
+
+    def answers(code):
+        def image(url, first=False):
+            calls.append(url)
+            raise O._NotThere() if code == 404 else O._Failed()
+        return image
+    monkeypatch.setattr(f, "_image", answers(None))
+    assert f.wide(other) is None and f.wide(other) is None and len(calls) == 2
+    monkeypatch.setattr(f, "_image", answers(404))
+    assert f.wide(other) is None and f.wide(other) is None and len(calls) == 3
+
+
+def test_a_wide_picture_goes_with_the_downloaded_covers_and_nothing_to_ask_by_asks_nothing(anilist, no_wide_kept):
+    f = fetcher(Pen(), anilist)
+    f.writer.forget_covers = lambda label=None: 1
+    assert f.wide(want(7, "日本の古本屋")) is None and f.wide(want(8, "本", source="anilist", ref="../x")) is None
+    assert anilist.posts == [] and anilist.gets == []
+    assert f.wide(want(5, "京都を歩く", video_id="dQw4w9WgXcQ")) and _wide_files()
+    assert f.remove_downloaded() == 1 and _wide_files() == []
+
+
 def test_wants_from_the_feed_finds_a_videos_id_and_leaves_books_and_bilibili_alone():
     items = [
         {"id": 1, "ord": 1, "work_id": 10, "source_type": "youtube", "rel_path": "YouTube/ゆっくり解説 [dQw4w9WgXcQ].txt"},

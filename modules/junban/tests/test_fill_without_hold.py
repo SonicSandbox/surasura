@@ -75,6 +75,34 @@ def test_another_writer_moves_a_card_while_it_thinks_and_the_card_stays_there(ca
     assert len(fake.writes) == 2
 
 
+@pytest.mark.parametrize("case", CASES, ids=["ja", "zh"])
+def test_a_card_made_while_it_thinks_is_left_alone_now_and_filled_by_the_next_run(case, tmp_path):
+    # Connect mines an episode just marked pre-studied meanwhile: its card was never in the plan. The window's next
+    # focus must see that something moved (`auto.moment`, read before the run), or the card stays empty for an hour.
+    from modules.junban import auto
+    fake = _cards(case)
+    made = tb._lapis(2, *{"ja": ("眼鏡", "めがね"), "zh": ("眼镜", "yǎnjìng")}[case[0]])
+    settings = _settings(case[0], junban_deck="TheBank")
+
+    def moment():
+        new = sorted(c for c, card in fake.cards.items() if card["type"] == 0)      # (its query names no note type)
+        with _patched(fake), mock.patch.object(fake, "_find_new_cards", lambda _query: new), mock.patch(
+                "modules.junban.reposition.order_csv_path", lambda s: str(tmp_path / "none.csv")):
+            return auto.moment(settings)
+
+    def connect():
+        with anki_connect.writer("Connect's mine step", wait=0.0):
+            fake.notes[made[0]["noteId"]], fake.cards[made[1]["cardId"]] = made
+    before = moment()
+    report = _run(fake, _Thinks(case[0], connect))
+    assert report["ok"] and sorted(report["written"]) == [tb.FIRST_NOTE, tb.FIRST_NOTE + 1] and not report["skipped"]
+    assert fake.notes[made[0]["noteId"]]["fields"]["Patterns"]["value"] == ""
+    assert before is not None and moment() != before
+    report = _run(fake, _Thinks(case[0]))
+    assert report["ok"] and report["written"] == [made[0]["noteId"]]
+    assert fake.notes[made[0]["noteId"]]["fields"]["Patterns"]["value"] == DONE
+
+
 def _swap_line(fake):
     fake.notes[tb.FIRST_NOTE]["fields"]["Sentence"]["value"] = "別の行だ。"
 

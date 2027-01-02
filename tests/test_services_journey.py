@@ -950,7 +950,9 @@ def test_the_longer_quiet_time_gives_way_to_a_reader_a_time_of_ones_own_and_the_
 
 
 def test_five_marks_in_a_burst_make_one_generate_and_a_mark_found_taken_back_leaves_the_next_move_quick(monkeypatch, a_list):
-    monkeypatch.setattr(J, "WHOLE_S", 1.5)
+    monkeypatch.setattr(J, "WHOLE_S", 1.0)
+    monkeypatch.setattr(J, "WHOLE_NEXT_S", 1.5)
+    monkeypatch.setattr(J, "SAME_S", 0.1)
     monkeypatch.setattr(J, "SETTLE_S", 0.2)
     owed = {"now": True}
     keeper, _c, _r, launches = _keeper(settings={"journey_settle_s": 0.2}, pending=lambda: owed["now"],
@@ -970,3 +972,44 @@ def test_five_marks_in_a_burst_make_one_generate_and_a_mark_found_taken_back_lea
     began = time.monotonic()
     assert h.until(lambda: launches.count() == 1, 5) and launches.times[0] - began < 1.2
     keeper.close()
+
+
+@pytest.mark.parametrize("presses, waits", [
+    ([("marked", 0.0)], "one"),                                      # alone: soon
+    ([("marked", 0.0), ("store", 0.0)], "one"),                      # one press told twice
+    ([("start", 0.0), ("marked", 0.5)], "one"),                      # a look is no press
+    ([("marked", 0.0), ("marked", 0.5)], "next"),                    # one that followed another
+    ([("marked", 0.0), ("marked", 0.5), ("marked", 2.0)], "one"),    # ... and one after a calm again
+])
+def test_a_mark_alone_shows_sooner_than_one_that_followed_another(presses, waits, monkeypatch, a_list):
+    # Why: with one long quiet time a ✓ now and then waited as long as a burst and saved no Generate for it
+    for name, value in (("WHOLE_S", 1.0), ("WHOLE_NEXT_S", 2.2), ("CALM_S", 1.0), ("SAME_S", 0.25), ("SETTLE_S", 0.2)):
+        monkeypatch.setattr(J, name, value)
+    told = []                                                # (owed once the last press is in: none runs before it)
+    keeper, _c, _r, launches = _keeper(settings={"journey_settle_s": 0.2}, only_moved=lambda: None,
+                                       pending=lambda: len(told) == len(presses))
+    try:
+        began = time.monotonic()
+        for reason, at in presses:
+            time.sleep(max(0.0, began + at - time.monotonic()))
+            pressed = time.monotonic()
+            told.append(reason)
+            keeper.changed(reason)
+        assert h.until(lambda: launches.count() == 1, 10)
+        waited = launches.times[0] - pressed
+        assert 2.1 <= waited if waits == "next" else 0.9 <= waited < 2.0, waited
+    finally:
+        keeper.close()
+
+
+def test_a_mark_made_while_a_run_reads_is_still_one_alone_after_it(monkeypatch):
+    monkeypatch.setattr(J, "SAME_S", 0.01)
+    keeper, _c, _r, _l = _keeper(settings={"journey_settle_s": 60})
+    try:
+        keeper.changed("marked")
+        pressed = keeper._pressed_at
+        time.sleep(0.05)
+        keeper.changed("marked", again=True)                    # the look its end owes: told before, no second press
+        assert keeper._pressed_at == pressed and not keeper._follows
+    finally:
+        keeper.close()

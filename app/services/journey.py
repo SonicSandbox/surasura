@@ -15,8 +15,9 @@ Generate. `JourneyKeeper` (one per window and language) runs that Generate by it
   took (`REST_MAX_S` at most; SRC-9), and a run the user stopped by hand owes no look (the next change or focus asks).
 - `marked(reason)` after a change only the report shows (a stone or its undo with *Keep studying* on, JS-1:
   `Replan.stone_marked`): the same look (S19: the run signs the marks it drew).
-- When nothing has changed for the settle time — `journey_settle_s` (3 s; `WHOLE_S`, 15 s, before a whole Generate a
-  press owes: a ✓, a setting, a new file; a move's redraw, a look at a start and a time set by hand keep theirs), or `journey_settle_battery_s` (30 s) while
+- When nothing has changed for the settle time — `journey_settle_s` (3 s; before a whole Generate a press owes, a ✓, a
+  setting, a new file, `WHOLE_S`, 6 s, or `WHOLE_NEXT_S`, 10 s, when that press followed another; a move's redraw, a
+  look at a start and a time set by hand keep theirs), or `journey_settle_battery_s` (30 s) while
   the computer runs on its battery (Sonic, E3.2-1, 2026-10-08; both in advanced settings) — it asks, on the timer's
   thread, whether the journey is pending (`analyzer.journey_is_current` is not True, or the report isn't current —
   `analyzer.report_is_current`, JS-1: a burst that came back to the analysed order and the report as drawn asks for
@@ -56,8 +57,11 @@ import time
 from app.services import window_idle
 
 SETTLE_S = 3.0              # seconds after the last move (Sonic: "every 3 seconds unless it's on a laptop")
-WHOLE_S = 15.0              # ... and after the last press when a whole Generate is owed (a ✓, a setting), not a move's
-                            # redraw: a burst of marks then makes one (GENERATE-OWES: half the Generates of an evening)
+WHOLE_S = 6.0               # ... and after a press that owes a whole Generate (a ✓, a setting), not a move's redraw: one
+                            # alone shows 3 s later than it did (GENERATE-OWES)
+WHOLE_NEXT_S = 10.0         # ... and after one that followed another within CALM_S: a burst of marks makes one or two
+CALM_S = 15.0
+SAME_S = 1.0                # two tellings this close are one press (an episode finished: the store and its marks)
 SETTLE_BATTERY_S = 30.0     # ... and on a laptop's battery, every 30 seconds
 SETTLE_MAX_S = 3600.0       # a hand-edited setting is held to an hour (a Timer can't wait for ever)
 REST_MAX_S = 300.0          # a7: after a Generate, the next background one waits as long as it took, at most 5 min
@@ -132,10 +136,10 @@ def settle_seconds(settings, battery):
     return min(value, SETTLE_MAX_S)
 
 
-def whole_seconds(settle, battery):
-    """The quiet time when a whole Generate is owed to a press (`WHOLE_S`), `settle` being the settings' own: a time the
-    learner set stands, and the battery's is the longer one already."""
-    return max(settle, WHOLE_S) if not battery and settle == SETTLE_S else settle
+def whole_seconds(settle, battery, follows=False):
+    """The quiet time when a whole Generate is owed to a press (`WHOLE_S`, or `WHOLE_NEXT_S` when it `follows` another),
+    `settle` being the settings' own: a time the learner set stands, and the battery's is the longer one already."""
+    return max(settle, WHOLE_NEXT_S if follows else WHOLE_S) if not battery and settle == SETTLE_S else settle
 
 
 # The background Generate's cause (the help cards' *Why?*, §5.1), by the newest reason the journey moved: a reader's
@@ -327,6 +331,8 @@ class JourneyKeeper:
         self._full_at = None        # REVIEW-LAG: time.monotonic() the last full Generate finished (any asker's)
         self._changes = False       # ... a change of the learner's (not a look) since the last ask or nothing owed
         self._whole = False         # ... and one of them owes a whole Generate for sure (`WHOLE`)
+        self._pressed_at = float("-inf")    # ... time.monotonic() of the newest change that is a press, not a look
+        self._follows = False       # ... which came within CALM_S of the one before it
         self._held = None           # ... time.monotonic() a hold began (its one log line), None while none
         self._timer = None
         self._armed = 0             # which arming the timer is: a timer already firing as it was cancelled is stale
@@ -361,12 +367,12 @@ class JourneyKeeper:
             subscribe(self._state_changed)
 
     # --- the window's calls -------------------------------------------------------------------------------------- #
-    def changed(self, reason="move"):
+    def changed(self, reason="move", again=False):
         """The order, the pins or the level moved (or an arrival was placed): the quiet time starts again. A Generate
         running or waiting its turn (any asker's) is never withdrawn for it (a7, S19): the change marks it, and once the
         last one has ended the keeper looks once (`_look_again`) — however many changes came meanwhile. Reads nothing
         but the controller's state (no settings, no battery, no journey check): the timer's thread does, and waits the
-        rest of the quiet time they ask for."""
+        rest of the quiet time they ask for. `again`: a change told before, looked at after a run: no new press."""
         with self._lock:
             if self._closed:
                 return
@@ -375,6 +381,9 @@ class JourneyKeeper:
             self._changes = self._changes or not is_look(reason)
             self._whole = self._whole or reason in WHOLE
             self._last_change = time.monotonic()
+            since = self._last_change - self._pressed_at
+            if not again and not is_look(reason) and since > SAME_S:
+                self._follows, self._pressed_at = since <= CALM_S, self._last_change
             if reason == "marked":
                 self._marks, self._marked_at = True, self._last_change
             self._changed_at = time.time()
@@ -515,7 +524,7 @@ class JourneyKeeper:
         with self._lock:
             reason, self._again = self._again, None
         if reason is not None:
-            self.changed(reason)
+            self.changed(reason, again=True)
 
     def _settle_now(self):
         """(`changed`, nothing in flight.) The quiet time, from the last change — a change during a run that took
@@ -604,7 +613,8 @@ class JourneyKeeper:
             settings = self._read_settings()
             battery = self._battery()
             settle = settle_seconds(settings, battery)
-            whole = whole_seconds(settle, battery) if os.path.exists(self._path()) else settle    # (a first list: soon)
+            whole = (whole_seconds(settle, battery, self._follows) if os.path.exists(self._path())
+                     else settle)           # (a first list: soon)
             off = self._enabled is not None and not self._enabled()     # (said now, not once the quiet time is over)
         except Exception as e:              # settings.json unreadable this moment: no run on guessed settings
             print(f"Journey: the settings can't be read now ({e}); the next move asks again")
@@ -689,8 +699,8 @@ class JourneyKeeper:
 
     def _known_wait(self, settings, whole=0.0):
         """(The timer's thread, a Generate about to be asked.) After a change of the learner's: the rest of `whole`, its
-        quiet time (GENERATE-OWES; a store change is only now known to owe more than a redraw). Else REVIEW-LAG: (seconds, why) a Generate owed only to new
-        known words waits — the rest of KNOWN_EVERY_S after the last full Generate finished, else REVIEW_LOOK_S while
+        quiet time (GENERATE-OWES; a store change is only now known to owe more than a redraw). Else REVIEW-LAG:
+        (seconds, why) a Generate owed only to new known words waits — the rest of KNOWN_EVERY_S after the last full Generate finished, else REVIEW_LOOK_S while
         Anki's reviewer is open — or (0, None): go now (a change of the learner's since the last ask, anything but the
         known words moved, or it can't be told)."""
         with self._lock:

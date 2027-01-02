@@ -4051,6 +4051,10 @@ def known_signature(known_path, script="asis"):
 # once it is done, and only if neither file moved meanwhile (`RunLists`); a re-order of Anki made from other words drops
 # it too (`forget_run_lists`), since only the Generate after it puts the cards back.
 RUN_LISTS_META = "last_run_lists"
+# ... and apart from it a digest of the learner's own marks that run read among the known words
+# (`word_marks.marks_digest`): what the window's start asks, so that a ✓ made just before a close is made up for and the
+# words a sync brought wait for their own switch (`marked_since`). Always what the run read, whatever moved since.
+RUN_HAND_META = "last_run_hand"
 _NO_WORDS = "none"      # the digest of a file that isn't there, or names no word (a first ✓ or ⊘ taken back leaves one)
 
 
@@ -4131,6 +4135,18 @@ def reads_as_the_run(language, known_file, ignore_file, script, stats):
         return False
 
 
+def marked_since(language):
+    """Whether a mark of the learner's among the known words came, or went, since the last run read them (MARK-AT-CLOSE;
+    the Ignore list is the run signature's "lists"). True when it can't be told."""
+    try:
+        kept = read_meta_text(language, RUN_HAND_META)
+        from app import anki_sync
+        from app.services import word_marks
+        return not kept or kept != word_marks.marks_digest(anki_sync._known_path(language))
+    except Exception:
+        return True
+
+
 class RunLists:
     """One run's hold of `RUN_LISTS_META` (§ above), made before the run is signed. `let_go()`: before it writes
     anything; `keep(signed)`: once all it writes is written, with what it signed (the signature's own two)."""
@@ -4139,20 +4155,31 @@ class RunLists:
         self._store, self._files = store, (known_file, ignore_file, script)
         self.stats = lists_stat(*self._files)
         self._read = None
+        self._hand = ""
 
     def let_go(self):
         if self._store is None or self._read is not None:
             return
         try:
+            kept, hand = json.loads(self._store.get_meta(RUN_LISTS_META) or "null"), self._store.get_meta(RUN_HAND_META)
             self._store.set_meta(RUN_LISTS_META, "")
+            self._store.set_meta(RUN_HAND_META, "")
             self._read = _lists_read(*self._files)
+            if self._read is not None and kept and hand and kept[0][1] == self._read[1][0]:
+                self._hand = hand               # (the very known words the last run read: not parsed for it again)
+            elif self._read is not None:
+                from app.services import word_marks
+                self._hand = word_marks.marks_digest(self._files[0])
         except Exception as e:                  # (a store that can't be written can't be stamped either)
             print(f"Warning: what this run reads of your words couldn't be kept ({e}).")
 
     def keep(self, signed):
-        if self._read is None or self._read[0] != self.stats or lists_stat(*self._files) != self.stats:
+        if self._read is None or self._read[0] != self.stats:
             return                              # (moved since it was signed: that change owes its Generate, undone or not)
         try:
+            self._store.set_meta(RUN_HAND_META, self._hand)
+            if lists_stat(*self._files) != self.stats:
+                return
             self._store.set_meta(RUN_LISTS_META, json.dumps(list(zip(signed, self._read[1]))))
         except Exception as e:
             print(f"Warning: what this run read of your words couldn't be kept ({e}).")

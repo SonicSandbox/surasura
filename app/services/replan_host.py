@@ -104,10 +104,30 @@ def engine_moved(language):
         return False
 
 
+def start_pending(language):
+    """`journey_pending`, and whether a word was marked by hand since the last run (`_marks_moved`): the look at the
+    window's start and at a language opened. A ✓ just before a close, or before the other language was opened, went with
+    the keeper that had heard it; while the window is up its keeper hears each one. A worker's."""
+    return journey_pending(language) or _marks_moved(language)
+
+
 def settings_moved(language):
     """GENERATE-OWES: whether a run now would read other settings than the last one did (its plan's `order_free_parts`:
     what of settings.json it reads, and its arguments). A worker's."""
     return not _moved_parts(language)[0].isdisjoint(("settings", "args"))
+
+
+def _marks_moved(language):
+    """Whether the learner marked a word since the last run: a word list moved, or the known words did and a mark of
+    theirs is among what did (`token_index.marked_since`). The words Anki brought in owe a Generate only with their own
+    switch on (`anki_auto_generate`); what can't be told owes one. A worker's."""
+    moved, settings = _moved_parts(language)
+    if "lists" in moved:
+        return True
+    if "known" not in moved:
+        return False
+    from app import token_index
+    return bool(settings.get("anki_auto_generate")) or token_index.marked_since(language)
 
 
 def _moved_parts(language):
@@ -469,7 +489,7 @@ class Replan:
     """One per window: the keeper and the host of the language open. `registry`, `controller`: the window's;
     `settings`: the settings service (`get`, `automation`); `opener`: `open_host`'s shape; `keeper_options`: the keeper's
     stand-ins (a test's: `launcher`, `pending`, `battery`, `plan_path`); `pending(language)`: the start's journey look
-    (default `journey_pending`). `arrivals`: New arrivals' worker when the window holds one (W3.2), re-baselined after a
+    (default `start_pending`, at a focus `journey_pending`). `arrivals`: New arrivals' worker when the window holds one (W3.2), re-baselined after a
     Generate of its language. `on_line(line)`: the host's newest line."""
 
     def __init__(self, registry, controller, settings, language, opener=None, keeper_options=None, pending=None,
@@ -492,7 +512,7 @@ class Replan:
     # --- the window's calls (each returns at once) ------------------------------------------------------------------ #
     def start(self):
         keeper, host = self._pair()
-        host.started(self._asker(keeper), self._pending)
+        host.started(self._asker(keeper), self._pending or start_pending)
 
     def activated(self):
         """A focus: the catch-up and the start's journey look (another program may have placed an item while no
@@ -538,7 +558,7 @@ class Replan:
             keeper.close()
             host.stop()
             return
-        host.started(self._asker(keeper), self._pending)    # the start's catch-up and journey look, whatever
+        host.started(self._asker(keeper), self._pending or start_pending)   # the start's catch-up and look, whatever
                                                         # the new host's gate says: D29 decides through the keeper
 
     def level_changed(self):

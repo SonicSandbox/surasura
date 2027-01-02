@@ -864,19 +864,21 @@ def test_an_open_row_repaints_from_pixmaps_and_opening_rows_never_pushes_the_clo
     assert lst.delegate.renders == renders                     # every closed row on screen still in its cache
 
 
-def test_a_hidden_tabs_first_screen_is_painted_ahead_so_its_first_switch_draws_no_row(seeded):
+def test_a_hidden_tabs_first_screen_is_painted_ahead_so_its_first_switch_draws_no_row(seeded, monkeypatch):
     """Bench 8: a tab's first switch drew its whole first screen in one step. While Finished is hidden, its first
-    screen is painted ahead at Current's width, one row a turn; switching to it then draws no row afresh."""
+    screen's covers are made ahead at Current's width, a few a turn; switching to it then draws none afresh."""
     seed, win = seeded(files=2000)
     fin = win.page_widgets["finished"].list
     assert not fin.isVisible() and fin.model().rowCount() > 0
-    assert wait_until(lambda: fin.delegate.warmed >= 3)
-    assert wait_until(lambda: not fin._warm.isActive())        # one row a turn, until its first screen is done
+    assert wait_until(lambda: len(fin._drawn) >= 3)
+    assert wait_until(lambda: not fin._warm.isActive() and not fin._to_draw)      # until its first screen is done
+    drawn, real = [], rows.cover
+    monkeypatch.setattr(rows, "cover", lambda *a, **k: drawn.append(a[0]) or real(*a, **k))
     win.show_tab("finished")
     QApplication.processEvents()
     fin.viewport().repaint()
     assert fin.delegate.paints > 0
-    assert fin.delegate.renders == 0
+    assert drawn == [] and not fin._to_draw
 
 
 def test_the_painted_rows_are_kept_within_their_byte_budget(seeded, monkeypatch):
@@ -1062,29 +1064,29 @@ def test_the_hover_warm_stops_once_its_episodes_would_push_out_what_it_drew(seed
     assert d._bytes["ep"] <= 0.25 * 1024 * 1024
 
 
-def test_a_hidden_list_keeps_the_screen_it_was_scrolled_to_not_its_top(seeded):
-    """Review C-1: a list left scrolled several screens down keeps that screen while it is hidden, not its top. Warmed
-    from the top instead, the screen the learner left would be drawn afresh on the way back to it."""
+def test_a_hidden_list_keeps_the_screen_it_was_scrolled_to_not_its_top(seeded, monkeypatch):
+    """Review C-1: a list left scrolled several screens down keeps that screen while it is hidden, not its top. Made
+    ahead from the top instead, the screen the learner left would be drawn afresh on the way back to it."""
     seed, win = seeded(files=2000)
     fin = win.page_widgets["finished"].list
     win.show_tab("finished")
+    win.resize(win.width(), 420)                                             # (a wall of covers is short: a low window)
     QApplication.processEvents()
-    fin.verticalScrollBar().setValue(3 * fin.viewport().height())
+    bar = fin.verticalScrollBar()
+    bar.setValue(bar.maximum())
     fin.viewport().repaint()
-    assert fin.verticalScrollBar().value() >= 2 * fin.viewport().height()   # really scrolled, not left at the top
-    assert wait_until(lambda: not fin._warm.isActive(), 10)
-    top = fin.indexAt(QPoint(4, 1))
-    assert top.isValid()
-    top_key = fin.model().entries[top.row()][1].key
+    assert bar.value() > 0                                                   # really scrolled, not left at the top
+    assert wait_until(lambda: not fin._warm.isActive() and not fin._to_draw, 10)
+    at = bar.value()
     win.show_tab("current")                                                  # Finished is hidden now
-    assert wait_until(lambda: not fin._warm.isActive(), 10)                  # its hidden warm has run its course
-    assert any(k[1] == top_key for k in fin.delegate._sprites["row"])        # the row at its scroll place is kept
-    renders = fin.delegate.renders
+    assert wait_until(lambda: not fin._warm.isActive() and not fin._to_draw, 10)     # its hidden warm has run its course
+    drawn, real = [], rows.cover
+    monkeypatch.setattr(rows, "cover", lambda *a, **k: drawn.append(a[0]) or real(*a, **k))
     win.show_tab("finished")
     QApplication.processEvents()
     fin.viewport().repaint()
-    assert fin.delegate.paints > 0
-    assert fin.delegate.renders == renders                                   # switching back draws no row afresh
+    assert bar.value() == at
+    assert drawn == [] and not fin._to_draw                                  # switching back draws no cover afresh
 
 
 def test_a_stale_hover_warms_nothing_while_the_list_is_still_moving_and_warms_once_it_rests(seeded, monkeypatch):

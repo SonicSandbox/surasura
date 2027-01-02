@@ -463,32 +463,24 @@ def test_the_soon_groove_says_where_soon_starts(seeded):
 
 
 # --- S5: Finished keeps today's layout ---------------------------------------------------------------------------------
-def test_finished_rows_keep_todays_layout_and_share_the_painter(seeded, monkeypatch):
-    """S5 (C-scope §2.3): Finished's rows are painted by the same delegate class as Current's, in today's layout — its
-    two-line row at `SIZES["row"]`, a date, no number, no string — never the one-line row."""
+def test_finished_titles_are_covers_of_one_size_and_never_rows_or_strings(seeded, monkeypatch):
+    """S5 (C-scope §2.3), since FIN-WALL: a closed title in Finished is its cover alone, every one the same size — no
+    row, no number, no string of stones — painted by a delegate of Current's own class."""
     seed, win = seeded()
     win.show_tab("finished")
     fin = win.page_widgets["finished"].list
     QApplication.processEvents()
-    assert type(fin.delegate) is type(current(win).delegate)
-    f = rows.fz()
-    calls = {"row": 0, "current": 0}
-    real_row, real_current = fin.delegate._paint_row, fin.delegate._paint_current
-    monkeypatch.setattr(fin.delegate, "_paint_row", lambda *a, **k: (calls.__setitem__("row", calls["row"] + 1),
-                                                                     real_row(*a, **k))[1])
-    monkeypatch.setattr(fin.delegate, "_paint_current", lambda *a, **k: (calls.__setitem__(
-        "current", calls["current"] + 1), real_current(*a, **k))[1])
-    fin.delegate._sprites["row"].clear()
-    fin.delegate._bytes["row"] = 0
+    assert isinstance(fin.delegate, type(current(win).delegate))
+    for name in ("_paint_row", "_paint_current"):
+        monkeypatch.setattr(fin.delegate, name, lambda *a, **k: pytest.fail("a row drawn on the wall"))
+    paints = fin.delegate.paints
     fin.viewport().repaint()
-    assert calls["row"] > 0 and calls["current"] == 0
-    for i, (kind, row, lines) in enumerate(fin.model().entries):
-        if kind != rows.FINISHED:
-            continue
-        h = fin.visualRect(fin.model().index(i, 0)).height()
-        assert h == round(theme.SIZES["row"] * f) + theme.SPACING["list-gap"] + fin.delegate._lines_h(lines)
-        assert not [p for p in fin.delegate.parts(fin.model().entries[i], fin.visualRect(fin.model().index(i, 0)))
-                    if p[0] == "stone"]
+    assert fin.delegate.paints > paints
+    titles = [i for i, e in enumerate(fin.model().entries) if e[0] == rows.FINISHED]
+    assert len({(r.width(), r.height()) for r in (fin.visualRect(fin.model().index(i, 0)) for i in titles)}) == 1
+    for i in titles:
+        names = {p[0] for p in fin.delegate.parts(fin.model().entries[i], fin.visualRect(fin.model().index(i, 0)))}
+        assert not names & {"stone", "fin-ep"}
 
 
 def test_a_stone_dimmed_as_its_file_leaves_the_top_20_is_a_new_picture(seeded):

@@ -238,8 +238,9 @@ def test_a_mined_episode_marked_now_waits_for_its_new_words_cards_until_connect_
     now["connect_prestudied_only"] = False
     assert said() == rest, "off: a mark asks for no cards"
     now["connect_prestudied_only"] = True
-    for column, value, back in (("watched", 1, 0), ("availability", "missing", "available"), ("tier", "graduated", "now")):
-        with c.store(lang) as s, s._writing():      # (a mark of one watched, gone from the disk or Finished asks for none)
+    for column, value, back in (("watched", 1, 0), ("in_learning_order", 0, 1), ("availability", "missing", "available"),
+                                ("tier", "graduated", "now")):
+        with c.store(lang) as s, s._writing():      # (watched, out of the order, gone from the disk, Finished: none asked)
             s.conn.execute(f"UPDATE items SET {column} = ? WHERE id = ?", (value, item))
         assert said() == rest, column
         with c.store(lang) as s, s._writing():

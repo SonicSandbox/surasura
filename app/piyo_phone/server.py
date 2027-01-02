@@ -14,10 +14,12 @@ certificate, on the network the phone was linked on. Apart from the journey's do
   it sends, and ADDRESS_MOST calls at once from its address.
 - **The port** is chosen once and kept (`link.keep_port`): a linked phone knows no other. While a phone is linked, a
   port taken by another program is an OSError, not a reason to move.
-- What isn't here yet (Prepare packs, Live, the tutor) answers 404, which the app reads as "this Surasura can't".
+- What this server was given no part for (`prepare`, `live`, `tutor`) answers 404, which the app reads as "this Surasura
+  can't".
 
 `tests/test_piyo_phone_server.py`.
 """
+import functools
 import json
 import logging
 import re
@@ -27,8 +29,11 @@ import socketserver
 import ssl
 import threading
 import time
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler
+from urllib.parse import parse_qs
 
+from app.piyo_phone import Refused
 from app.services import window_idle
 
 PORT = 47652
@@ -41,6 +46,13 @@ SAID_EVERY_S = 60.0                 # strangers' calls in the log: one line in t
 STOP_WAIT_S = 2.0
 PAIR_MOST = 4096
 RESULTS_MOST = 20 * 1024 * 1024
+SAID_MOST = 64 * 1024               # a message in a live round
+TUTOR_MOST = 512 * 1024
+_JOB = re.compile(r"/v0/prepare/([0-9a-f]{1,40})\Z")
+_RETRY = re.compile(r"/v0/prepare/([0-9a-f]{1,40})/retry\Z")
+_LIVE = re.compile(r"/v0/live/([A-Za-z0-9]{1,40})\Z")
+_END = re.compile(r"/v0/live/([A-Za-z0-9]{1,40})/end\Z")
+_AUDIO = re.compile(r"/v0/live/audio/([A-Za-z0-9]{1,40})\.mp3\Z")
 _PACK = re.compile(r"/v0/pack/([A-Za-z0-9_-]{1,80})\Z")
 
 log = logging.getLogger(__name__)
@@ -49,10 +61,13 @@ log = logging.getLogger(__name__)
 class Server:
     """One listener. `link` (`link.Link`), `network` the one it listens on (`network.Network`), `settings()` the
     settings now, `on_call(line)` each call for the log (never a token, a code or a phone's own name), `here()` whether
-    this computer is still on `network`."""
+    this computer is still on `network`, `prepare` (`prepare.Prepare`) makes packs, `live` (`live.Live`) plays rounds,
+    `tutor` (`tutor.Tutor`) answers questions."""
 
-    def __init__(self, link, network, ports=PORTS, settings=dict, on_call=None, here=None):
-        self.link, self.network, self.ports, self.settings = link, network, ports, settings
+    def __init__(self, link, network, ports=PORTS, settings=dict, on_call=None, here=None, prepare=None, live=None,
+                 tutor=None):
+        self.link, self.network, self.ports, self.settings, self.prepare = link, network, ports, settings, prepare
+        self.live, self.tutor = live, tutor
         self.on_call = on_call or (lambda _line: None)
         self.here = here or (lambda: True)
         self.port = None
@@ -191,18 +206,25 @@ class _Call:
         self.began, self.tls, self.known = time.monotonic(), None, False
 
 
-class _Refused(Exception):
-    def __init__(self, status, message):
-        super().__init__(message)
-        self.status = status
-
-
 class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        self._serve({"/v0/packs": self._packs, "/v0/pack": self._newest})
+        self._serve({"/v0/packs": self._packs, "/v0/pack": self._newest, "/v0/days": self._days,
+                     **({"/v0/prepare/preview": self._preview} if self.server.owner.prepare else {})})
 
     def do_POST(self):
-        self._serve({"/v0/pair": self._pair, "/v0/results": self._results})
+        self._serve({"/v0/pair": self._pair, "/v0/results": self._results,
+                     **({"/v0/prepare": self._prepare} if self.server.owner.prepare else {}),
+                     **({"/v0/live": self._live} if self.server.owner.live else {}),
+                     **({"/v0/tutor": self._tutor} if self.server.owner.tutor else {})})
+
+    def _more(self):
+        """The paths with a name in them: (command, pattern, as the log says it, what answers)."""
+        owner = self.server.owner
+        return [("GET", _PACK, "/v0/pack/…", self._pack)] + ([
+            ("GET", _JOB, "/v0/prepare/…", self._job), ("POST", _RETRY, "/v0/prepare/…", self._retry),
+        ] if owner.prepare else []) + ([
+            ("POST", _LIVE, "/v0/live/…", self._say), ("POST", _END, "/v0/live/…/end", self._end),
+            ("GET", _AUDIO, "/v0/live/audio/…", self._audio)] if owner.live else [])
 
     def log_message(self, *_args):              # (http.server's own lines go to stderr, with the path as it came)
         pass
@@ -215,19 +237,25 @@ class _Handler(BaseHTTPRequestHandler):
     def _serve(self, routes):
         self._answered, self._unread, phone, note = None, self._length(), None, ""
         path = self.path.split("?", 1)[0]
-        pack = _PACK.match(path) if self.command == "GET" else None
-        shown = path if path in routes else "/v0/pack/…" if pack else "another path"
+        route, shown = routes.get(path), path
+        if route is None:
+            for command, pattern, name, found in self._more():
+                match = pattern.match(path) if command == self.command else None
+                if match:
+                    route, shown = functools.partial(found, *match.groups()), name
+                    break
+            else:
+                shown = "another path"
         try:
             if path != "/v0/pair" or self.command != "POST":
                 phone = self._phone()
                 if phone is None:
-                    raise _Refused(401, "This phone isn't linked.")
+                    raise Refused(401, "This phone isn't linked.")
                 self.server.knows(self.client_address)
-            route = routes.get(path) or (lambda: self._pack(pack.group(1))) if path in routes or pack else None
             if route is None:
-                raise _Refused(404, "This Surasura can't do that yet.")
+                raise Refused(404, "This Surasura can't do that yet.")
             note = route() or ""
-        except _Refused as e:
+        except Refused as e:
             self._drain()
             self._json(e.status, {"error": str(e)})
         except (ConnectionError, TimeoutError, ssl.SSLError):
@@ -248,9 +276,9 @@ class _Handler(BaseHTTPRequestHandler):
             token = owner.link.take(body.get("code"), body.get("phone"), owner.network.id)
         except OSError:
             log.exception("a phone couldn't be linked")
-            raise _Refused(503, "The PC couldn't save the link. Try again.") from None
+            raise Refused(503, "The PC couldn't save the link. Try again.") from None
         if token is None:
-            raise _Refused(403, "That code isn't the one the PC shows now.")
+            raise Refused(403, "That code isn't the one the PC shows now.")
         self._json(200, {"token": token, "pc": socket.gethostname()})
         return "a phone was linked"
 
@@ -260,14 +288,18 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             taken = results.receive(body, settings=self.server.owner.settings())
         except ValueError as e:
-            raise _Refused(400, str(e)) from None
+            raise Refused(400, str(e)) from None
         why = [problem[:200] for problem in taken["problems"][:5]]
         self._json(200, {"received": taken["received"], **({"problems": why} if why else {})})
         return f"{len(taken['received'])} rounds here, {len(taken['problems'])} not taken"
 
     def _packs(self):
-        from app.piyo_phone import packs
-        self._json(200, packs.listing())
+        from app.piyo_phone import days, packs
+        self._json(200, packs.fetchable(days.anki_day(datetime.now())))
+
+    def _days(self):
+        from app.piyo_phone import days
+        self._json(200, days.standing(self.server.owner.settings()))
 
     def _newest(self):
         from app.piyo_phone import packs
@@ -285,12 +317,71 @@ class _Handler(BaseHTTPRequestHandler):
         except OSError:
             f = None
         if f is None:
-            raise _Refused(404, "Surasura doesn't have that pack.")
-        with f:
-            size = f.seek(0, 2)
-            f.seek(0)
-            self._head(200, "application/zip", size)
-            shutil.copyfileobj(f, self.wfile, 256 * 1024)
+            raise Refused(404, "Surasura doesn't have that pack.")
+        self._send(f, "application/zip")
+
+    def _preview(self):
+        asked = parse_qs(self.path.partition("?")[2])
+        try:
+            found = self.server.owner.prepare.preview(*(asked.get(k, [""])[0] for k in ("days", "start")))
+        except ValueError as e:
+            raise Refused(400, str(e)) from None
+        self._json(200, found)
+
+    def _prepare(self):
+        body, prepare = self._body(PAIR_MOST), self.server.owner.prepare
+        try:
+            job = prepare.start_now(body["now"]) if "now" in body else prepare.start_dates(body["dates"]) \
+                if "dates" in body else prepare.start(body.get("days"), body.get("start"))
+        except ValueError as e:
+            raise Refused(400, str(e)) from None
+        if job is None:
+            raise Refused(409, "Surasura is already making packs.")
+        self._json(202, {"job": job})
+        return "packs are being made"
+
+    def _job(self, job):
+        found = self.server.owner.prepare.view(job)
+        if found is None:
+            raise Refused(404, "Surasura doesn't know that job.")
+        self._json(200, found)
+
+    def _retry(self, job):
+        body = self._body(PAIR_MOST)
+        if not self.server.owner.prepare.retry(job, body.get("date")):
+            raise Refused(409, "That day can't be made again now.")
+        self._json(202, {"job": job})
+
+    def _live(self):
+        self._json(200, self.server.owner.live.start(self._body(PAIR_MOST)))
+        return "a live round"
+
+    def _say(self, session):
+        said = self._body(SAID_MOST)
+        self._known(self.server.owner.live.say(session, said.get("text"), said.get("id")))
+
+    def _end(self, session):
+        self._drain()                           # (nothing in it is read)
+        self._unread = 0
+        self._known(self.server.owner.live.end(session))
+
+    def _known(self, answer):
+        if answer is None:
+            raise Refused(404, "Surasura doesn't know that round.")
+        self._json(200, answer)
+
+    def _audio(self, name):
+        path = self.server.owner.live.audio(name)
+        try:
+            f = open(path, "rb") if path else None
+        except OSError:                         # (its round was closed since)
+            f = None
+        if f is None:
+            raise Refused(404, "Surasura doesn't have that line.")
+        self._send(f, "audio/mpeg")
+
+    def _tutor(self):
+        self._json(200, self.server.owner.tutor.ask(self._body(TUTOR_MOST)))
 
     # --- a call's parts ------------------------------------------------------------------------------------------ #
     def _phone(self):
@@ -309,9 +400,9 @@ class _Handler(BaseHTTPRequestHandler):
     def _body(self, most):
         """The body, a JSON object."""
         if self._unread is None:
-            raise _Refused(411, "The call doesn't say how long it is.")
+            raise Refused(411, "The call doesn't say how long it is.")
         if self._unread > most:
-            raise _Refused(413, "That is too large.")
+            raise Refused(413, "That is too large.")
         data = self.rfile.read(self._unread)
         if len(data) < self._unread:
             raise ConnectionError("the phone stopped halfway")
@@ -321,7 +412,7 @@ class _Handler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError):
             body = None
         if not isinstance(body, dict):
-            raise _Refused(400, "That isn't JSON the PC can read.")
+            raise Refused(400, "That isn't JSON the PC can read.")
         return body
 
     def _drain(self):
@@ -333,6 +424,13 @@ class _Handler(BaseHTTPRequestHandler):
             if not part:
                 break
             left -= len(part)
+
+    def _send(self, f, kind):
+        with f:
+            size = f.seek(0, 2)
+            f.seek(0)
+            self._head(200, kind, size)
+            shutil.copyfileobj(f, self.wfile, 256 * 1024)
 
     def _head(self, status, kind, length):
         self._answered = status

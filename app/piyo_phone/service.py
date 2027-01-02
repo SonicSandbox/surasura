@@ -20,7 +20,7 @@ import threading
 
 from app import piyo_phone
 from app.piyo_phone import link as linking
-from app.piyo_phone import network, server
+from app.piyo_phone import live, network, prepare, server, tutor
 from app.services import window_idle
 
 WATCH_S = 20.0
@@ -46,6 +46,7 @@ class Phone:
         self._lock = threading.RLock()          # what is kept here: held for a moment, never while the network is asked
         self._following = threading.Lock()      # one `follow` at a time: the newest look at the network is the last
         self._link = self._server = self._fault = self._watcher = None
+        self._prepare, self._live, self._tutor = prepare.Prepare(settings), live.Live(settings), tutor.Tutor(settings)
         self._inviting = False
         self._closed = threading.Event()
 
@@ -68,6 +69,10 @@ class Phone:
     def follow(self):
         """Listening or not, and where, as the switch, the phones and the network say now. A listener that can't start
         is a fault to show, never raised."""
+        if not piyo_phone.uses_claude(self._settings()):
+            self._tutor.stop()                  # (outside the locks: a line being read aloud is finished first)
+            self._live.stop()
+            self._prepare.stop()
         with self._following:
             found = network.networks() if self._expected() else []
             with self._lock:
@@ -95,7 +100,8 @@ class Phone:
         if wanted is not None and self._server is None:
             try:
                 self._server = server.Server(self.link(), wanted, ports=server.PORTS, settings=self._settings,
-                                             on_call=self._on_call, here=lambda: self._still_on(wanted)).start()
+                                             on_call=self._on_call, here=lambda: self._still_on(wanted),
+                                             prepare=self._prepare, live=self._live, tutor=self._tutor).start()
             except Exception as e:
                 self._fault = str(e) or type(e).__name__
                 if self._fault != before[1]:    # (tried again at every look: said once)
@@ -127,8 +133,11 @@ class Phone:
             listening.stop()
 
     def close(self):
-        """At quit: stopped, and never started again."""
+        """At quit: stopped, with all it runs, and never started again."""
         self._closed.set()
+        self._tutor.close()
+        self._live.close()
+        self._prepare.close()
         with self._lock:
             self._stop()
             if self._link is not None:
@@ -173,7 +182,12 @@ class Phone:
         self.follow()
 
     def unlink(self, phone_id):
+        """(What it asked for ends with the last phone: nobody is left to fetch it, and the plan pays.)"""
         try:
             self.link().unlink(phone_id)
         finally:
+            if not self.link().phones():
+                self._tutor.stop()
+                self._live.stop()
+                self._prepare.stop()
             self.follow()

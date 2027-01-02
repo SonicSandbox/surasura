@@ -8734,7 +8734,6 @@ def main():
     # skip needs none of those, and on a big library that content-loading is the bulk of a skip's
     # wasted time. (They're loaded further down, only once we know a real run is happening.)
     _marks_read_ns = time.time_ns()     # FIRST-START: a mark after this is newer than this run's list (MARKS_READ_META)
-    _known_sig = _token_index.known_signature(known_file, script)   # stat only (no tokenizer, no 3MB read)
     print(f"Scanning for {language} frequency lists in {user_files_dir}...")
     available_freq_lists = discover_yomitan_frequency_lists(user_files_dir, language)   # paths only
     if not available_freq_lists:
@@ -8804,6 +8803,8 @@ def main():
     # COVERAGE-SENT: a learner already on Coverage % by words is moved over by this run (its args say so: signed apart)
     args.coverage_move = coverage_move(_settings, language, RESULTS_DIR, args)
     _run_lists = _token_index.RunLists(_store, known_file, os.path.join(user_files_dir, "IgnoreList.txt"), script)
+    _known_sig = _run_lists.stats[0]    # (stat only, as the run is signed: a ✓ taken back while the library was read
+    #                                      would sign as the last run and read the ✓'s own words)
     _sig_parts = run_signature_parts(language, found_files, args, aside_files(language, _library["schedule"]),
                                      settings=_settings, store=_store)
     _signed_lists = (_sig_parts["known"], _sig_parts["lists"][0]) if _sig_parts is not None else (None, None)

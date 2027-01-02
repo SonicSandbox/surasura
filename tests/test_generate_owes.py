@@ -5,15 +5,19 @@ What a wrong answer would cost: a list made from a word since taken back that st
 the last run's again (a mark that came while a run read them, a run cut off, a sync in between, Anki re-ordered by it).
 One real Generate per language on the plan file's small Japanese and Chinese libraries.
 """
+import base64
+import gzip
 import json
 import os
+import re
 
 import pytest
 
-from app import analyzer, anki_sync, path_utils, token_index
+from app import analyzer, anki_sync, library_store as ls, path_utils, token_index
 from app.services import journey as J, word_lists, word_marks
 from tests import services_helpers as h
-from tests.test_journey_waits import _baseline
+from tests.test_journey_cutover import _page
+from tests.test_journey_waits import _baseline, _trigger
 
 NEW = {"ja": "灯台守", "zh": "灯塔"}       # in neither library's lists
 LISTS = ("priority_learning_list.csv", "progressive_learning_list.csv")
@@ -100,6 +104,99 @@ def test_the_page_redrawn_after_it_still_knows_the_known_words(made):
         store.close()
         analyzer.names.let_go_library_tables()
     assert journey_render._known_terms(language) == words
+
+
+def _page_data():
+    """{block: its data} of the page: the words, their meanings, the kanji with a known word each (Japanese)."""
+    blocks = re.findall(r'<script type="application/gzip-base64" id="(j-[^"]+)">(.*?)</script>', _page(h.root()))
+    return {name: gzip.decompress(base64.b64decode(blob)).decode("utf-8") for name, blob in blocks}
+
+
+def _run(controller, settings, language, *more):
+    from app import run_args
+    from app.services import generate as G
+    argv = run_args.analyzer_args(settings, language, opens=False) + [G.PROGRESS_FLAG, *more]
+    run = controller.request(language, settings=settings, argv=argv, quiet=True)
+    assert h.until(lambda: run.done and controller.state().state in (G.CURRENT, G.FAILED) and controller._run is None, 300)
+    assert controller.state().state == G.CURRENT
+
+
+def test_a_whole_redraw_after_it_writes_the_page_a_generate_writes(made):
+    # a ✓, its Undo, then a title moved: what is owed is the quick redraw alone, the known word beside each kanji
+    # and all (the page looks them up by the file's new time: without them it is drawn poorer, and nothing says so)
+    language, settings, controller = made
+    plan = J.plan_file()
+    was = os.stat(plan).st_mtime_ns
+    word_marks.undo(language, word_marks.apply(language, [(NEW[language], "known")]).undo_id)
+    store = ls.open_store(language, path_utils.get_data_path(language), path_utils.get_user_files_path(language))
+    try:
+        _trigger("move", store, settings, h.root(), language)
+    finally:
+        store.close()
+    assert J.moved_state(settings, language) == "owed", "only the order moved"
+    _run(controller, settings, language, J.REDRAW_ARG)
+    assert os.stat(plan).st_mtime_ns == was, "redrawn from the plan, no Generate"
+    assert J.moved_state(settings, language) == "drawn" and _row(language), "and nothing more is owed"
+    redrawn = _page_data()
+    store = token_index.open_store(language)
+    store.set_meta("last_run_signature", "")
+    store.close()
+    _run(controller, settings, language)
+    assert os.stat(plan).st_mtime_ns != was
+    assert redrawn and redrawn == _page_data()
+
+
+def test_a_mark_taken_back_while_the_run_reads_the_library_never_lends_its_words(made, monkeypatch):
+    # the ✓'s words are kept by the indexer under the ✓'s own time; the Undo lands after the run began and before it is
+    # signed: it signs as the last run, so it must read the words under that very time, never the ✓'s
+    language, settings, _controller = made
+    from app import run_args
+    done = word_marks.apply(language, [(NEW[language], "known")])
+    real, asked = analyzer.prepare_library, []
+
+    def undone_meanwhile(*args, **kw):
+        out = real(*args, **kw)
+        assert word_marks.undo(language, done.undo_id).done
+        return out
+
+    def read(_store, known_file, known_sig, *_a, **_kw):
+        asked.append((known_sig, token_index.known_signature(known_file, "asis")))
+        raise KeyboardInterrupt                             # (what it reads them as is the answer: no more of the run)
+    monkeypatch.setattr(analyzer, "prepare_library", undone_meanwhile)
+    monkeypatch.setattr(analyzer, "read_known_words", read)
+    monkeypatch.setenv("SURASURA_FORCE_RUN", "1")
+    monkeypatch.setattr("sys.argv", run_args.analyzer_args(settings, language, opens=False))
+    with pytest.raises(KeyboardInterrupt):
+        analyzer.main()
+    assert asked and asked[0][0] == asked[0][1]
+
+
+@pytest.mark.parametrize("lands", [False, True])
+def test_new_arrivals_keeps_no_figure_of_a_view_a_mark_landed_in(made, monkeypatch, lands):
+    # its figures are kept on disk under the last run's own key: a ✓ read into one would be shown again after its Undo
+    from app import arrival_figures, arrivals_worker
+    language, _settings, _controller = made
+    monkeypatch.setattr(analyzer, "RESULTS_DIR", path_utils.get_user_file("results"))
+    worker = arrivals_worker.Worker(language)
+    build, done = worker._build, []
+
+    def built(plan, fresh=False):
+        warm = build(plan, fresh)
+        if lands and not done:
+            done.append(word_marks.apply(language, [(NEW[language], "known")]))
+        return warm
+    monkeypatch.setattr(worker, "_build", built)
+    warm = worker.current()
+    fits = arrival_figures.fits_of(worker.plan_stat, warm["parts"])
+    if not lands:
+        assert worker.plan_stat is not None and warm["parts"] is not None
+        assert fits == arrival_figures.fits(language), "kept, and found again at the next open"
+        return
+    assert fits is None
+    word_marks.undo(language, done[0].undo_id)
+    again = worker.current()
+    assert again is not warm, "and the view is read again"
+    assert arrival_figures.fits_of(worker.plan_stat, again["parts"]) == arrival_figures.fits(language) is not None
 
 
 def test_another_word_that_came_between_is_still_owed(made):

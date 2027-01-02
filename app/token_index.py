@@ -4137,7 +4137,7 @@ class RunLists:
 
     def __init__(self, store, known_file, ignore_file, script):
         self._store, self._files = store, (known_file, ignore_file, script)
-        self._stats = lists_stat(*self._files)
+        self.stats = lists_stat(*self._files)
         self._read = None
 
     def let_go(self):
@@ -4150,7 +4150,7 @@ class RunLists:
             print(f"Warning: what this run reads of your words couldn't be kept ({e}).")
 
     def keep(self, signed):
-        if self._read is None or self._read[0] != self._stats or lists_stat(*self._files) != self._stats:
+        if self._read is None or self._read[0] != self.stats or lists_stat(*self._files) != self.stats:
             return                              # (moved since it was signed: that change owes its Generate, undone or not)
         try:
             self._store.set_meta(RUN_LISTS_META, json.dumps(list(zip(signed, self._read[1]))))

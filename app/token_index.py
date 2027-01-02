@@ -4188,6 +4188,8 @@ class RunLists:
 def forget_run_lists(language):
     """Something that lasts was made from other known words than the last run's (a re-order of Anki): their Undo owes
     a Generate again."""
+    if not read_meta_text(language, RUN_LISTS_META):
+        return                                  # nothing kept (a re-order after the first): the store stays closed
     store = open_store(language)
     try:
         if store.get_meta(RUN_LISTS_META):

@@ -488,8 +488,10 @@ STRINGS = {
                  # #817 (PROVISIONAL): Anki Miner's own answer in the episodes tried (`ledger.LEFT_WHY`'s words)
                  "no_definition": "Anki Miner's dictionary has no entry for it",
                  "not_found": "Anki Miner couldn't find it in its line",
-                 # SWAP-I1: Connect's own reason (`ledger.LEFT_NOT_I1`'s words)
-                 "not i1": "no easy sentence yet: each of its lines holds another new word",
+                 # SWAP-I1, BOTH-OUT-SAYS (PROVISIONAL): its card's own line may be easy, so *other* (a word with no
+                 # card: `ledger.LEFT_NOT_I1`) · … and both the word's cards are out (`swap.status_of`'s `both`)
+                 "not i1": "no other easy sentence yet: each of its other lines holds another new word",
+                 "not i1 both": "no other easy sentence yet, and both its cards are suspended",
                  # CARD-SENT (PROVISIONAL): the sentence picked in the journey is the card's, or no card is made
                  "line gone": "the sentence you picked isn't in its file now",
                  "line taken": "another card already has the sentence you picked",
@@ -2071,7 +2073,7 @@ def _swap_entries(connect, seen, answered=frozenset()):
             title = (STRINGS["swap_waits_title"].format(word=waits[0].get("word") or "") if len(waits) == 1 else
                      STRINGS["swap_waits_title_many"].format(n=len(waits)))
             lines = tuple(NeedLine(key=f"{SWAP_WAITS}:{w['id']}", text=STRINGS["swap_waits_line"].format(
-                word=w.get("word") or "", why=_swap_wait_why(w.get("why"))), item_id=None, label=w.get("word") or "",
+                word=w.get("word") or "", why=_swap_wait_why(w.get("why"), w.get("both"))), item_id=None, label=w.get("word") or "",
                 number=None, rel_path=None, actions=()) for w in waits)      # NEEDS-FIX: each word, its own reason
             how = {_swap_wait_how(w) for w in waits}
             some = STRINGS["swap_waits_say_some"]
@@ -2146,15 +2148,16 @@ def _failed_swap(title, wait):
         title = title.removesuffix(" " + runner.SWAP_NEXT[after])
     line = () if _swap().failed_alone(why) else (NeedLine(
         key=f"{SWAP_WAITS}:{wait['id']}", text=STRINGS["swap_waits_line"].format(
-            word=wait.get("word") or "", why=_swap_wait_why(why)), item_id=None, label=wait.get("word") or "", number=None,
+            word=wait.get("word") or "", why=_swap_wait_why(why, wait.get("both"))), item_id=None, label=wait.get("word") or "", number=None,
         rel_path=None, actions=()),)
     return title, line, STRINGS[SWAP_WAITS_SAY[how]]
 
 
-def _swap_wait_why(why):
+def _swap_wait_why(why, both=False):
     """A waiting swap's reason in the card's words (NEEDS-FIX), or in Connect's own (ASK-WHY: `swap.line_said`); one kept
-    before reasons were (NO_LINE) or unknown: the plain one — never a reason it may not be."""
-    return STRINGS["swap_why"].get(why) or _swap().line_said(why) or STRINGS["swap_why_other"]
+    before reasons were (NO_LINE) or unknown: the plain one — never a reason it may not be. `both`: both the word's cards
+    are out of reviews, said where the wait is for an easier line."""
+    return STRINGS["swap_why"].get(f"{why} both" if both else why) or STRINGS["swap_why"].get(why) or _swap().line_said(why) or STRINGS["swap_why_other"]
 
 
 def badge(entries_):

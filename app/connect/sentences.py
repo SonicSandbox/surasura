@@ -1462,7 +1462,7 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
 # NEEDS-FIX: why a word got no sentence (`why_none`) — Swap's wait keeps it, *Needs you* says it per word
 ONE_LINE, IN_BOOKS, NO_VIDEO = "one line", "books", "no video"
 NOT_LISTED, NONE_NOW, TRIED = "not listed", "none now", "tried"
-NOT_I1 = "not i1"           # SWAP-I1: each line it could be cut from holds another new word (`ledger.LEFT_NOT_I1`'s words)
+NOT_I1 = "not i1"           # SWAP-I1: each line it could be cut from, its own cards' apart, holds another new word
 
 
 def why_none(language, key, never=(), tried=(), reach=None):

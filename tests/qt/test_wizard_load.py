@@ -25,6 +25,7 @@ import pytest
 pytest.importorskip("PyQt6")
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication
 
 from app import library_store as ls
 from app.qt import covers as qcovers
@@ -146,6 +147,30 @@ def test_the_steps_run_in_order_each_with_its_count_then_the_sort_screen(make, e
     assert hint.width() >= need.width() and hint.height() >= need.height()
     QTest.mouseClick(wiz.covered.btn_done, Qt.MouseButton.LeftButton)
     assert wiz.covered is None and wiz.page.id == "level"
+
+
+def test_enter_on_the_last_page_is_generate_as_the_button_says(make, empty_library, tmp_path, monkeypatch):
+    """SETUP-ENTER: the sort's *Done* pressed, *Generate* says *Enter* — and Enter generates. Before, the sort screen's
+    hide gave the keyboard to *Finish later*, where Enter does nothing. Enter on another button stays that button's."""
+    wiz, shell, _log = _start(make, tmp_path, chores=False)
+    wiz.next()
+    _to_the_sort(wiz, shell)
+    top = wiz.window()
+    top.activateWindow()
+    assert wait_until(lambda: wiz.covered.isAncestorOf(QApplication.focusWidget() or wiz) or
+                      QApplication.focusWidget() is wiz.covered, 5), QApplication.focusWidget()
+    QTest.mouseClick(wiz.covered.btn_done, Qt.MouseButton.LeftButton)
+    assert wiz.page.id == "level" and QApplication.focusWidget() is wiz
+    asked = []
+    monkeypatch.setattr(wiz, "next", lambda: asked.append("next"))
+    assert wait_until(lambda: wiz.settled() and wiz.waits() is None and wiz.btn_next.isVisible(), 10)
+    assert wiz.btn_next.key.text() == S.KEY_ENTER and not wiz.btn_next.key.isHidden()
+    wiz.btn_later.setFocus()
+    QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Return)
+    assert asked == [], "Enter on *Finish later* is never *Generate*"
+    wiz.setFocus()
+    QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Return)
+    assert asked == ["next"]
 
 
 def test_runs_that_keep_coming_end_the_step_after_three(make, empty_library, tmp_path):

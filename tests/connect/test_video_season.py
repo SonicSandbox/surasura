@@ -96,6 +96,15 @@ def test_the_look_nobody_is_asked_in_never_takes_another_seasons_video(tmp_path,
     assert _same(_look(tmp_path, show)[0], show.second), "season 2's own, whatever number the subtitle writes"
 
 
+def test_a_video_numbered_from_one_in_its_seasons_folder_is_that_seasons(tmp_path, show):
+    # the video's side reads by the same rule: season 2's own S01E10 pairs, and is never taken for season 1's
+    own = _video(os.path.join(os.path.dirname(show.second), "KMZ.S01E10.mkv"))
+    assert _same(_look(tmp_path, show)[0], own)
+    first = _subtitle(str(show.data / "Graduated" / "S01" / os.path.basename(show.first).replace(".mkv", ".ja.srt")))
+    title = show.title.rsplit(" ", 2 if "Season" in show.title else 1)[0]
+    assert _index(tmp_path, deep=[str(show.videos)]).episode(first, None, title, ()) == (None, 0)
+
+
 def test_connects_step_and_play_say_the_same(tmp_path, show, monkeypatch):
     from app.services import play
     _video(show.first)

@@ -582,8 +582,9 @@ def _level(store, lang, loaded):
             contract.log.info("Connect: the pre-studied words stepped onto weren't topped up now (%s): %s", lang, e)
     try:
         read = _read_list(lang)
+        marks_wait = _marked(store, lang, held, read)
         if read is None:
-            return None
+            return {"marks_wait": True} if marks_wait else None
         signature, listed, file_words = read
         waiting = None
         if held:                                        # PRESTUDY-NEW: a raise names no word waiting for a look
@@ -616,6 +617,24 @@ def _level(store, lang, loaded):
         return got
     except Exception as e:      # a busy ledger, a store that can't be read: this look is skipped, never the run
         return {"error": f"{type(e).__name__}: {e}"}
+
+
+def _marked(store, lang, held, read):
+    """MINE-STUDIED: the cards of the episodes marked pre-studied since the last look asked for
+    (`level.ask_marked`) -> whether one waits for the list. Its own try: a busy ledger or store leaves the marks for the
+    next look. The switch off: the marks kept are let go, so switching it on again never mines them all."""
+    from app.connect import level
+    from app.connect import ledger as book
+    try:
+        with book.Ledger() as own:
+            if held:
+                return level.ask_marked(store, lang, own, read)
+            if own.marks_asked(lang) is not None:
+                with own.transaction():
+                    own.forget_marks(lang)
+    except Exception as e:
+        contract.log.info("Connect: the episodes marked pre-studied weren't asked for now (%s): %s", lang, e)
+    return False
 
 
 def _read_list(lang):

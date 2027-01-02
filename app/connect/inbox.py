@@ -62,8 +62,10 @@ def keeps(job, event=None, current=None):
     raise mines no episode again)."""
     if job.get("asked_at") or job.get("kind") == ASKED:
         return event != "removed"
+    from app.connect import level
+    if job.get("source") == level.PRESTUDIED:
+        return event not in ("removed", "finished")     # MINE-STUDIED: marked pre-studied, whatever its place
     if job.get("kind") == LEVEL:
-        from app.connect import level
         if job.get("source") == level.BEST:
             return event != "removed"       # Kantan-SD: a Best word's episode, finished or not (its context)
         # new files, and TOP-UP's (3.0.21: a mined episode's new words — past the top 20 too, soonest first)

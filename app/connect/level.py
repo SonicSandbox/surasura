@@ -39,6 +39,7 @@ Pure apart from the ledger and the store it is handed; the caller reads the list
 (`app/cli/connect_verbs.py`). Light: the standard library only.
 """
 import os
+import time
 
 from app.connect import library
 from app.connect.ledger import Ledger
@@ -56,6 +57,9 @@ TOP_UP = "top-up"
 # so a *Mine again* undone on an episode whose automatic top-up it moved first puts that one back in its place
 TOP_UP_PRESS = "top-up-press"
 TOP_UPS = (TOP_UP, TOP_UP_PRESS)
+# MINE-STUDIED (3.0.29): an episode never mined, its first mining asked for by its pre-studied mark
+PRESTUDIED = "prestudied"
+MARKS_BACK_DAYS = 7     # the first look at the marks asks for these last days' alone, never for every old one (PROVISIONAL)
 KEPT = (NEW_FILES, BEST) + TOP_UPS
 
 
@@ -356,6 +360,57 @@ def top_up_seen(store, ledger, language, ids=None):
     finally:
         if own:
             ledger.close()
+
+
+def ask_marked(store, language, ledger, read):
+    """MINE-STUDIED (3.0.29; *Mine only episodes I've pre-studied* on): an episode marked pre-studied gets the cards of its
+    new words, whatever its place on the list and mined before or not — each mark asked for once
+    (`Ledger.marks_asked`; un-marked and marked again: again):
+    - mined before: a top-up (`TOP_UP`) of `new_words` read against the whole list, as *Mine the new words* — none
+      waiting for a look (`Store.prestudy_waiting`);
+    - never mined: its first mining (`PRESTUDIED`), kept below the top 20 (`inbox.keeps`); one in line already is kept so.
+    Both are Connect's own jobs: the cap, the pick's rules and the words waiting hold them. Never one you've watched, out
+    of the learning order or Finished (`wants`, `library.counts`). Another job open on it, its file gone, the first run
+    waiting for its yes: asked for at a later look. `read`: `connect_verbs._read_list`'s answer, or None -> whether an
+    episode waits for that list. Nothing marked since: one indexed read and one of the ledger's meta, nothing written."""
+    from app.connect import inbox
+    marks, had = store.prestudied_marks(), ledger.marks_asked(language)
+    if had is None:
+        back = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - MARKS_BACK_DAYS * 86400))
+        asked = {i: at for i, at in marks.items() if at < back}
+    else:
+        asked = {i: at for i, at in had.items() if marks.get(i) == at}
+    waits, new = False, sorted((i for i in marks if i not in asked), key=marks.get)
+    if not new:
+        if asked != had:
+            with ledger.transaction():
+                ledger.record_marks(language, asked)
+        return waits
+    mined, made, declined = mined_items(store, language, ledger), library.made_words_all(store), ledger.declined_all(language)
+    waiting, store_id = store.prestudy_waiting(new), library.store_id(store)
+    by_lemma = _by_lemma({(str(w), str(r)) for w, r in read[1] or ()}) if read else {}
+    held = inbox.first_run_waits(language, ledger)
+    with ledger.transaction():
+        for item_id in new:
+            item = store.item(item_id)
+            if not wants(item) or not library.counts(store, item):
+                asked[item_id] = marks[item_id]
+            elif held or item.get("availability") != "available":
+                continue
+            elif item_id not in mined:
+                if ledger.keep_marked(language, item_id, PRESTUDIED) or \
+                        ledger.queue(language, item_id, PRESTUDIED, None, store_id=store_id) is not None:
+                    asked[item_id] = marks[item_id]
+            elif read is None:
+                waits = True
+            else:
+                words = new_words(item, read[2] or {}, by_lemma, made, declined.get(item_id, ())) - set(
+                    waiting.get(item_id, ()))
+                if not words or ledger.queue_level(language, item_id, words, source=TOP_UP, store_id=store_id) is not None:
+                    asked[item_id] = marks[item_id]
+        if asked != had:
+            ledger.record_marks(language, asked)
+    return waits
 
 
 def forget(language, ledger=None):

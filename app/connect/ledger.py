@@ -130,6 +130,7 @@ LEFT_TOP = "left the top 20"            # a job's reason once its episode left t
 JOBS_LOST, ASIDE_AT = "jobs_lost:", "aside_at"
 READ_AS = "read_as"             # meta: the readings table the kept pairs were last read by (`_read_again`)
 ELSEWHERE = "notes_elsewhere:"          # meta, `notes_elsewhere:<lang>`: the notes of an Anki profile left (ANKI-PROFILE)
+MARKS = "marks_asked:"                   # meta, `marks_asked:<lang>`: the pre-studied marks cards were asked for (MINE-STUDIED)
 HELD_BACK = "held_back:"                # meta, `held_back:<lang>`: the gap that asks about those an older Surasura let pass
 _SCHEMA_SQL = (
     "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -1239,6 +1240,31 @@ class Ledger:
                                   (json.dumps(picked, ensure_ascii=False), job_id))
                 n += 1
         return n
+
+    def marks_asked(self, language):
+        """MINE-STUDIED: {item id: its mark's date} of the pre-studied marks Connect has asked cards for
+        (`level.ask_marked`), or None before its first look at them."""
+        row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (MARKS + language,)).fetchone()
+        try:
+            return {int(i): at for i, at in json.loads(row[0]).items()} if row else None
+        except (ValueError, TypeError, AttributeError):
+            return None
+
+    def record_marks(self, language, asked):
+        self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (MARKS + language, json.dumps(asked)))
+
+    def forget_marks(self, language):
+        """The next look at the marks is a first one (*Mine only episodes I've pre-studied* off)."""
+        self.conn.execute("DELETE FROM meta WHERE key = ?", (MARKS + language,))
+
+    def keep_marked(self, language, item_id, source):
+        """MINE-STUDIED: the item's own first mining, not started, is its mark's now (`source`: `inbox.keeps`, its place
+        never drops it) -> whether there is one."""
+        job = self.job(language, item_id)
+        if job is None or job["kind"] not in (MINE, SHOW) or not self._not_started(job["id"]):
+            return False
+        self.conn.execute("UPDATE jobs SET source = ? WHERE id = ?", (source, job["id"]))
+        return True
 
     def mined_items(self, language):
         """TOP-UP: every item a first mining finished (`mined`, one read for all)."""

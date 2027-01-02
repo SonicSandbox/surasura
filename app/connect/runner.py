@@ -764,7 +764,7 @@ def _consume(steps, ledger, lang):
     from app.connect import ledger_aside
     try:
         began = time.time()
-        steps.consume(lang, ledger)
+        again = steps.consume(lang, ledger)
         ledger_aside.READ_AT[lang] = began
         if ledger.skipped_for(lang, MINER_ABSENT) and steps.miner_found():
             line = steps.mine_line(lang)
@@ -776,7 +776,7 @@ def _consume(steps, ledger, lang):
         _ledger_whole(ledger)
         log.exception("Connect couldn't read its inbox (%s); it looks again", lang)
         return True
-    return False
+    return bool(again)              # MINE-STUDIED: a mark's words wait for the list a Generate is writing
 
 
 def _books_aside(steps, ledger, lang, jobs, reopen=True):
@@ -1736,6 +1736,10 @@ def _job(steps, ledger, lang, job, store_now, line, out, only_marked=False):
     hold = (droppable and only_marked and held_by_prestudy(job)
             and not (ledger.picked(jid) or {}).get("forced"))         # your *Mine anyway* on it is a yes too
     if hold and not steps.prestudied(lang, item_id):
+        if job.get("source") == level.PRESTUDIED and item_id not in line:
+            ledger.set_state(jid, "dropped", reason=LEFT_TOP)   # MINE-STUDIED: un-marked before its turn: nothing else
+            out["dropped"].append(item_id)                      # brought it here
+            return
         raise Wait(NOT_PRESTUDIED, look=False)      # PRESTUDIED-MINE: waits for its mark, parked for this run
     steps.hold_waiting = hold                       # PRESTUDY-NEW: its pick holds the words waiting for a look
     record = not foreign
@@ -4513,7 +4517,9 @@ class Steps:
         return store
 
     def consume(self, lang, ledger):
-        """The inbox and the level raise's look (P2.1, P2.2), as `connect --consume-only` reads them."""
+        """The inbox and the level raise's look (P2.1, P2.2), as `connect --consume-only` reads them -> True: a
+        pre-studied episode's new words wait for the list a Generate is writing (look again)."""
+        from app import locks
         from app.cli import connect_verbs
         from app.connect import inbox, library
         store = library.open_store(lang)
@@ -4521,7 +4527,8 @@ class Steps:
             return
         with store:
             connect_verbs._store_write(lambda: inbox.consume(store, lang, ledger), WAIT_S)
-            connect_verbs._level(store, lang, self.loaded)
+            got = connect_verbs._level(store, lang, self.loaded)
+        return bool(got and got.get("marks_wait")) and locks.in_use("results")
 
     def unread(self, lang):
         """PRESS-WAIT: does the store hold an event or an ask Connect hasn't read (`connect_verbs._pending`)?"""

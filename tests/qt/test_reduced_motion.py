@@ -70,6 +70,7 @@ SITES = {
     "best_next.py:BestSheet.open": "Best to mine next's sheet rising (WL-5)",
     "rows.py:RowsView._touch_to": "a row's hover lift, its neighbours and its hover look",
     "wall.py:Wall.open_title": "a finished title opening in the wall",
+    "title_art.py:TitleArt._come_up": "an opened title's wide art coming up the first time",
     "wall.py:Wall._retouch": "a finished cover's hover look",
     "wall.py:Wall._warm_one": "the month beside the wall's scroll bar fading",
     "motion.py:Usher.begin": "the light over covers still loading",
@@ -392,7 +393,7 @@ class _Shots:
         self.shots.append((ms, args[-1]))
 
 
-@drives("wall.py:Wall.open_title", "wall.py:Wall._retouch", "wall.py:Wall._warm_one", "motion.py:Usher.begin",
+@drives("title_art.py:TitleArt._come_up", "wall.py:Wall.open_title", "wall.py:Wall._retouch", "wall.py:Wall._warm_one", "motion.py:Usher.begin",
         "motion.py:Usher.land", "motion.py:Usher.go")
 def test_sweep_a_finished_title_opens_at_once_and_covers_only_fade_in(sweep, world):
     _seed, win, _writer = _reduced_window(sweep, world)
@@ -410,6 +411,8 @@ def test_sweep_a_finished_title_opens_at_once_and_covers_only_fade_in(sweep, wor
     lst._retouch()
     lst.month.show_at("December 2026")
     lst._warm_one()
+    lst.art._come_up("its key")
+    assert lst.art.lit == 1.0                               # (simply there)
     lst.usher.arrive(lst._light_ways(*lst._in_sight()))
     lst.viewport().repaint()                                # (its first frame: the page's light comes up, no wave)
     assert lst.usher.arriving and lst.usher.glint(0) == 0.0

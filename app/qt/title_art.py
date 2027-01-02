@@ -348,7 +348,7 @@ def _kept(look, source, video):
     st = _stat(sys.executable if getattr(sys, "frozen", False) else night.__file__)
     what = [__version__, *st, look.night, source, video, look.w, look.h, look.cover, look.clear,
             look.dpr, look.f]
-    return os.path.join(folder(), "art-" + hashlib.sha256(json.dumps(what).encode()).hexdigest()[:32] + ".jpg")
+    return os.path.join(folder(), "art-" + hashlib.sha256(json.dumps(what).encode()).hexdigest() + ".jpg")
 
 
 def _read_kept(path):

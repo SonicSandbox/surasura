@@ -96,6 +96,8 @@ def _owed(store, language, ledger, in_line, found, queued, asked, cache):
     owed = ledger.owed(language)
     left = dict(owed)
     for item_id, (kind, source, event_id, asked_at) in owed.items():
+        if kind == ASKED and found is None:
+            continue                        # the asks couldn't be read: unknown, still owed (AD-6)
         item = store.item(item_id)
         if kind == ASKED:
             stands = stamp_key((found.get(item_id) or (None,))[0]) == stamp_key(asked_at)

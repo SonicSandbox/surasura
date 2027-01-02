@@ -134,6 +134,42 @@ def test_mine_now_sends_the_word_first_and_then_the_whole_episode(lang, entry, u
     assert sorted(_jobs(lang, item)) == ([(LEVEL, "done")] if undone else [(ASKED, "queued"), (LEVEL, "done")])
 
 
+@pytest.mark.parametrize("meanwhile", ["it stands", "undone", "mined"])
+def test_mine_now_stays_owed_while_the_asks_cant_be_read(lang, entry, monkeypatch, meanwhile):
+    # why: the asks unreadable (the store locked) is unknown, never "no asks" (AD-6): read so, the press would be lost,
+    # or the whole look would fall. What the line owes another episode is queued all the same
+    item, _above = entry
+    with c.store(lang) as s:
+        other = library.ahead(s)[3]                         # (below the top, as `item` is)
+    jobs = [_move_word(lang, item), _move_word(lang, other)]
+    with c.store(lang) as s:
+        s.ask_mining([item])
+    _enter(lang, other)
+    _look(lang)
+    with Ledger() as ledger:
+        owed = ledger.owed(lang)
+    assert {i: v[0] for i, v in owed.items()} == {item: ASKED, other: MINE}
+    for job in jobs:
+        _end(job)
+    with monkeypatch.context() as m:
+        m.setattr(library, "asks", lambda store: None)
+        got = _look(lang)
+    assert got["queued"] == [other] and got["asked"] == []
+    assert _jobs(lang, item) == [(LEVEL, "done")]
+    with Ledger() as ledger:
+        assert ledger.owed(lang) == {item: owed[item]}
+    with c.store(lang) as s:
+        if meanwhile == "undone":
+            s.ask_mining([item], asked=False)
+        elif meanwhile == "mined":
+            s.receipt(item, "2099-01-01T00:00:00Z")     # (after the press)
+    got = _look(lang)
+    assert got["asked"] == ([item] if meanwhile == "it stands" else [])
+    assert sorted(_jobs(lang, item)) == ([(ASKED, "queued")] if meanwhile == "it stands" else []) + [(LEVEL, "done")]
+    with Ledger() as ledger:
+        assert ledger.owed(lang) == {}
+
+
 def test_a_gaps_card_names_it_and_make_their_cards_mines_it(lang, entry):
     item, _above = entry
     job = _move_word(lang, item)

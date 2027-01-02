@@ -15,7 +15,7 @@ tests/Test Resources/ (the episode-order tests' own registration).
 import pytest
 
 from app import library_store as ls
-from app.connect import inbox
+from app.connect import inbox, level, library
 from app.connect.ledger import SHOW, Ledger
 from tests.test_library_store_episode_order import _episode
 from tests.test_library_store_support import LANGUAGES, migrated, names, roots, touch
@@ -65,6 +65,27 @@ def test_a_show_split_by_the_switch_on_is_mined_from_its_first_episode(language)
         assert {j["item_id"] for j in jobs} == set(eps[:8])
         line = store._mine_ids(20)
         assert [j["item_id"] for j in _ordered(jobs, line)] == eps[:8], "episode 1 first, then in episode order"
+    store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_an_earlier_part_holding_a_moved_words_job_is_mined_after_it_too(language):
+    """The look that queues an episode owed its mining (a moved word's job stood there) asks for its show's earlier parts
+    in the same breath: one that holds such a job itself is owed its own, never forgotten."""
+    store, eps, other = _split_show(language)
+    with Ledger() as ledger:
+        inbox.consume(store, language, ledger)
+        with ledger.transaction():
+            jobs = [ledger.queue_level(language, item, [(names(language)[3], "")], source=level.BEST,
+                                       store_id=library.store_id(store)) for item in (eps[7], eps[0])]
+        store.finish(other[:1])
+        inbox.consume(store, language, ledger)
+        assert set(ledger.owed(language)) == {eps[7]}
+        ledger.set_state(jobs[0], "done")
+        assert set(inbox.consume(store, language, ledger)["queued"]) == {eps[7], *eps[1:7]}
+        ledger.set_state(jobs[1], "done")
+        assert inbox.consume(store, language, ledger)["queued"] == [eps[0]] and ledger.owed(language) == {}
+        assert _jobs(ledger, language)[eps[0]]["kind"] == SHOW
     store.close()
 
 

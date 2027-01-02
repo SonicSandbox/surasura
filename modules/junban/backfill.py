@@ -911,10 +911,10 @@ def _report(ok, message, **extra):
     return report
 
 
-def preview(settings, session, status=None):
+def preview(settings, session, status=None, auto=False):
     """The dry run: `gather` + `plan`. Reads Anki; writes nothing, anywhere. Raises `AnkiError`."""
     scope = gather(_url(settings), settings)
-    return {"scope": scope, **plan(scope, session, settings, status=status)}
+    return {"scope": scope, **plan(scope, session, settings, auto=auto, status=status)}
 
 
 def run(settings, session, planned=None, progress=None, auto=False, wait=0.0, cancel=None, on_wait=None,
@@ -929,18 +929,18 @@ def run(settings, session, planned=None, progress=None, auto=False, wait=0.0, ca
         return _run(settings, session, planned, progress, auto)
 
 
-def _run(settings, session, planned=None, progress=None, auto=False):
-    """Fill. Preflight, snapshot, write — in that order, always. Never raises.
-
-    `planned` is the preview the user confirmed; each of its notes is re-read first and one whose
-    field has changed since is left alone (counted in `skipped`). Without it (the automatic run) the
-    scope is read and planned here."""
-    url = _url(settings)
-    language = session.language
+def _unreached(url):
+    """The report of a fill that can't start because Anki isn't there, else None."""
     probe = anki_connect.probe(url, required=REQUIRED_ACTIONS)
     if not probe.get("ok"):
         return _report(False, "Nothing was filled.",
                        problems=[probe.get("error") or f"Could not reach Anki at {url}."])
+    return None
+
+
+def _cut_short(language):
+    """The report of a fill that can't start because an earlier one was cut short, else None. True only inside the
+    Anki-write lock: a fill under way in another program (Connect's) stands unfinished on disk too."""
     previous = undo.load(language, kind="backfill")
     if previous and previous.get("complete") is False:
         return _report(False, "Nothing was filled.",
@@ -949,12 +949,35 @@ def _run(settings, session, planned=None, progress=None, auto=False):
     if unfinished is not None:
         return _report(False, "Nothing was filled.", unfinished=unfinished,
                        problems=["An automatic fill did not finish. Press Restore first, then fill again."])
+    return None
+
+
+def _run(settings, session, planned=None, progress=None, auto=False):
+    """Fill. Preflight, snapshot, write — in that order, always. Never raises.
+
+    `planned` is the preview the user confirmed; each of its notes is re-read first and one whose
+    field has changed since is left alone (counted in `skipped`). With `auto`, the automatic run's own
+    plan, made before Anki was held (`run_auto`): a note changed at all since is left (`_auto_still`).
+    Without it the scope is read and planned here."""
+    url = _url(settings)
+    language = session.language
+    refused = _unreached(url) or _cut_short(language)
+    if refused is not None:
+        return refused
+    previous = undo.load(language, kind="backfill")
 
     skipped = 0
     try:
         if planned is None:
             planned = plan(gather(url, settings), session, settings, auto=auto)
             edits = planned["edits"]
+        elif auto:
+            aside = _fields_put_back(language, _deck(settings))
+            if aside is not None:               # *Put Anki back* took the fields back while it was planned
+                return _report(False, "Nothing was filled.", problems=[aside])
+            if anki_connect.reviewing(url):     # a review begun meanwhile is never written into
+                return _report(False, "Nothing was filled.", problems=[anki_connect.REVIEWING], busy=True)
+            edits, skipped = _auto_still(url, settings, planned)
         else:
             edits, skipped = _still_as_previewed(url, planned.get("edits") or {})
     except AnkiError as e:
@@ -1020,10 +1043,34 @@ def _still_as_previewed(url, edits):
     return kept, skipped
 
 
-def run_auto(settings, wait=0.0, cancel=None, on_wait=None, verb=anki_connect.AUTOMATIC_STEP):
+def _auto_still(url, settings, planned):
+    """`(edits, skipped)`: the automatic plan's edits whose note still stands exactly as it was planned from — every
+    field, its word, still new, still in the deck. The plan was made without holding Anki, so anything may have moved
+    meanwhile: a sentence swapped (its ふりがな would be the old line's), a card studied, another fill."""
+    edits = planned.get("edits") or {}
+    was = {note["id"]: note for note in planned["scope"]["notes"]}
+    deck = _deck(settings)
+    now = {note["id"]: note
+           for note in gather_notes(url, dict(settings, junban_backfill_fills=[]), edits)["notes"]} if edits else {}
+    kept = {}
+    for note_id, changes in edits.items():
+        note = now.get(note_id)
+        if (note is not None and note["new"] and (not deck or _in_deck(note["decks"], deck))
+                and all(note[key] == was[note_id][key] for key in ("model", "word", "reading", "fields"))):
+            kept[note_id] = changes
+    return kept, len(edits) - len(kept)
+
+
+AUTO_WAIT_S = 30.0      # the automatic fill, once it has something to write, waits this long for another writer
+
+
+def run_auto(settings, wait=AUTO_WAIT_S, cancel=None, on_wait=None, verb=anki_connect.AUTOMATIC_STEP):
     """The automatic step (`auto.py`): new cards only, empty fields only — see the module docstring.
     Never raises; `(report, session)` is not kept, so each run loads what it needs and lets it go.
-    It reaches Anki only through `run`, which takes the Anki-write lock (`wait` / `cancel` / `on_wait`
+    ORDER-EMPTY: it reads and plans WITHOUT the Anki-write lock (例文 looks through the whole library: half a minute
+    on a laptop, after every Generate, with the re-order and Connect waiting) and takes it only to write; with
+    nothing to fill, never. What moved meanwhile is left alone (`_run`).
+    It writes Anki only through `run`, which takes the Anki-write lock (`wait` / `cancel` / `on_wait`
     passed through), so it takes nothing itself: a nested take never happens."""
     settings = dict(settings or {})
     settings["junban_backfill_cards"] = "new"
@@ -1036,7 +1083,22 @@ def run_auto(settings, wait=0.0, cancel=None, on_wait=None, verb=anki_connect.AU
             rebuild_in_background(reposition._language(settings), settings.get("reinforce_segmentation") is True,
                                   when_grown=True)
         session = Session(settings)
-        return run(settings, session, auto=True, wait=wait, cancel=cancel, on_wait=on_wait, verb=verb)
+        refused = _unreached(_url(settings))
+        if refused is None and _cut_short(session.language) is not None:    # or one under way: the lock says which
+            held, problem = anki_connect.take_writer(verb, _url(settings), wait, cancel, on_wait)
+            if held is None:
+                return _report(False, "Nothing was filled.", problems=[problem], busy=True)
+            with held:
+                refused = _cut_short(session.language)
+        if refused is not None:
+            return refused
+        planned = preview(settings, session, auto=True)
+        if not planned["edits"]:
+            return _report(True, "Nothing to fill.")
+        return run(settings, session, planned=planned, auto=True, wait=wait, cancel=cancel, on_wait=on_wait, verb=verb)
+    except AnkiError as e:              # `anki_busy`: as `_run` says it
+        return _report(False, "Nothing was filled.", problems=[str(e)],
+                       **({"anki_busy": True} if anki_connect.is_busy(e) else {}))
     except Exception as e:              # a background job must never take the window down
         return _report(False, "Nothing was filled.", problems=[str(e)])
     finally:

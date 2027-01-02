@@ -261,6 +261,8 @@ LEVEL_DROPPED = "a level job from before 3.0.18: Connect now tops up a mined epi
 FRONT = -1
 OFF_LIST = 10 ** 9
 YOURS, PINNED = "yours", "pinned"       # a counted card that isn't an episode's: yours first, a pinned show's first
+# VIDEO-SEASON (PROVISIONAL): a best sentence's job whose video isn't here, its words moved to lines that can be made
+REHOMED = "Its video isn't on this computer: its words' cards come from other episodes."
 LEVEL_NO_VIDEO = "Its video isn't on this computer: its new words' cards wait for it."
 # Alpha 4 M1 (Sonic 2026-10-27: "I honestly don't want to ever have to open anki miner. Ever."): until Anki Miner reads
 # books (`anki_miner.mines`: round 2's Z-9), a book's or a text's job — Connect's own, an ask, a gap's — is set
@@ -1120,7 +1122,6 @@ def _language(steps, ledger, lang, prepared, parked, out):
         return _waiting_all(ledger, lang, parked, out, wait.reason, wait.look)
     _swap_look(steps, ledger, lang, store_now)     # Kantan-SL: the swap queue's asks become jobs before the rest
     _spoiler_offer(steps, ledger, lang)             # SPOILER-SAFE D2: switched on, its one offer worked out once
-    only_marked = _prestudied_switch(steps, lang)   # PRESTUDIED-MINE: read once a pass (its change kicks a new look)
     outside = False
     tried = set()
     look = False                # the inbox and the level looked at again before the next job (after a job, or F11)
@@ -1166,7 +1167,7 @@ def _language(steps, ledger, lang, prepared, parked, out):
         look = True
         _working(ledger, lang, True)        # alpha 3 A2: the ones behind wait their turn, between two episodes too
         try:
-            _job(steps, ledger, lang, job, store_now, set(line), out, only_marked)
+            _job(steps, ledger, lang, job, store_now, set(line), out)
             ended = ledger.job_by_id(job["id"]) or {}
             if ended.get("kind") == SWAP:
                 _swap_look(steps, ledger, lang, store_now)     # Kantan-SL: its card made -> the swap's record, at once
@@ -1687,9 +1688,8 @@ def _working(ledger, lang, on):
                       lang)
 
 
-def _job(steps, ledger, lang, job, store_now, line, out, only_marked=False):
-    """One job from where it stands to `done` (or a finished state). Raises Wait / Needs. `only_marked`: *Mine only
-    episodes I've pre-studied* on for this pass (`_prestudied_switch`)."""
+def _job(steps, ledger, lang, job, store_now, line, out):
+    """One job from where it stands to `done` (or a finished state). Raises Wait / Needs."""
     jid, item_id = job["id"], job["item_id"]
     if _swap_moved(ledger, job):            # ASK-MOVE: the learner picked another line for its word since
         out["dropped"].append(item_id)
@@ -1733,8 +1733,9 @@ def _job(steps, ledger, lang, job, store_now, line, out, only_marked=False):
         # alpha 4 M1: a job queued since this look read its inbox (a press's), set aside as the inbox's are
         out["skipped"].append(item_id)
         return
-    hold = (droppable and only_marked and held_by_prestudy(job)
-            and not (ledger.picked(jid) or {}).get("forced"))         # your *Mine anyway* on it is a yes too
+    hold = (droppable and held_by_prestudy(job)
+            and not (ledger.picked(jid) or {}).get("forced")          # your *Mine anyway* on it is a yes too
+            and _prestudied_switch(steps, lang))    # as it is now: turned on mid-run, it holds the next one in line
     if hold and not steps.prestudied(lang, item_id):
         if job.get("source") == level.PRESTUDIED and item_id not in line:
             ledger.set_state(jid, "dropped", reason=LEFT_TOP)   # MINE-STUDIED: un-marked before its turn: nothing else
@@ -2227,7 +2228,9 @@ def _pick(steps, ledger, lang, job, record=True):
         # laptop round 8 #49 (LF4-1 ⭐ A): a level raise never asks for a video — an episode already mined whose video
         # is gone waits quietly (its own reason: never *Needs you*'s *No video*), and goes on at a start that finds the
         # video again (review A8: its new words aren't lost); your ask on it asks for the video as any (A1)
-        raise Wait(heard or LEVEL_NO_VIDEO, look=False)
+        if not _rehome(steps, ledger, lang, job):
+            raise Wait(heard or LEVEL_NO_VIDEO, look=False)
+        raise _Finished("skipped")
     if book is None and video is None and heard:
         raise Wait(heard, look=False)               # parked as *No video* is: looked at again at the next start
     if book is None and video is None:
@@ -2436,6 +2439,50 @@ class _VideosOnce:
 
     def __getattr__(self, name):
         return getattr(self._steps, name)
+
+
+def _rehome(steps, ledger, lang, job):
+    """VIDEO-SEASON: a best sentence's job (`level.BEST`: Surasura chose this episode's line, nobody asked) whose video
+    isn't here: each word with an i+1 line whose video is here goes to it, a job of its own on that episode -> True when
+    every word went (this job skipped, `REHOMED`), all in one write (`tidy.requeue`'s way). False: another level job, or
+    a word is left — no such line, an open job in the way — and this job keeps those alone, waiting quietly as before,
+    asked again at the next start; any failure moves nothing. A word known, ignored or carded since is the other
+    episode's pick's to turn down. A moved word that waited here (`LEFT_WAITS`) waits no more: still waiting, each look
+    would ask for it here again (`level.unwait`), and move it again, without end."""
+    from app.connect import level, sentences
+    from app.connect.ledger import LEFT_ELSEWHERE
+    keys = [tuple(k) for k in job.get("words") or ()]
+    if job.get("source") != level.BEST or not keys or ledger.outcomes(job["id"]):   # (one that made a card stays)
+        return False
+    mines, seen = getattr(steps, "mines", None), _VideosOnce(steps)
+    try:
+        # (one open for it all: a word no video is here for asks for every episode that says it, 3 opens each: 2,000 took
+        # a minute, now 2 s; the picker reads kept tokens alone)
+        with _held(), _reads_once(steps):
+            found = sentences.choose(lang, keys, dial=sentences.BEST, top=1, used=ledger.used_lines(lang), clean=True,
+                                     reach=lambda item_id: item_id != job["item_id"]
+                                     and seen.video(lang, {"item_id": item_id}) is not None,
+                                     books=bool(mines is not None and mines(lang, "books")))
+        there, left = {}, []
+        for key in keys:
+            top = next(iter(found.get(key) or ()), None)
+            if top is None or top.others or top.item_id in (None, job["item_id"]):
+                left.append(key)        # (`others`: the gate there would refuse it, every card i+1)
+            else:
+                there.setdefault(top.item_id, []).append(key)
+        with ledger.transaction():
+            for item_id, its in sorted(there.items()):
+                if ledger.queue_level(lang, item_id, its, source=level.BEST, store_id=job.get("store_id")) is None:
+                    left += its         # (that episode's own open job can't take it now)
+            ledger.unwait_gone(lang, job["item_id"], [k for k in keys if k not in left], why=LEFT_ELSEWHERE)
+            if not left:
+                ledger.set_state(job["id"], "skipped", reason=REHOMED, skipped={"mining": REHOMED})
+            elif len(left) < len(keys):
+                ledger.keep_words(job["id"], left)
+    except Exception as e:
+        log.info("Connect: job %s: its words' other lines not read (%s)", job["id"], e)
+        return False
+    return not left
 
 
 def _best(steps, ledger, lang, job, words, here):
@@ -4086,9 +4133,10 @@ def held_by_prestudy(job):
 
 
 def _prestudied_switch(steps, lang):
-    """PRESTUDIED-MINE: *Mine only episodes I've pre-studied* on (`Steps.prestudied_only`) — read once a pass, never a
-    job (S19: off, one settings read a pass is all it costs); steps that can't say (a stand-in without it): off. Each
-    held job then asks the store for its own mark (`Steps.prestudied`: fresh up to its pick — an un-mark meanwhile
+    """PRESTUDIED-MINE: *Mine only episodes I've pre-studied* on (`Steps.prestudied_only`) — read as each episode it
+    could hold is about to start (one settings read before its minutes of mining): turned on while Connect mines, the
+    ones in line behind wait, never up to 20 mined after the press. Steps that can't say (a stand-in without it): off.
+    Each held job then asks the store for its own mark (`Steps.prestudied`: fresh up to its pick — an un-mark meanwhile
     holds it; a store that can't answer now is a Wait, never an unmarked episode mined on a read that failed)."""
     only = getattr(steps, "prestudied_only", None)
     return bool(only is not None and only(lang))
@@ -4527,7 +4575,7 @@ class Steps:
             return
         with store:
             connect_verbs._store_write(lambda: inbox.consume(store, lang, ledger), WAIT_S)
-            got = connect_verbs._level(store, lang, self.loaded)
+            got = connect_verbs._level(store, lang, self.loaded, held=self.prestudied_only(lang))
         return bool(got and got.get("marks_wait")) and locks.in_use("results")
 
     def unread(self, lang):
@@ -4768,19 +4816,24 @@ class Steps:
         if origin:
             names += videos.names_for(origin)   # a copy renamed `name (2)` in Library/: the original's name finds it
         moved = moved_video(was()) if pairing.get("producer") == "source" else None    # a source record's own
-        return beside(subtitle) or beside_origin(pairing) or moved or self._videos(lang).find(names) or \
+        return beside(subtitle) or beside_origin(pairing) or moved or self._videos(lang).find(
+            names, of=(subtitle, origin), title=lambda: self._show_videos(lang, job).title) or \
             self._episode_video(lang, job, subtitle, origin)
 
     def _episode_video(self, lang, job, subtitle, origin):
         """#809: a video named otherwise, by the `SxxEyy` the subtitle's name writes (`videos.Index.episode`: the one
         in the show's own folders) — the show's known videos read only for such a name. None otherwise."""
-        from app.connect import library
         from app.episode_names import season_episode
         if season_episode(subtitle) is None and (not origin or season_episode(origin) is None):
             return None
-        with self._open(lang) as store:
-            show = library.show_videos(store, job["item_id"])
+        show = self._show_videos(lang, job)
         return self._videos(lang).episode(subtitle, origin, show.title, show.known)[0]
+
+    def _show_videos(self, lang, job):
+        """The job's episode's show (`library.show_videos`). A busy store is a Wait."""
+        from app.connect import library
+        with self._open(lang) as store:
+            return library.show_videos(store, job["item_id"])
 
     def online(self, lang, job):
         """Michi-YT: the online title the job's episode is (its item a YouTube or bilibili.tv transcript) ->

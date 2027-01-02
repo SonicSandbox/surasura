@@ -379,11 +379,7 @@ def ask_marked(store, language, ledger, read):
     episode waits for that list. Nothing marked since: one indexed read and one of the ledger's meta, nothing written."""
     from app.connect import inbox
     marks, had = store.prestudied_marks(), ledger.marks_asked(language)
-    if had is None:
-        back = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - MARKS_BACK_DAYS * 86400))
-        asked = {i: at for i, at in marks.items() if at < back}
-    else:
-        asked = {i: at for i, at in had.items() if marks.get(i) == at}
+    asked = _marks_done(marks, had)
     waits, new = False, sorted((i for i in marks if i not in asked), key=marks.get)
     if not new:
         if asked != had:
@@ -415,6 +411,30 @@ def ask_marked(store, language, ledger, read):
         if asked != had:
             ledger.record_marks(language, asked)
     return waits
+
+
+def _marks_done(marks, had):
+    """{item id: its mark's date} of `marks` that Connect asks no cards for any more: those asked for (`had`,
+    `Ledger.marks_asked`), or before its first look (None) those older than MARKS_BACK_DAYS."""
+    if had is None:
+        back = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - MARKS_BACK_DAYS * 86400))
+        return {i: at for i, at in marks.items() if at < back}
+    return {i: at for i, at in had.items() if marks.get(i) == at}
+
+
+def mark_waits(store, language, item):
+    """Is the episode (a `store.item` dict) marked pre-studied and its mark not asked for yet: does Connect's next look
+    (`ask_marked`) ask for its new words' cards? The switch on is the caller's. A ledger that can't be read: no."""
+    from app.connect import ledger as book
+    at = item.get("prestudied_at")
+    if not at or not wants(item) or not library.counts(store, item) or item.get("availability") != "available":
+        return False
+    try:
+        with book.Ledger() as own:
+            return item["id"] not in _marks_done({item["id"]: at}, own.marks_asked(language))
+    except Exception as e:
+        print(f"The pre-studied marks asked for couldn't be read: {e!r}")
+        return False
 
 
 def forget(language, ledger=None):

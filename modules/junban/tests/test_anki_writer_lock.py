@@ -198,8 +198,11 @@ def test_the_automatic_step_stands_aside_while_another_writer_holds_anki(tmp_pat
             assert auto.run_quietly(_settings(junban_order="content", junban_auto_reorder=True)) == ""
         fill = _fake(_lapis(0, "探検", "たんけん"))
         fill.actions = list(_ACTIONS)
+        # ORDER-EMPTY: with something to write it waits AUTO_WAIT_S for the writer first (test_fill_without_hold.py)
+        run_auto = backfill.run_auto
         with _patched(fill), mock.patch.object(backfill, "Session", lambda settings: _Session()), \
-                mock.patch.object(backfill, "rebuild_in_background", lambda *a, **k: None):
+                mock.patch.object(backfill, "rebuild_in_background", lambda *a, **k: None), \
+                mock.patch.object(backfill, "run_auto", lambda settings: run_auto(settings, wait=0.3)):
             assert auto.run_quietly(_fill_settings(enable_junban=True, junban_auto_backfill=True)) == ""
     finally:
         done.set()

@@ -188,6 +188,89 @@ def test_a_best_sentence_job_on_an_unmarked_book_part_still_mines(tmp_path, ledg
     assert summary["languages"]["ja"]["done"] == [7] and _mined(steps) == [7]
 
 
+# --- the switch turned while Connect runs ------------------------------------------------------------------------- #
+
+REAL = {"ja": [("駐車場", "チュウシャジョウ"), ("眼鏡", "メガネ"), ("夜市", "ヤイチ"), ("石畳", "イシダタミ")],
+        "zh": [("停车场", "tíng chē chǎng"), ("眼镜", "yǎn jìng"), ("夜市", "yè shì"), ("石板路", "shí bǎn lù")]}
+
+
+class _Turned(FakeSteps):
+    """A learner at the window while Connect mines: `turns` {episode: what he does as its cards are being made}, each
+    with the kick its write sends."""
+    turns, kicks = {}, 0
+
+    def mine(self, lang, job, *args):
+        turn = self.turns.pop(job["item_id"], None)
+        if turn is not None:
+            self.plan.update(turn)
+            self.kicks += 1
+        return super().mine(lang, job, *args)
+
+    def kicked(self):
+        kicks, self.kicks = self.kicks, 0
+        return kicks > 0
+
+
+def _turned(tmp_path, ledger, lang, plan, turns, asks=()):
+    items = [1, 2, 3, 4]
+    steps = _Turned(str(tmp_path), {"line": {lang: items}, "queue": {lang: items}, "prestudied": [],
+                                    "words": {str(i): [REAL[lang][i - 1]] for i in items}, **plan})
+    steps.turns = dict(turns)
+    with ledger.transaction():
+        for item in asks:
+            ledger.ask(lang, item, "2026-11-26T10:00:00.000000Z", store_id="store-1")
+    out = runner.run({}, [lang], steps=steps, ledger=ledger, sleep=lambda s: None, looks=5)["languages"][lang]
+    return steps, out, {j["item_id"]: (j["state"], j.get("reason")) for j in ledger.jobs(lang)}
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_the_switch_turned_on_while_connect_mines_holds_the_next_episode_in_line(tmp_path, ledger, lang):
+    # why: he turns it on to stop cards he isn't ready for, and up to 20 episodes already in line were mined all the
+    # same. The one being mined ends whole; a marked one goes on; the others wait by name, none lost or picked
+    steps, out, jobs = _turned(tmp_path, ledger, lang, {}, {1: {"prestudied_only": True, "prestudied": [3]}})
+    assert _mined(steps) == [1, 3] and sorted(out["done"]) == [1, 3]
+    assert jobs[2] == jobs[4] == ("waiting", runner.NOT_PRESTUDIED) and out["dropped"] == []
+    assert not any(e[0] == "pick" and e[1] in (2, 4) for e in steps.log)
+    assert sorted(steps.anki.words()) == sorted([REAL[lang][0][0], REAL[lang][2][0]])
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+@pytest.mark.parametrize("then", [{"prestudied_only": False}, {"prestudied": [3, 2, 4]}], ids=["off again", "marked"])
+def test_one_held_so_goes_on_in_the_same_run_once_let_go(tmp_path, ledger, lang, then):
+    # the switch off again, or their marks, while a later episode is still being mined: each card once, no next start;
+    # the one that had waited after those still in line
+    steps, out, jobs = _turned(tmp_path, ledger, lang, {},
+                               {1: {"prestudied_only": True, "prestudied": [3]}, 3: then})
+    assert _mined(steps) == [1, 3, 4, 2] and {state for state, _why in jobs.values()} == {"done"}
+    assert sorted(steps.anki.words()) == sorted(w for w, _r in REAL[lang])
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_the_switch_turned_on_mid_run_never_holds_a_mine_now(tmp_path, ledger, lang):
+    # 1 and 4 were pressed: 4 (not marked) goes as the switch's own rule has it, 2 and 3 wait
+    steps, _out, jobs = _turned(tmp_path, ledger, lang, {}, {1: {"prestudied_only": True}, 4: {"prestudied_only": True}},
+                                asks=(1, 4))
+    assert sorted(_mined(steps)) == [1, 4]
+    assert jobs[2] == jobs[3] == ("waiting", runner.NOT_PRESTUDIED)
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_the_switch_turned_off_mid_run_lets_the_next_episode_go_at_once(tmp_path, ledger, lang):
+    steps, _out, _jobs_now = _turned(tmp_path, ledger, lang, {"prestudied_only": True, "prestudied": [1]},
+                                     {1: {"prestudied_only": False}})
+    assert _mined(steps) == [1, 2, 3, 4]
+
+
+def test_the_switch_is_asked_of_an_episode_it_could_hold_alone(tmp_path, ledger):
+    # one settings read an episode about to start, none for a press's
+    steps = FakeSteps(str(tmp_path), {"line": {"ja": [1, 2]}, "queue": {"ja": [1, 2]}})
+    asked, steps.prestudied_only = [], lambda lang: asked.append(lang) or False
+    with ledger.transaction():
+        ledger.ask("ja", 2, "2026-11-26T10:00:00.000000Z", store_id="store-1")
+    runner.run({}, ["ja"], steps=steps, ledger=ledger, sleep=lambda s: None, looks=1)
+    assert sorted(_mined(steps)) == [1, 2] and asked == ["ja"]
+
+
 # --- the real store and settings ----------------------------------------------------------------------------- #
 
 @pytest.mark.parametrize("language", ("ja", "zh"))

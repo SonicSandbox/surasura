@@ -51,7 +51,7 @@ def _record(path):
 
 
 def _in_anki(n):
-    return view_rows.Status("in_anki", str(n), view_rows.STRINGS["tip_in_anki"].format(n=n), "ok")
+    return view_rows.Status("in_anki", str(n), f"{n} cards made from this episode", "ok")
 
 
 DELETED = view_rows.Status("deleted", view_rows.STRINGS["deleted"], view_rows.STRINGS["tip_deleted"], "faint")

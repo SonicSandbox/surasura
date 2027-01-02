@@ -568,13 +568,15 @@ def _release_finish(summary, runner):
         pass                            # a courtesy: Connect's exit never fails on it
 
 
-def _level(store, lang, loaded):
+def _level(store, lang, loaded, held=None):
     """P2.2, the level raise's look (`app/connect/level.py`) on the list `results/` holds for this language: the
     newly listed words of the episodes already mined, top 20 first, as `level` jobs; None when there's no list of it
-    to read (another language's, none yet, a Generate writing it)."""
+    to read (another language's, none yet, a Generate writing it). `held`: *Mine only episodes I've pre-studied* as it
+    is now (a run's: it can be turned while Connect runs, and its jobs ask it so); None: `loaded`'s."""
     from app.connect import level
     from app import settings_manager
-    held = settings_manager.prestudied_only(loaded)
+    if held is None:
+        held = settings_manager.prestudied_only(loaded)
     if held:
         try:                    # PRESTUDY-NEW: the words stepped onto whose top-up a busy ledger or an open job held
             level.top_up_seen(store, None, lang)

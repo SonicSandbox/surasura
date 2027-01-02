@@ -425,6 +425,23 @@ def test_a_missing_item_keeps_the_run_current_for_the_preview(lib):
 
 
 @pytest.mark.parametrize("lib", ["ja", "zh"], indirect=True)       # Chinese too (9b)
+def test_the_log_names_the_writer_a_reorder_waited_for(lib, monkeypatch):
+    """ORDER-EMPTY: "0 cards took 45 s" was a wait for another writer, and nothing in the log said so."""
+    lines = []
+    monkeypatch.setattr("app.path_utils.write_app_log", lines.append)
+
+    def run(settings, on_wait=None, **_kwargs):
+        on_wait({"verb": "Connect's mine step"})
+        return {"ok": True, "written": []}
+    monkeypatch.setattr(reposition, "run", run)
+    host = replan_preview.Host("ja")
+    host._write(_settings("ja"), spaced.Job(automatic=True), "generate")
+    monkeypatch.setattr(reposition, "run", lambda settings, **_kwargs: {"ok": True, "written": []})
+    host._write(_settings("ja"), spaced.Job(automatic=True), "generate")
+    first, second = [line for line in lines if "write to Anki" in line]
+    assert "(0 cards), with a wait for Connect's mine step, took" in first and "wait" not in second
+
+
 def test_after_the_job_the_next_generate_reorders_nothing(lib):
     """The parity a learner feels (05 §1 through Junban): the fast path left Anki where the next full Generate's own
     list puts it — the after-Generate re-order, from the new plan, writes no card."""

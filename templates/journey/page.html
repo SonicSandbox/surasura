@@ -1001,6 +1001,7 @@ async function sayHello() {
     } finally { HELLO = null; }                           // (the queue's sending is not waited for: a later focus asks)
     await flushQueue();
     if (changed || had !== JSON.stringify(routes)) { drawWord(); rail.update("all"); }   // only what the answers changed
+    if (ecShown(S.ep)) wantCards(S.ep, true);            // (its cards may have been made while the tab was away)
     LOOKED.clear(); lostSoon();                          // (come back to: its folder may have been shown meanwhile)
     for (const [lid, kept] of RECORDED) if (!kept) RECORDED.delete(lid);
     recordedSoon();                                      // (… or a line recorded)
@@ -2016,7 +2017,7 @@ function cardsAgain(i) {                               // what its answer rests 
 function watchCards(i) {                               // only while its end card is on screen and its cards are to come
   const c = EC.get(i);
   if (EC_T || !c || c.a && !c.a.open || !live() || document.visibilityState !== "visible" || !ecShown(i)) return;
-  EC_T = setTimeout(() => { EC_T = 0; c.at = 0; c.next = Math.min(ASK_POLL_MAX, (c.next || EC_SOON) * 2); if (i === S.ep && ecShown(i)) wantCards(i, true); else watchCards(S.ep); }, c.next || EC_SOON);   // (he went on: the one he is at now)
+  EC_T = setTimeout(() => { EC_T = 0; c.at = 0; c.next = Math.min(ASK_POLL_MAX, (c.next || EC_SOON) * 2); if (i === S.ep && ecShown(i) && document.visibilityState === "visible") wantCards(i, true); else watchCards(S.ep); }, c.next || EC_SOON);   // (he went on: the one he is at now)
 }
 /* a word's own part of the answer: null with a card (or known, or ignored), else [why, does its card come by itself, is it
    looked at again]; one asked from a line says its ask's */

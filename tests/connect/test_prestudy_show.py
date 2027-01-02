@@ -161,7 +161,7 @@ def test_an_episode_still_to_be_made_says_what_it_waits_for(monkeypatch):
     from app.connect import runner
     item, words = _episode("ja", mined=False)
     got = _ask("ja", item, words)
-    assert got["wait"] == door_routes.CARDS_NOT_IN_LINE and got["coming"] is True and got["open"] is False
+    assert got["wait"] == door_routes.CARDS_NOT_IN_LINE and got["coming"] is True and got["open"] is True
     with Ledger() as ledger, ledger.transaction():
         job = ledger.queue("ja", item, "user", None, store_id="s1")
         ledger.conn.execute("UPDATE jobs SET reason = ? WHERE id = ?", (runner.NOT_PRESTUDIED, job))
@@ -170,6 +170,85 @@ def test_an_episode_still_to_be_made_says_what_it_waits_for(monkeypatch):
     with c.store() as s:                    # marked just now, Connect not looked yet: never "until you pre-study it"
         s.set_prestudied([item], True, "end")
     assert _ask("ja", item, words)["wait"] == feed.NEXT_LOOK
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_while_its_cards_are_to_come_the_page_is_told_to_ask_again(monkeypatch, lang):
+    # why: he reaches the end card, which marks it; Connect queues it seconds later. The page asked once, was told not to
+    # ask again, and "0 cards made · 3 waiting" stood there while its cards were in Anki
+    item, words = _episode(lang, mined=False)
+    assert _ask(lang, item, words)["open"] is True, "no job of it yet"
+    with monkeypatch.context() as m:
+        from app.connect import status
+        m.setattr(status, "read", lambda *a, **k: 1 / 0)
+        m.setattr(status, "stamp", lambda *a, **k: 1 / 0)
+        got = _ask(lang, item, words)
+        assert got["wait"] == feed.UNREADABLE and got["coming"] is True and got["open"] is True, "a moment's trouble"
+    with Ledger() as ledger, ledger.transaction():
+        job = ledger.queue(lang, item, "user", None, store_id="s1")
+    assert _ask(lang, item, words)["open"] is True
+    with c.store(lang) as s:
+        library.record_batch(s, item, {words[0]: [101]}, "2026-12-20T21:56:37Z", batch="t-1")
+        s.receipt(item, "2026-12-20T21:56:37Z")
+    with Ledger() as ledger:
+        ledger.set_state(job, "done")
+    got = _ask(lang, item, words)
+    assert list(got["cards"]) == [words[0]] and got["open"] is got["coming"] is False, "made: nothing asks for more"
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_an_episode_whose_own_mining_is_owed_still_waits_for_its_cards(lang):
+    # one moved word's job on it ended, its own mining is queued at Connect's next look: asked just between the two, its
+    # cards are still to come
+    from app.connect import level
+    item, words = _episode(lang, mined=False)
+    with Ledger() as ledger, ledger.transaction():
+        job = ledger.queue_level(lang, item, [(words[3], "")], source=level.BEST, store_id="s1")
+        assert ledger.queue(lang, item, "user", None, store_id="s1") is None, "precondition: refused, so owed"
+        ledger.set_state(job, "done")
+    with Ledger() as ledger:
+        assert item in ledger.owed(lang)
+    got = _ask(lang, item, words)
+    assert (got["wait"], got["coming"], got["open"]) == (door_routes.CARDS_NOT_IN_LINE, True, True)
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_mined_episode_marked_now_waits_for_its_new_words_cards_until_connect_has_looked(monkeypatch, lang):
+    # why: mined before, its list has new words and he marks it (MINE-STUDIED): their cards come, and until Connect's
+    # look the end card said "no card was made from it", for good
+    from app import settings_manager
+    item, words = _episode(lang)
+    with c.store(lang) as s:
+        s.receipt(item, "2026-12-20T21:56:37Z")
+    with Ledger() as ledger, ledger.transaction():
+        ledger.record_marks(lang, {})
+    now = dict(settings_manager.load_settings())
+    monkeypatch.setattr(settings_manager, "load_settings", lambda *a, **k: dict(now))
+
+    def said():
+        got = _ask(lang, item, words)
+        return got["wait"], got["coming"], got["open"]
+    rest = (door_routes.CARDS_REST, False, False)
+    now["connect_prestudied_only"] = True
+    assert said() == rest, "not marked"
+    with c.store(lang) as s:
+        s.set_prestudied([item], True, "end")
+        at = s.prestudied_marks([item])[item]
+    assert said() == (feed.NEXT_LOOK, True, True)
+    now["connect_prestudied_only"] = False
+    assert said() == rest, "off: a mark asks for no cards"
+    now["connect_prestudied_only"] = True
+    for column, value, back in (("watched", 1, 0), ("in_learning_order", 0, 1), ("availability", "missing", "available"),
+                                ("tier", "graduated", "now")):
+        with c.store(lang) as s, s._writing():      # (watched, out of the order, gone from the disk, Finished: none asked)
+            s.conn.execute(f"UPDATE items SET {column} = ? WHERE id = ?", (value, item))
+        assert said() == rest, column
+        with c.store(lang) as s, s._writing():
+            s.conn.execute(f"UPDATE items SET {column} = ? WHERE id = ?", (back, item))
+    assert said() == (feed.NEXT_LOOK, True, True)
+    with Ledger() as ledger, ledger.transaction():
+        ledger.record_marks(lang, {item: at})
+    assert said() == rest, "Connect has looked and nothing of it is in line"
 
 
 def test_cards_off_says_so_and_bad_asks_are_refused():

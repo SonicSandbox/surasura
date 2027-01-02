@@ -259,6 +259,19 @@ def test_while_a_generate_writes_the_list_the_mark_waits_and_connect_looks_again
     assert sorted(_jobs(lang, top)[0]["words"]) == added
 
 
+def test_the_switch_turned_while_connect_runs_reaches_its_next_look_at_the_marks(lang, evening):
+    # why: Connect can run for hours (waiting at *Keep up to*). Its jobs asked the switch as it is now, its look at the
+    # marks as it was when Connect started: an evening's marks asked for nothing; switched off, they went on asking
+    (_a, _b, low, later), _before, _added, _held = evening
+    for began, now, item_id, asked in (({}, ON, low, True), (ON, {}, later, False)):
+        _mark(lang, item_id)
+        steps = runner.Steps(dict(began), live=True)
+        steps._settings = lambda _lang, now=now: dict(now)
+        with Ledger() as ledger:
+            steps.consume(lang, ledger)
+        assert bool(_jobs(lang, item_id)) is asked
+
+
 # --- its turn in the run ------------------------------------------------------------------------------------------- #
 
 def _run(tmp_path, item_id, marked, line=()):

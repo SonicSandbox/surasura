@@ -1832,6 +1832,8 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
                                    "until you say so"),
     "link_these": ("Link these · {n}", "Link each video found to its episode, so its cards get their pictures and "
                                        "audio"),
+    "choose_videos": ("Choose a folder…", "Choose the folder these videos are in: each is matched to its episode by its "
+                                          "number. Nothing is linked until you say so"),         # VIDEO-SEASON (PROVISIONAL)
     "find_all": ("Find all missing videos", "Look for every show's missing videos at once, by episode number"),
     "choose_folder": ("Choose a folder…", "Point these files at the folder they're in now: each is matched by its "
                                           "name, else by its episode number"),
@@ -2365,6 +2367,7 @@ NEEDS_FAILURE_LOG_TIP = "The last Generate's details are in {path}"             
 NEEDS_CHOOSE_FILE_TITLE = "Choose {label}'s file"
 NEEDS_CHOOSE_VIDEO_TITLE = "Choose {label}'s video"
 NEEDS_CHOOSE_FOLDER_TITLE = "Choose the folder they're in now"
+NEEDS_CHOOSE_VIDEOS_TITLE = "Choose the folder its videos are in"            # VIDEO-SEASON (PROVISIONAL)
 NEEDS_FAILED = "That couldn't be done: {why}"
 # --- end W3.2 Q5
 # --- W3.2 Q6: Change cover… (the ⋯ menu's entries, `app/qt/covers.cover_menu_entries`), its toasts and notes

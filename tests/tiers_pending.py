@@ -216,7 +216,6 @@ PENDING = {
     ('app/qt/needs.py', 'NeedsYou._do_choose_folder', 'pool', 'run_in_worker', 'own_folder.library_side'): (1, 'T1'),
     ('app/qt/needs.py', 'NeedsYou._do_choose_folder.pick', 'pool', 'run_in_worker', '_matched_inside'): (1, 'T1'),
     ('app/qt/needs.py', 'NeedsYou._do_move_cards.done', 'pool', 'run_in_worker', '<lambda>'): (1, 'T1'),
-    ('app/qt/needs.py', 'NeedsYou._do_swap_mend.done', 'pool', 'run_in_worker', '<lambda>'): (1, 'T1'),
     ('app/qt/needs.py', 'NeedsYou._do_swap_mend_drop', 'pool', 'run_in_worker', '<lambda>'): (1, 'T1'),
     ('app/qt/needs.py', 'NeedsYou._do_swap_mend_drop.done', 'pool', 'run_in_worker', '<lambda>'): (1, 'T1'),
     ('app/qt/needs.py', 'NeedsYou._forget.told', 'pool', 'run_in_worker', '<lambda>'): (1, 'T1'),

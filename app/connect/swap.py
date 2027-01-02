@@ -376,8 +376,10 @@ def _set(ledger, swap_id, **values):
 
 
 def _update(conn, swap_id, **values):
-    """`_set` inside a transaction the caller holds."""
-    values["updated_at"] = _now()
+    """`_set` inside a transaction the caller holds. `updated_at`: when the swap came to its state (made: *Needs you*'s
+    news, told once, and the page's marks) — what is only noted on it since (`took`, `tagged`) is no news of it."""
+    if "state" in values:
+        values["updated_at"] = _now()
     conn.execute(f"UPDATE swaps SET {', '.join(f'{k} = ?' for k in values)} WHERE id = ?",
                  list(values.values()) + [swap_id])
 
@@ -2760,7 +2762,8 @@ def mend_answer(ledger, language, answer):
 
 def _with_anki(settings, language, fn):
     """`fn(anki, ledger)` on Swap's Anki and Connect's ledger, the window's way (`act_undo`'s): Anki's refusals and
-    waits -> {"why": plain words}. A card changed (`fn`'s count of them): Anki's sync is owed."""
+    waits -> {"why": plain words}, `again` where a second try can work (as `act_undo`'s). A card changed (`fn`'s
+    count of them): Anki's sync is owed."""
     from app import anki_connect, locks
     from app.connect import undo as undoing
     from app.connect.ledger import Ledger, TooNew, path
@@ -2778,22 +2781,23 @@ def _with_anki(settings, language, fn):
     except tidy.Refused as e:
         return {"why": e.say}
     except Reviewing:
-        return {"why": anki_connect.REVIEWING}
+        return {"why": anki_connect.REVIEWING, "again": True}
     except locks.Busy as e:
-        return {"why": anki_connect.busy_message(e)}
+        return {"why": anki_connect.busy_message(e), "again": True}
     except anki_connect.AnkiError as e:
-        return {"why": f"Anki didn't answer ({e})."}
+        return {"why": f"Anki didn't answer ({e}).", "again": True}
     except TooNew as e:
         return {"why": str(e)}
 
 
 def act_mend(settings, language, ids):
-    """*Needs you*'s mend press -> `mend`'s {"words", "cards"}, or {"why"}; a disk or ledger error raises to the press."""
+    """*Needs you*'s mend press -> `mend`'s {"words", "cards"}, or {"why"} (`_with_anki`); a disk or ledger error
+    raises to the press."""
     return _with_anki(settings, language, lambda anki, ledger: mend(anki, ledger, language, ids, kept_folder()))
 
 
 def act_mend_undo(settings, language):
-    """The mend's toast *Undo all* -> {"back": how many cards}, or {"why"}."""
+    """The mend's toast *Undo all* -> {"back": how many cards}, or {"why"} (`_with_anki`)."""
     got = _with_anki(settings, language, lambda anki, ledger: mend_undo(anki, ledger, language))
     return got if isinstance(got, dict) else {"back": got}
 
@@ -2842,8 +2846,9 @@ def spec_of(job_id, language):
 
 
 def status_of(conn, language, newest=5):
-    """The window's record (Connect's status, *Needs you*): {"made": [{"id", "word", "at", "kind", "kind_why", "by"}]
-    (the newest made swaps not undone, newest first; `by` who asked: the flag, the journey, *Bad card* — FS-2's words),
+    """The window's record (Connect's status, *Needs you*): {"made": [{"id", "word", "at", "kind", "kind_why", "by",
+    "asked"}] (the newest made swaps not undone, newest first; `at` when it was made, `asked` when it was asked for; `by`
+    who asked: the flag, the journey, *Bad card* — FS-2's words),
     "waits": [{"id", "word", "why"}] (the asks with no other line, each with why: `sentences.why_none`'s, TRIED, or
     NO_LINE from before NEEDS-FIX; NO_DEFINITION with `no_at`, when it was answered; `picked`: True for one asked from
     the line the learner picked, `pressed`: no other line makes its card; `failed`: the id of its failed ⇄'s own
@@ -2855,9 +2860,9 @@ def status_of(conn, language, newest=5):
         have = {r[1] for r in conn.execute("PRAGMA table_info(swaps)")}     # each ALTER of `ensure` is its own
         kinds = ", ".join(c if c in have else "NULL" for c in ("kind", "kind_why"))
         shown = "COALESCE(card_word, word)" if "card_word" in have else "word"     # the card's word as written
-        made = [{"id": r[0], "word": r[1], "at": r[2], "kind": r[3] or NEW_CARD, "kind_why": r[4], "by": r[5]}
+        made = [{"id": r[0], "word": r[1], "at": r[2], "kind": r[3] or NEW_CARD, "kind_why": r[4], "by": r[5], "asked": r[6]}
                 for r in conn.execute(
-            f"SELECT id, {shown}, updated_at, {kinds}, by FROM swaps WHERE language "
+            f"SELECT id, {shown}, updated_at, {kinds}, by, at FROM swaps WHERE language "
             "= ? AND state = ? AND by != ? " + ("AND kind_why IS NOT ? " if "kind_why" in have else "") + "ORDER BY id DESC LIMIT ?",
             (language, MADE, BY_CHOSEN) + ((CARDED,) if "kind_why" in have else ()) + (int(newest),))]    # dup-a's done: no swap
         page = "page_line" if "page_line" in have else "NULL"

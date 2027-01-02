@@ -87,7 +87,7 @@ def _open(lst, n=0):
 
 def _rest(lst):
     assert wait_until(lambda: not lst._moving() and not lst.art._running and lst.art._next is None
-                      and not lst.art._asking and not lst.art._settle.isActive(), 8)
+                      and not lst.art._asking and not lst.art.keeping and not lst.art._settle.isActive(), 8)
 
 
 def _at(lst, row):

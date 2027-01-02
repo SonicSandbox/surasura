@@ -57,6 +57,7 @@ class TitleArt(QObject):
         self.held = OrderedDict()               # (row key, its cover's record) -> (QPixmap, Look, what it was made from)
         self.look, self.lit = None, 1.0
         self.key = None                         # what stands open
+        self.keeping = 0                        # made ones on their way to the disk: tests
         self.made = 0                           # pictures made (not read) this session: tests, the bench
         self._turn, self._running, self._next = 0, False, None
         self._asking, self._ask_next = False, None
@@ -196,11 +197,16 @@ class TitleArt(QObject):
                     self.changed()
             if ask and not wide and key == self.key:
                 self._ask(row, turn)
-        if keep is None:
-            return self._done()
-        from app.qt import bridge
-        from app.services import window_idle
-        bridge.run_in_worker(_keep, *keep, then=lambda _: self._done(), failed=self._failed, tier=window_idle.T1)
+        if keep is not None:                        # (nobody waits for the file: the next title's art goes first)
+            from app.qt import bridge
+            from app.services import window_idle
+            self.keeping += 1
+            bridge.run_in_worker(_keep, *keep, then=lambda _: self._kept(), failed=lambda _info: self._kept(),
+                                 tier=window_idle.T2)
+        self._done()
+
+    def _kept(self):
+        self.keeping -= 1
 
     def _let_go(self, new=None):
         """The longest unused past `HELD` go; one whose title still stands in the wall, or closes, stays."""

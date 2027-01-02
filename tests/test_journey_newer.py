@@ -232,6 +232,9 @@ class Tab:
 @pytest.fixture(scope="module")
 def edge():
     with Edge(1280, 900) as e:
+        # Edge gives a page a focus of its own at any moment after its first open, and a focus is a coming back: the line
+        # then came where the test had sent none (1 run in 20). Held focused, only the test's own come
+        e.call("Emulation.setFocusEmulationEnabled", enabled=True)
         yield e
 
 

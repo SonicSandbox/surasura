@@ -169,6 +169,10 @@ class Worker:
             self.plan_stat = plan_stat              # the same run's plan, written again: the view holds
             return self.warm
         self.warm = self._build(plan, fresh)
+        if (inputs, known_sig) != (self._inputs(), token_index.known_signature(
+                self._known_file(), zh_script.effective(self.language, self.args.zh_script))):
+            self.warm["parts"] = None               # (a ✓ while it was read: no figure of this view is kept, or its
+            #                                         Undo would find it under the last run's own key, GENERATE-OWES)
         self.plan_stat, self.known_sig, self.inputs = plan_stat, known_sig, inputs
         return self.warm
 

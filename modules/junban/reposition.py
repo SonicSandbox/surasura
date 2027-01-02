@@ -2649,8 +2649,12 @@ def run(settings, progress=None, refresh=True, wait=0.0, cancel=None, on_wait=No
     if job is not None:                                 # P4.1 L2: this run's Put back, never a reused job's last one
         job.put_back, job.put_back_owed = [], None
     plan_stamp = _plan_stamp()                          # the plan the list this run reads was made from
+    words = _words_of_the_list(settings)
     with held:
-        report = _run(settings, progress, refresh, unattended, run_id, job)
+        try:
+            report = _run(settings, progress, refresh, unattended, run_id, job)
+        finally:
+            _owe_the_list(settings, words)
     if report.get("ok"):
         placed = not report.get("left") and not report.get("failures")      # every card where the plan puts it
         _keep_helpers(settings, report.get("stats") or {}, plan_stamp, placed)
@@ -2661,6 +2665,32 @@ def run(settings, progress=None, refresh=True, wait=0.0, cancel=None, on_wait=No
         from app import anki_sync_rule
         anki_sync_rule.wrote(bool(set(report["written"]) & set(job.front_ids)), settings)
     return report
+
+
+def _words_of_the_list(settings):
+    """(GENERATE-OWES) The known words' and the Ignore list's stats while they hold what the last Generate read, else
+    None (also when it can't be told): a re-order then places the cards by other words than the list's."""
+    try:
+        from app import token_index
+        from app.path_utils import get_user_files_path
+        language = _language(settings)
+        known, ignore = (os.path.join(get_user_files_path(language), name) for name in ("KnownWord.json", "IgnoreList.txt"))
+        stats = token_index.lists_stat(known, ignore, _script(settings))
+        return stats if token_index.reads_as_the_run(language, known, ignore, _script(settings), stats) else None
+    except Exception:
+        return None
+
+
+def _owe_the_list(settings, words):
+    """(GENERATE-OWES) After a re-order that read other words than the last Generate (`words` None, or a mark that
+    landed meanwhile): a ✓ taken back owes its Generate again, whose own re-order puts the cards back."""
+    if words is not None and words == _words_of_the_list(settings):
+        return
+    try:
+        from app import token_index
+        token_index.forget_run_lists(_language(settings))
+    except Exception as e:
+        print(f"Junban: whether a Generate is owed couldn't be kept ({e})")
 
 
 def _plan_stamp():

@@ -572,15 +572,19 @@ def _close_back(anki, ledger, owed):
     """The `replace` records an Undo has just put back (`owed`: [(id, record, `_put_back`'s answer)], no note twice),
     their notes read again in one question -> (emptied, kept, deleted). Only what Anki holds now counts: its tags off,
     each new file no note names deleted, its record closed `undone`. A note Anki didn't change (open in its editor):
-    `NOT_APPLIED`, its record left open for another try, nothing of it closed or taken off."""
+    `NOT_APPLIED`, its record left open for another try, nothing of it closed or taken off.
+    UNDO-AGAIN: the last note's tags are written twice. Anki's Browser, a card open in it, reads that note at the start
+    of every write and saves it again a moment later (0.3 s on the real one) with the tags it read: the last write was
+    lost (a tag left on, the old sentence's tag gone), and a look right after it still saw it there."""
     held = _held(anki, {n: v for _rid, _rec, (back, *_) in owed for n, v in back.items()})
-    emptied, kept, deleted = [], {}, []
+    emptied, kept, deleted, last = [], {}, [], None
     for rid, rec, (back, already, why, stored) in owed:
         kept.update(why)
         lost = [n for n in back if n not in held]
         done = sorted(already | (set(back) - set(lost)))
         for n in done:
             _tags_off(anki, n, rec)
+            last = n, rec
         emptied += done
         if lost:
             kept.update({n: NOT_APPLIED for n in lost})
@@ -588,6 +592,8 @@ def _close_back(anki, ledger, owed):
         elif done:
             deleted += _unused(anki, rec.get("media") or ())
             _write_record(ledger, rid, dict(rec, state=UNDONE, undone_at=_utc_now()))
+    if last:
+        _tags_off(anki, *last)
     return emptied, kept, deleted
 
 

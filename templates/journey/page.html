@@ -1651,7 +1651,15 @@ function atHtml(w, k) {
    number), so its ★ (*On your card*) is the card's sentence, never just the first line; -1 when the word has no card or none of
    its lines is the card's. A word with a card never carries the dashed ☆ (Sonic 12-11: ☆ is the card that will be made, ★ the
    one that is): `linesPart`. */
-const cardLine = (w) => (w[6] & 8) && Number.isInteger(w[10]) && w[10] >= 0 && w[10] < w[9].length ? w[10] : -1;
+const listLine = (w) => (w[6] & 8) && Number.isInteger(w[10]) && w[10] >= 0 && w[10] < w[9].length ? w[10] : -1;
+/* … as the list was made: after a ⇄ taken back since, Connect's record has the word's card on another of its lines
+   (UNDO-AGAIN), and the door goes by the record. No card of the word's on record (your own card): the list's stays */
+function cardLine(w) {
+  const k = listLine(w), held = (ln) => (CARD_LINES.get(normLine(ln[0])) || []).includes(w[0]);
+  if (k < 0 || !CARD_LINES.size || held(w[9][k])) return k;
+  const now = w[9].findIndex(held);
+  return now < 0 ? k : now;
+}
 const CARD_TIP = "★ On your card\nYour Anki card holds this sentence";
 const PICK_TIP = "☆ Surasura's pick\nThe sentence its card would take, until you click another";
 /* a line another word's card has (ASK-WHY 2; words PROVISIONAL, the word never with an English 's): whose, then what it

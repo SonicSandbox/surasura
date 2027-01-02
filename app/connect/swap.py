@@ -2540,11 +2540,12 @@ def _old_back(anki, row, keep_tag=False, flag=GREEN, took=None, hold=False, unfl
 
 
 def act_undo(settings, language, swap_id):
-    """*Undo* on a swap (Needs you) -> {"undone": True} or {"why": plain words}; anything else (a disk or ledger error)
-    raises to the window's press, which says it failed. Anki's sync is owed once its cards changed, as after every
+    """*Undo* on a swap (Needs you) -> {"undone": True} or {"why": plain words}, `again` where a second try can
+    work (UNDO-AGAIN: you're reviewing, Anki is in use or closed, the card is open in its editor); anything else (a disk
+    or ledger error) raises to the window's press, which says it failed. Anki's sync is owed once its cards changed, as after every
     other Undo — also when the queue's own write failed then (the next press only finishes the record, and owes none)."""
     from app import anki_connect, locks
-    from app.connect import fields, library, review_loop
+    from app.connect import fields, library, review_loop, sentence_audio
     from app.connect import undo as undoing
     from app.connect.ledger import Ledger, TooNew, path
     from app.connect.undo import NO_ANKI, NO_LEDGER, Reviewing
@@ -2559,13 +2560,13 @@ def act_undo(settings, language, swap_id):
                         lambda: library.open_store(language), ours=fields.surasura_deck(settings, language),
                         flag=review_loop.move_flags(settings)[review_loop.SWAP], wrote=lambda: written.append(True))
     except tidy.Refused as e:
-        return {"why": e.say}
-    except Reviewing:
-        return {"why": anki_connect.REVIEWING}
+        return {"why": e.say, "again": True} if e.say == sentence_audio.NOT_APPLIED else {"why": e.say}
+    except (Reviewing, sentence_audio.Reviewing):
+        return {"why": anki_connect.REVIEWING, "again": True}
     except locks.Busy as e:
-        return {"why": anki_connect.busy_message(e)}
+        return {"why": anki_connect.busy_message(e), "again": True}
     except anki_connect.AnkiError as e:
-        return {"why": f"Anki didn't answer ({e})."}
+        return {"why": f"Anki didn't answer ({e}).", "again": True}
     except TooNew as e:
         return {"why": str(e)}
     finally:

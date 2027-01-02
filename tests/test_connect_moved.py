@@ -376,7 +376,7 @@ def test_a_record_naming_no_video_never_borrows_a_marked_origins_video(tmp_path)
     # record's file; a source record's own marked video does stand in, in Connect and in ▶ alike
     old = _video(str(tmp_path / "Old" / "Show - 01.mkv"))
     was = ((old, os.path.getsize(old)),)
-    nothing = type("Index", (), {"find": lambda self, names, size=None: None})()
+    nothing = type("Index", (), {"find": lambda self, names, size=None, **_of: None})()
     for producer, expected in (("hato", None), ("surasura", None), ("source", old)):
         steps, record = _steps(), {"producer": producer}
         steps.pairing = lambda lang, job, record=record: record

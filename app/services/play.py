@@ -117,11 +117,11 @@ def _finder(language, listings=None):
     held = []
     there = None if listings is None else (lambda path: _on_disk(path, listings))
 
-    def find(names, size=None):
+    def find(names, size=None, of=(), title=None):
         try:
             if not held:
                 held.append(videos.Index(language))
-            return held[0].find(names, size, on_disk=there)
+            return held[0].find(names, size, on_disk=there, of=of, title=title)
         except Exception as e:
             print(f"Play: Connect's video index couldn't be read ({e!r})")
             return None
@@ -830,10 +830,15 @@ def _index_playable(language, stamps, kinds=PLAYABLE):
     return stamps["index_playable"]
 
 
+# VIDEO-SEASON: an answer kept under another rule (season 1's video for a season 2 episode) is looked for again
+LOOK_RULE = "season"
+
+
 def _memo_key(language, media, texts, sources, places, listings, digests, stamps):
     """What `files`' answer rests on, as one short digest: its title's type, its pairing rows as stored (the record
     `pairing_of` picks and the MV-2 marks are read from them), the library's sources (a moved video's root), the
-    listings of the folders it could be found in (`_places`) and Connect's index file (a video only it knows)."""
+    listings of the folders it could be found in (`_places`) and Connect's index file (a video only it knows) — and the
+    rule the look reads names by (`LOOK_RULE`)."""
     import hashlib
     if "index" not in stamps:
         try:
@@ -841,7 +846,7 @@ def _memo_key(language, media, texts, sources, places, listings, digests, stamps
             stamps["index"] = str(os.stat(videos.index_path(language)).st_mtime_ns)
         except OSError:
             stamps["index"] = ""
-    raw = "\x1f".join([str(media), sources, stamps["index"], *sorted(texts),
+    raw = "\x1f".join([LOOK_RULE, str(media), sources, stamps["index"], *sorted(texts),
                        *(_digest(p, listings, digests) for p in places)])
     return hashlib.blake2b(raw.encode("utf-8", "surrogatepass"), digest_size=12).hexdigest()
 
@@ -943,7 +948,8 @@ def _find(language, rel_path, media, record, listings, find, moved=None, show=No
             return found, None
     if word == "video":
         found = (runner.moved_video(moved.was, there) if record.get("producer") == "source" else None) or \
-            find([n for p in (path, origin) if p for n in videos.names_for(p)])
+            find([n for p in (path, origin) if p for n in videos.names_for(p)], of=(path, origin),
+                 title=None if show is None else lambda: show().title)
         if not found and show is not None and getattr(find, "episode", None):
             found = find.episode(path, origin, show)
         if found:

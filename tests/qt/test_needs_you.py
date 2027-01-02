@@ -1320,3 +1320,41 @@ def test_a_press_whose_two_views_read_alike_is_worked_out_once(world):
     finally:
         ny._running = ny._again = False
         ny._gathering = None
+
+
+def test_a_found_video_can_still_be_chosen_by_hand_and_a_folder_gives_every_episodes(world, tmp_path):
+    """VIDEO-SEASON: what *Find videos* found may be the wrong one (another season's), and then only *Link these* was
+    left. *Choose file…* stays on every line; *Choose a folder…* shows what that folder holds, and links nothing."""
+    seed, win, writer, ny = world()
+    row, eps = no_video_show(win)
+    video_beside(ny.data_dir, eps[0], f"[KumoSubs] {row.title} - {eps[0].number:02d} (1080p).mkv")
+    ny.read_connect = lambda _lang: jobs(*eps)
+    ny.read_settings = lambda: {"connect_enabled": True, "connect_video_folders": {}}
+    settle(ny)
+    card = next(e for e in ny.entries if e.kind == service.NO_VIDEO)
+    button(ny, card.key, "find_videos").click()
+    assert wait_until(lambda: button(ny, card.key, "link_these") is not None, 10)
+    for line in card.lines:
+        assert button(ny, card.key, "choose_video", line) is not None
+    assert button(ny, card.key, "choose_videos").text() == "Choose a folder…"
+
+    folder = tmp_path / "風守り BD"
+    folder.mkdir()
+    second = folder / f"KMZ - {eps[1].number:02d}.mkv"
+    second.write_bytes(b"\x1aE\xdf\xa3")
+    asked = []
+    ny.pick_folder = lambda title, start: asked.append((title, start)) or str(folder)
+    first = ny.found[card.key][0][1]
+    button(ny, card.key, "choose_videos").click()
+    assert wait_until(lambda: ny.found[card.key][1][1] is not None and card.key not in ny.looking, 10)
+    assert asked and asked[0][0] == strings.NEEDS_CHOOSE_VIDEOS_TITLE and os.path.isdir(asked[0][1])
+    assert [r[1] for r in ny.found[card.key]] == [first, str(second)], "the other line keeps what was found for it"
+    assert not [c for c in writer.calls if c[0] == "link_video"], "nothing is linked until you say so"
+    button(ny, card.key, "link_these").click()
+    assert wait_until(lambda: len([c for c in writer.calls if c[0] == "link_video"]) == 2, 5)
+
+    # no folder picked: nothing changes, the button is free again
+    ny.pick_folder = lambda title, start: asked.append(None) or ""
+    button(ny, card.key, "choose_videos").click()
+    assert wait_until(lambda: asked[-1] is None, 10)
+    assert card.key not in ny.looking and not ny.found.get(card.key)

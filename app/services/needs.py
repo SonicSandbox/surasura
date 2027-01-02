@@ -2014,6 +2014,19 @@ def _swap_why(why):
             s.NO_SENTENCE_FIELD: "swapped_why_no_field", s.PUT_AWAY: "swapped_why_put_away"}.get(why)
 
 
+def _with_told(made, keys):
+    """`keys` (the seen file's) and the key of each swap of `made` [(key, its record)] told under another time: before
+    AWAY-SAYS a note on a made swap (its older card put away) renewed the time its key holds. Only since it was asked for:
+    a ledger begun anew counts its swaps from 1 again."""
+    told = {}                                       # a swap's id -> the newest time it was told under
+    for k in keys:
+        kind, _, rest = k.partition(":")
+        if kind == SWAPPED:
+            i, _, at = rest.partition(":")
+            told[i] = max(told.get(i, ""), at)
+    return frozenset(keys).union(key for key, m in made if m.get("asked") and told.get(str(m["id"]), "") >= m["asked"])
+
+
 def _swap_entries(connect, seen, answered=frozenset()):
     """Kantan-SL (PROVISIONAL): one card a swap made (Connect's record's `swaps.made`, the newest not undone) — *Undo*
     is `swap.act_undo` with `data["id"]`, *OK* holds for that swap — and ONE quiet card for every swap whose word has no
@@ -2021,6 +2034,7 @@ def _swap_entries(connect, seen, answered=frozenset()):
     swaps = (connect or {}).get("swaps") or {}
     out = _swap_mend_entries(swaps, seen)             # SWAP-KEEP s4: a decision first
     made_left = [(f"{SWAPPED}:{m['id']}:{m.get('at') or ''}", m) for m in swaps.get("made") or ()]
+    answered, seen = _with_told(made_left, answered), _with_told(made_left, seen)
     made_left = [(key, m) for key, m in made_left if key not in answered]
     if len(made_left) > 1:
         out.append(_swaps_made_entry(made_left, seen))

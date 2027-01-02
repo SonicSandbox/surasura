@@ -558,10 +558,26 @@ def test_a_review_begun_while_clips_are_stored_still_stops_the_write(door, notes
 
 
 @LANGS
-def test_the_look_before_a_write_costs_one_question_a_chunk(door, notes, ledger, lang, tmp_path):
+def test_a_sound_saved_between_two_writes_is_never_written_over(door, notes, ledger, lang, tmp_path):
+    """Before: the cards were looked at 50 at a time, so the last of them stood unread while the others were written."""
+    clips = _silent_cards(door, lang, tmp_path, ALL[:3])
+    _saves(door, "updateNoteFields", ALL[2], SentenceAudio="[sound:my-own.mp3]")
+    got = sa.fill(notes, ledger, clips)
+    assert got["filled"] == ALL[:2] and got["skipped"] == {ALL[2]: sa.HAS_AUDIO}
+    assert _sound(door, ALL[2]) == "[sound:my-own.mp3]" and sa.TAG not in door.notes[ALL[2]]["tags"]
+    assert sa.undo(notes, ledger, got["id"])["emptied"] == ALL[:2] and _sound(door, ALL[2]) == "[sound:my-own.mp3]"
+
+
+@LANGS
+def test_the_look_before_a_write_costs_one_question_a_sound_and_one_a_chunk_of_texts(door, notes, ledger, lang, tmp_path):
     clips = _silent_cards(door, lang, tmp_path)
     sa.fill(notes, ledger, clips)
-    assert door.asked.count("multi") == 2 and door.asked.count("notesInfo") == 2
+    assert door.asked.count("multi") == len(ALL) and door.asked.count("notesInfo") == 2
+    door.asked.clear()
+    sa.fill(notes, ledger, None, field="Hint", tag="u", texts={n: "x" for n in ALL})
+    assert door.asked.count("multi") == 1 and door.asked.count("notesInfo") == 2
+    for n in ALL:
+        door.notes[n]["fields"]["Hint"] = ""
     door.asked.clear()
     got = sa.replace(notes, ledger, FIRST, {"Hint": "x"}, {"Hint": ""}, tag="t")
     assert got["filled"] == [FIRST] and door.asked == ["guiReviewActive", "guiReviewActive", "notesInfo", "multi",

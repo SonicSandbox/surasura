@@ -1162,7 +1162,7 @@ class NeedsYou(QObject):
             switched.connect(self._switched)     # switch its cards came from the language left's folder and seen file
         self.entries = ()
         self._toasted = set()                    # C5 / UXC 1 / UXC 7: the news keys toasted (`_news`), once each
-        self._undo_up = None                     # UNDO-AGAIN: the words of the swap's toast shown last ...
+        self._undo_up = None                     # UNDO-AGAIN: the words of the swap's (or mend's) toast shown last ...
         self._undoing = False                    # ... and whether a toast's Undo is at work (`_undo_stands`)
         self._news_next = QTimer(self)           # the news that waited for that toast: looked at again once it is gone
         self._news_next.setSingleShot(True)
@@ -1685,8 +1685,9 @@ class NeedsYou(QObject):
                      or (e.key not in self._toasted and (e.unseen or e.kind == service.SWAPPED)))
 
     def _undo_stands(self):
-        """UNDO-AGAIN: a swap's toast is up, or an Undo pressed on one is at work (refused, it is offered again): another
-        toast now would put another card's *Undo* under the hand, and take this one's only home."""
+        """UNDO-AGAIN: a swap's toast (or the mend's, its *Undo all*) is up, or an Undo pressed on one is at work
+        (refused, it is offered again): another toast now would put another card's *Undo* under the hand, and take this
+        one's only home."""
         toasts = getattr(self.win, "toasts", None)
         return self._undoing or (self._undo_up is not None and toasts is not None and toasts.alive
                                  and toasts.text == self._undo_up)
@@ -3799,14 +3800,29 @@ class NeedsYou(QObject):
             if not got.get("cards"):
                 self._say(strings.NEEDS_SWAP_MEND_NONE)     # (out of reviews already: nothing to undo)
                 return
-            label, tip = strings.NEEDS_SWAP_MEND_UNDO
-            self.win.toasts.show(strings.NEEDS_SWAP_MEND_DONE.format(n=got.get("cards") or 0), long=True, buttons=[(
-                label, tip, lambda: bridge.run_in_worker(lambda: self.mend_back(read_settings() or {}, lang),
-                                                         then=back, failed=self._failed))])
+            offer(strings.NEEDS_SWAP_MEND_DONE.format(n=got.get("cards") or 0))
+
+        def offer(text):                    # (its *Undo all* has no other home: news waits for it, `_undo_stands`)
+            if self._alive():
+                self.win.toasts.show(text, long=True, buttons=[(*strings.NEEDS_SWAP_MEND_UNDO, undo)])
+                self._undo_up = text
+
+        def undo():
+            self._undoing = True
+            bridge.run_in_worker(lambda: self.mend_back(read_settings() or {}, lang), then=back, failed=failed)
 
         def back(got):
-            got = got or {}
-            self._say(got["why"] if got.get("why") else strings.NEEDS_SWAP_MEND_BACK.format(n=got.get("back") or 0))
+            self._undoing, got = False, got or {}
+            if got.get("again"):            # (you're reviewing, Anki is in use or closed: the same Undo again)
+                offer(got["why"])
+            else:
+                self._say(got["why"] if got.get("why") else strings.NEEDS_SWAP_MEND_BACK.format(n=got.get("back") or 0))
+            self.refresh()
+
+        def failed(info):
+            self._undoing = False
+            self._failed(info, offer)
+            self.refresh()
         self._press("swap_mend", entry, lambda: self.mend(read_settings() or {}, lang, ids), then=done,
                     busy=strings.NEEDS_SWAP_MEND_BUSY)
 

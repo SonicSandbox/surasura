@@ -13,8 +13,8 @@ batch across note types is still one call and one Undo). One writer for every fi
   or {note id: field}; `tag`: put on every note filled (which path filled it); `by`: who asked, kept in the record.
 - **Only an empty field is filled:** each note read again under Anki's write lock just before it is written; a note
   gone, one whose type has no such field, or one whose field holds anything (sound, text, a space) is skipped with its
-  why — never overwritten; and once more right before its group is written (`CHUNK`), its clips stored: a field saved
-  in Anki meanwhile is skipped the same way. Nothing else of a note is written: one `updateNoteFields` naming that
+  why — never overwritten; and once more, a sound's note right before its own write (its clip stored), a text's before
+  its group is written (`CHUNK`): a field saved in Anki meanwhile is skipped the same way. Nothing else of a note is written: one `updateNoteFields` naming that
   field alone, then `addTags` with `tag`. **Counted once read back** (one question for the whole call): a note Anki didn't change (open
   in its editor) is skipped, `NOT_APPLIED`, never tagged or put on record; an Undo counts the same way.
 - **The clip** is stored once by its bytes (`surasura-sa-<sha1>.<ext>`; `deleteExisting` false: a file of the
@@ -343,15 +343,17 @@ def fill(anki, ledger, clips, field=FIELD, tag=TAG, by="connect", texts=None, ve
                         rec = dict(rec, notes=dict(rec["notes"], **{str(n): value}),
                                    media=sorted(set(rec["media"]) | {stored[name]}))
                         _write_record(ledger, rid, rec)
-                if k or not texts:                            # (the first texts: read just now)
-                    now = _look(anki, part)
-                    since = {n: why for n in part for why in (_why_not(now.get(n), _field_of(field, n), full, marked) or (
-                        CHANGED if _value_of(now[n], _field_of(field, n)) != prior.get(str(n), "") else None),) if why}
-                    skipped.update(since)                     # saved in Anki meanwhile: theirs (off the record below)
-                    todo = {n: v for n, v in todo.items() if n not in since}
-                for n in part:
-                    if n in todo:
-                        anki.update(n, {_field_of(field, n): rec["notes"][str(n)]})
+                for few in (part,) if texts else ([n] for n in part):     # a sound: each card right before its own write
+                    if k or not texts:                        # (the first texts: read just now)
+                        now = _look(anki, few)
+                        since = {n: why for n in few for why in (_why_not(now.get(n), _field_of(field, n), full, marked) or (
+                            CHANGED if _value_of(now[n], _field_of(field, n)) != prior.get(str(n), "") else None),) if why}
+                        skipped.update(since)                 # saved in Anki meanwhile: theirs (off the record below)
+                        for n in since:
+                            del todo[n]
+                    for n in few:
+                        if n in todo:
+                            anki.update(n, {_field_of(field, n): rec["notes"][str(n)]})
             held = _held(anki, {n: {_field_of(field, n): rec["notes"][str(n)]} for n in todo})
             if held:
                 anki.tag(sorted(held), tag)

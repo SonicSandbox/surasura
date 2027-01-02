@@ -243,9 +243,8 @@ def test_swap_takes_an_i1_line_from_the_wider_ask_over_the_scores_first_crowded_
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
-def test_swap_keeps_the_scores_first_line_when_it_is_i1_or_when_no_line_is(monkeypatch, lang):
-    # why: one ask as before for an i+1 first line; no i+1 line anywhere: the picker's first, as before (the learner
-    # pressed Swap on this card — the swap is never refused for it)
+def test_swap_takes_the_scores_first_line_when_it_is_i1_and_none_when_no_line_is(monkeypatch, lang):
+    # why: one ask for an i+1 first line; no i+1 line anywhere: none, the swap waits for one (SWAP-I1, 2027-01-01)
     from app.connect import swap
     crowded, other, clean = _line(3, "知名度もある候補者が意思を表明した", 1), _line(5, "王選の候補者が表明した", 2), \
         _line(4, "彼は意思を表明した", 0)
@@ -255,13 +254,13 @@ def test_swap_keeps_the_scores_first_line_when_it_is_i1_or_when_no_line_is(monke
     assert first.asked == [1]
     none = _Picker({1: [crowded], sentences.TOP: [crowded, other]})
     monkeypatch.setattr(swap, "_picker", lambda: none)
-    assert swap._chosen(lang, {("表明", "ヒョウメイ")}, (), None, set(), None, used=set())[0] == 3
+    assert swap._chosen(lang, {("表明", "ヒョウメイ")}, (), None, set(), None, used=set()) is None
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
-def test_swap_on_a_picker_error_at_the_wider_ask_takes_the_first_asks_line(monkeypatch, lang):
-    # why: the first ask's line was crowded and the wider ask failed — the swap goes on with the line it had (the
-    # learner pressed Swap), never waits for nothing as it did when an error returned no line
+def test_swap_on_a_picker_error_at_the_wider_ask_waits_never_the_first_asks_crowded_line(monkeypatch, lang):
+    # why: the first ask's line was crowded and the wider ask failed — an i+1 line may be there: the swap waits and is
+    # looked at again (SWAP-I1), as when the first ask fails
     from app.connect import swap
     crowded = _line(3, "知名度もある候補者が意思を表明した", 1)
 
@@ -272,7 +271,7 @@ def test_swap_on_a_picker_error_at_the_wider_ask_takes_the_first_asks_line(monke
             return super().choose(language, keys, top=top, **kw)
     picker = _Failing({1: [crowded]})
     monkeypatch.setattr(swap, "_picker", lambda: picker)
-    assert swap._chosen(lang, {("表明", "ヒョウメイ")}, (), None, set(), None, used=set()) == (3, crowded.text)
+    assert swap._chosen(lang, {("表明", "ヒョウメイ")}, (), None, set(), None, used=set()) is None
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])

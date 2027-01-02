@@ -91,6 +91,10 @@ svg.i { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.
 /* Focus fades the rail (SPEC §1.1); the meaning column stays unless *In Focus* says Hide it (JOURNEY-FIX, PROVISIONAL) */
 body.focus .rail, body.focus.focus-hide .desk { opacity:0; pointer-events:none; }
 body.focus .stage { transform:translateX(-148px); }
+/* JOURNEY-NEWER: on the top bar's lower edge, in the margins that are empty at every width: its coming and going moves nothing */
+.newer { position:absolute; right:14px; top:calc(100% - 9px); height:24px; }
+.newer button { height:24px; padding:0 12px; border:1px solid var(--line-hi); border-radius:99px; background:var(--surface); color:var(--ink-dim); font:500 12px/1 var(--f-ui); white-space:nowrap; cursor:pointer; }
+.newer button b { color:var(--accent); font-weight:600; } .newer button:hover { background:var(--raised); color:var(--ink); } .newer button[aria-busy] { opacity:.6; }
 body.focus .hd { opacity:.35; } body.focus .hd:hover { opacity:1; }
 .room { pointer-events:none; }   /* `hold`'s empty room at a box's end */
 .sk { color:var(--ink-faint); font-size:12px; letter-spacing:.08em; text-transform:uppercase; padding:8px 0; overflow-wrap:anywhere; }
@@ -303,7 +307,7 @@ body.focus .scope { opacity:.35; } body.focus .scope:hover { opacity:1; }
     <button class="ib" id="b-focus" aria-label="Focus" data-tip="Focus: only the word (X; Esc to leave)"><svg class="i" viewBox="0 0 16 16"><rect x="3" y="3" width="10" height="10" rx="2"/></svg></button>
     <button class="ib" id="b-keys" aria-label="Keys" data-tip="Keys (?)"><svg class="i" viewBox="0 0 16 16"><rect x="1.5" y="4" width="13" height="8" rx="1.5"/><path d="M4 7h1M7 7h1M10 7h1M5 9.5h6"/></svg></button>
     <button class="ib" id="b-set" aria-label="Settings" data-tip="The journey's settings"><svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg></button>
-  </div></header>
+  </div><div class="newer hide" id="newer" role="status"><button data-newer="1" data-tip="Loads the new one here, at this word">Your journey is newer · <b>show it</b></button></div></header>
   <div class="body">
     <aside id="rail" class="rail" data-r="rail" aria-label="Episodes"></aside>
     <main id="stage" class="stage" data-r="word" tabindex="-1"><div class="sk">Opening your journey…</div></main>
@@ -994,6 +998,7 @@ async function sayHello() {
       D.routes = routes;
       D.library = a.library || null;
       D.other = !!(D.library && HEAD.store && D.library !== HEAD.store);   // D31
+      drawNewer(isNewer(a));
       D.notyet.clear();
       setDoor("on");
       changed = await readState();
@@ -1052,7 +1057,7 @@ async function carryOldIgnores() {
     if (!added.length) return;
     redrawMarks();
     if (!n) return;
-    toast(`⊘ ${n.toLocaleString("en")} ${n === 1 ? "word" : "words"} from your old journey page added to your Ignore list`, () => undoOldIgnores(added, undos));
+    toast(`⊘ ${n.toLocaleString("en")} ${n === 1 ? "word" : "words"} from your old journey page added to your Ignore list`, offer("old", { added, undos }));
   } finally { D.carrying = false; }
 }
 async function undoOldIgnores(added, undos) {               // newest write first, as each Undo puts its own back
@@ -1064,7 +1069,86 @@ async function undoOldIgnores(added, undos) {               // newest write firs
   redrawMarks();
   if (await readState()) redrawMarks();                     // (one ignored anew since stays ignored)
 }
-const sinceMs = () => { const n = Number(HEAD.stamp); return isFinite(n) && n > 0 ? (HEAD.minor >= 1 ? n : Math.floor(n / 1e6)) : null; };   // 1.1: ms; v1: ns
+const drawnMs = () => { const n = Number(HEAD.stamp); return isFinite(n) && n > 0 ? (HEAD.minor >= 1 ? n : Math.floor(n / 1e6)) : null; };   // 1.1: ms; v1: ns
+const sinceMs = () => OVER && OVER.from || drawnMs();
+/* ---- a newer journey is there (JOURNEY-NEWER; words PROVISIONAL) ----
+   Every hello says when this language's and library's journey in place was drawn. An open page older than it shows one
+   quiet line; only a press on it loads the new one (the same file, loaded again), and the next hello takes the line away
+   when it isn't so any more. What a reload would drop goes along in `OVER_KEY`, for that one load: the sentence picked on
+   each word of this episode, the Undo on offer, and `from`, when the page left was drawn: Surasura tells the new one all
+   that changed since then, so a mark or a setting pressed while the Generate ran is never drawn as it was before. */
+const OVER_KEY = "surasura-newer";
+const OVER = (function () {
+  let v = null;
+  try { v = JSON.parse(sessionStorage.getItem(OVER_KEY) || "null"); sessionStorage.removeItem(OVER_KEY); } catch (e) {}
+  return v && v.lib === LIB && Date.now() - v.at < 60000 ? v : null;
+})();
+const isNewer = (a) => !SCOPE && !(a.library && HEAD.store && a.library !== HEAD.store) && drawnMs() != null && Number.isFinite(a.render_stamp) && a.render_stamp > drawnMs();
+function drawNewer(on) { setCls($("newer"), "hide", !on); }
+async function showNewer() {
+  const b = $("newer").firstElementChild;
+  if (b.hasAttribute("aria-busy")) return;
+  b.setAttribute("aria-busy", "true");
+  clearTimeout(toastTimer);                            // (the Undo on offer stays on offer)
+  const a = live() ? await doorCall("hello", {}, 1500) : null;
+  if (a && a.ok && !isNewer(a)) {                      // another library's or language's journey is there by now
+    b.removeAttribute("aria-busy"); drawNewer(false);
+    if (OFFER) toast(OFFER.text, OFFER.undo); else toast("No newer journey here any more: open it from Surasura.");
+    return;
+  }
+  saveView();
+  const picks = [];
+  for (const id of seq(S.ep) || []) {
+    const w = CHOSEN.has(id) && wordNow(id), ln = w && w[9][shownLines(id, w).ks[CHOSEN.get(id)]];
+    if (ln) picks.push([wordKey(id), lineId(ln, srcOf(id, ln[1])), ln[0]]);
+  }
+  try { sessionStorage.setItem(OVER_KEY, JSON.stringify({ lib: LIB, at: Date.now(), from: drawnMs(), picks, undo: OFFER && { text: OFFER.text, u: packUndo(OFFER.undo) } })); } catch (e) {}
+  try { history.replaceState(null, "", location.href.split("#")[0]); } catch (e) {}   // (opened on one file: now it opens where he is)
+  location.reload();
+}
+function pickedBefore() {                                // the picked sentences, where the new page still shows them
+  const left = new Map((OVER && OVER.picks || []).map(([k, ...x]) => [k, x]));
+  if (left.size) for (const id of seq(S.ep) || []) {
+    const w = wordNow(id), x = w && left.get(wordKey(id));
+    if (!x) continue;
+    const ks = shownLines(id, w).ks, same = ks.findIndex((k) => lineId(w[9][k], srcOf(id, w[9][k][1])) === x[0]), at = same >= 0 ? same : ks.findIndex((k) => w[9][k][0] === x[1]);
+    if (at >= 0) CHOSEN.set(id, at);
+  }
+}
+/* An Undo on offer as plain data (`offer`'s), a word and an episode by their names: their numbers are the page's own */
+function packUndo(u) {
+  const [kind, d] = u.data, out = Object.assign({}, d);
+  if (d.i != null) out.i = epId(d.i);
+  if (d.id != null) { const i = EPS.findIndex((e) => d.id >= e[8] && d.id < e[8] + e[7]); out.id = [i >= 0 ? epId(i) : null, wordKey(d.id)]; }
+  if (d.end) out.end = packUndo(d.end);
+  return [kind, out];
+}
+function queuedAgain([, d]) {                            // its press, when it still waits: the queue's own entry (before anything is sent)
+  for (const r of [d.r, d.end && d.end[1].r]) {
+    if (!r) continue;
+    const q = QUEUE.find((x) => slot(x) === slot(r.q));
+    if (q) r.q = q; else Object.assign(r.q, { id: ++QN, sent: !!r.queued });
+    LAST.set(r.q.tag, r.q.id);
+  }
+}
+async function unpackUndo([kind, d]) {
+  if (d.i != null) d.i = ID_IX.has(d.i) ? ID_IX.get(d.i) : -1;
+  if (d.id) {
+    const [ep, key] = d.id, i = ID_IX.has(ep) ? ID_IX.get(ep) : S.ep, e = EPS[i];
+    await loadEp(i);
+    d.id = null;
+    for (let id = e ? e[8] : 0, end = e ? id + e[7] : 0; id < end && d.id == null; id++) if (wordKey(id) === key) d.id = id;
+  }
+  if (d.end) d.end = await unpackUndo(d.end);
+  return offer(kind, d);
+}
+async function undoBefore() {
+  const o = OVER && OVER.undo;
+  if (!o) return;
+  queuedAgain(o.u);
+  const undo = await unpackUndo(o.u);
+  toast(o.text, undo.data[0] !== "ask" ? undo : Object.assign(async () => { if (HELLO) await HELLO; await undo(); }, { data: undo.data }));   // (an ask's: the asks read back first)
+}
 async function readState() {                              // true when an answer changed something on the page
   const seq = ASK_SEQ, t0 = performance.now(), a = await doorCall("state", { since: sinceMs() }, 6000);
   if (!a || !a.ok) return false;
@@ -1124,6 +1208,16 @@ function answered(route, body, a) {
 }
 
 /* ---- presses ---- */
+/* A press's Undo: what it does by its kind, with plain data, so that it can go along to a newer page (`packUndo`) */
+const UNDO = {
+  mark: (d) => { backTo(d.id); undoMark(d.word, d.was, d.r, d.id); d.taken = true; if (d.end) d.end(); },
+  pre: (d) => undoPre(d.i, d.before, d.r),
+  flag: (d) => flagSend(d.body, !d.on),
+  ask: (d) => { const u = undoAsk(d); return u ? u() : toast(`${d.word}: that ask has changed since, nothing to undo.`); },
+  kept: (d) => undoKept(d),
+  old: (d) => undoOldIgnores(d.added, d.undos),
+};
+const offer = (kind, d) => Object.assign(() => UNDO[kind](d), { data: [kind, d] });
 function curWordId() { const s = seq(S.ep); return s && S.wi < s.length ? s[S.wi] : null; }
 function markWord(kind, id, on) {                       // `on`: List's key, which moves on to the next card
   id = id == null ? curWordId() : id;
@@ -1134,18 +1228,19 @@ function markWord(kind, id, on) {                       // `on`: List's key, whi
   if (mark) MARK.set(word, mark); else MARK.delete(word);
   MWAIT.set(word, "send");
   const i = S.ep, wasPre = preOf(i).on;                // ✓ on its last word ends the episode too: one press, one toast, one Undo
-  let unEnd = null, taken = false;
-  const told = (undo) => { if (taken) undo(); else unEnd = undo; };
+  const d = { id, word, was, r: null, end: null, taken: false };
+  const told = (undo) => { if (d.taken) undo(); else d.end = undo; };
   if (!S.list && mark) step(1, told); else { drawActs(word); if (on) listMove(1, mark ? told : null); }
   rail.update("word", id);
   write("words/mark", { marks: [{ word, mark, was }] }, "m:" + word, (r) => {
     if (!r.latest) return;                                  // a newer press on this word is drawn: its answer settles it
     if (queuedTag("m:" + word)) MWAIT.set(word, "queued"); else MWAIT.delete(word);
-    if (r.refused) { if (was) MARK.set(word, was); else MARK.delete(word); toast(r.refused); taken = true; if (unEnd) unEnd(); }   // (one press: the episode it ended isn't marked either)
+    if (r.refused) { if (was) MARK.set(word, was); else MARK.delete(word); toast(r.refused); d.taken = true; if (d.end) d.end(); }   // (one press: the episode it ended isn't marked either)
     drawActs(word); rail.update("word", id);                // each writes only what differs from the press's drawing
     if (r.answer && r.answer.stale && r.answer.stale.length) readState().then(redrawMarks);
+    d.r = r;
     if (mark && !r.refused) toast(`${mark === "known" ? "✓ Known" : "⊘ Ignored"}: ${word}${!wasPre && preOf(i).on && preOf(i).by === "end" ? ` · ✧ Pre-studied: ${epTitle(i)}` : ""}`,
-      () => { backTo(id); undoMark(word, was, r, id); taken = true; if (unEnd) unEnd(); });
+      offer("mark", d));
   }, () => { if (MWAIT.get(word) === "send") { MWAIT.set(word, "wait"); drawActs(word); rail.update("word", id); } });
 }
 function backTo(id) {                                   // Undo of a ✓: its word again, if he is still where the ✓ put him (J-PLACE)
@@ -1159,6 +1254,7 @@ function undoMark(word, was, r, id) {
     if (a && a.done === 0) readState().then(redrawMarks);   // marked anew in Surasura since, and left so: its mark is drawn
     if (was) MARK.set(word, was); else MARK.delete(word);
     if (queuedTag("m:" + word)) MWAIT.set(word, "queued"); else MWAIT.delete(word);
+    if (id == null) { redrawMarks(); toast(`Undone: ${word}`); return; }   // (a newer journey came between: the word isn't in it)
     drawActs(word); rail.update("word", id);
   });
 }
@@ -1190,7 +1286,7 @@ function prestudied(i, why, told) {                    // `told`: the press that
     else { PRE.set(i, preBack(i, before)); if (r.kind !== "stale") toast(r.refused); }
     rail.update("pre", i); drawPreBits(i);                    // each writes only what differs from the press's drawing
     cardsAgain(i);                                        // its cards wait for this mark, or did
-    const undo = () => undoPre(i, why === "end" ? Object.assign(before, { by: "off" }) : before, r);   // (taken back: its end card leaves it, as after ⋯)
+    const undo = offer("pre", { i, before: why === "end" ? Object.assign({}, before, { by: "off" }) : before, r });   // (taken back: its end card leaves it, as after ⋯)
     if (r.refused || on && r.answer && !r.answer.on) return;   // (un-marked once by his press: the store keeps it so, and nothing is said)
     if (told) told(undo); else toast(`${on ? "✧ Pre-studied" : "Un-marked"}: ${epTitle(i)}`, undo);
   }, () => { const p = PRE.get(i); if (p && p.wait === "send") { p.wait = "wait"; rail.update("pre", i); drawPreBits(i); } });
@@ -1221,7 +1317,7 @@ function preBack(i, before) {                         // the mark before a press
   return b;
 }
 function undoPre(i, before, r) {
-  undoPress(r, "episode/undo", () => { PRE.set(i, preBack(i, before)); rail.update("pre", i); drawPreBits(i); });
+  undoPress(r, "episode/undo", () => { if (i < 0) return; PRE.set(i, preBack(i, before)); rail.update("pre", i); drawPreBits(i); });
 }
 
 /* words gone through (PRESTUDY-NEW): one queue entry a step, one a ≤1,000-key piece of a mark's list; the flush sends one
@@ -1409,14 +1505,19 @@ function flagLine(id, k, reasons, note, on) {
   if (!ln) return;
   const src = srcOf(id, ln[1]), label = src ? src[0] : "", e = src && src[2] >= 0 ? EPS[src[2]] : null;
   const lid = lineId(ln, src), show = e ? showOf(src[2])[1] : label;
+  flagSend({ line_id: lid, word: w[0], line: ln[0], show, episode: e ? epPart(src[2]) : "", time: ln[2], reasons, note: note || "" }, on);
+}
+function flagSend(body, on) {
+  const lid = body.line_id;
+  body = Object.assign({}, body, { on }); delete body.at;
   if (on) FLAGGED.add(lid); else FLAGGED.delete(lid);
   FWAIT.set(lid, "send"); drawPart("lines");
-  write("line/flag", { line_id: lid, word: w[0], line: ln[0], show, episode: e ? epPart(src[2]) : "", time: ln[2], reasons, note: note || "", on }, "f:" + lid, (r) => {
+  write("line/flag", body, "f:" + lid, (r) => {
     if (!r.latest) return;
     if (queuedTag("f:" + lid)) FWAIT.set(lid, "queued"); else FWAIT.delete(lid);
     if (r.refused) { if (on) FLAGGED.delete(lid); else FLAGGED.add(lid); toast(r.refused); }
     drawPart("lines");
-    if (!r.refused) toast(on ? "Flagged: it goes with your next Send report, where you see it first." : "Flag taken off.", () => flagLine(id, k, reasons, note, !on));
+    if (!r.refused) toast(on ? "Flagged: it goes with your next Send report, where you see it first." : "Flag taken off.", offer("flag", { body, on }));
   }, () => { if (FWAIT.get(lid) === "send") { FWAIT.set(lid, "wait"); drawPart("lines"); } });
 }
 
@@ -2317,15 +2418,16 @@ function showTip(t) {
   tipEl.style.left = Math.max(6, Math.min(innerWidth - w - 6, r.left + r.width / 2 - w / 2)) + "px";
   tipEl.style.top = (r.bottom + h + 10 > innerHeight ? r.top - h - 8 : r.bottom + 8) + "px";
 }
-let toastTimer = 0;
+let toastTimer = 0, OFFER = null;                         // (OFFER: the Undo on offer, for `showNewer`)
 function toast(text, undo) {
+  OFFER = undo ? { text, undo } : null;
   const el = $("toast");
   el.innerHTML = `<span></span>${undo ? `<button>Undo</button>` : ""}`;
   el.firstChild.textContent = text;
-  if (undo) el.querySelector("button").onclick = () => { el.classList.add("hide"); undo(); };
+  if (undo) el.querySelector("button").onclick = () => { OFFER = null; el.classList.add("hide"); undo(); };
   el.classList.remove("hide");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.add("hide"), 6000);
+  toastTimer = setTimeout(() => { OFFER = null; el.classList.add("hide"); }, 6000);
 }
 function closeLayer() { const f = $("find-sheet"); $("layer").innerHTML = ""; if (f) { $("q").focus(); $("q").select(); } }   // (a searched word's sheet: back to its results; the next search types over)
 const layerOpen = () => !!$("layer").firstChild;
@@ -2877,6 +2979,7 @@ document.addEventListener("click", (e) => {
     else if (a === "pick") pickLine(lineK());
     return;
   }
+  if (c("[data-newer]")) { showNewer(); return; }
   if ((el = c("[data-scope]"))) { if (el.dataset.scope === "add") scopeAdd(); else scopeCards(); return; }
   if ((el = c("[data-pre]"))) { prestudied(Number(el.dataset.pre), "press"); return; }
   if ((el = c("[data-premenu]"))) { openMenu("pre", el, Number(el.dataset.premenu)); return; }
@@ -3047,8 +3150,8 @@ async function pickLine(k, id = curWordId(), choose = false) {   // ⇄ for a ca
 }
 const ASK_LAST = new Map();                              // a word -> its newest press, until answered
 /* the toast's Undo: the press taken back while its card isn't made. A moved ask goes back to its line before; a new one goes */
-function undoAsk(route, id, word, key, mine, body, moved) {
-  const w = wordNow(id), was = mine.was.map(([k]) => k), at = moved && w ? w[9].findIndex((ln) => was.includes(askKey(word, lineId(ln, srcOf(id, ln[1]))))) : -1;
+function undoAsk({ route, id, word, key, mine, body, moved }) {   // (undefined: no line to go back to)
+  const w = id != null && wordNow(id), was = mine.was.map(([k]) => k), at = moved && w ? w[9].findIndex((ln) => was.includes(askKey(word, lineId(ln, srcOf(id, ln[1]))))) : -1;
   // (SAYS-SO, PROVISIONAL words: never a silent press)
   const late = () => toast(`${word}: ${!MADE_W.has(word) ? "that ask has changed since, nothing to undo." : "its card is made already, too late to undo. " + (mine.swap ? "Press ⇄ on another sentence to change it." : "Don't want it? Delete it in Anki.")}`);
   if (moved) return at < 0 ? undefined : () => { if (ASKS.has(key)) pickLine(at, id); else late(); };
@@ -3079,15 +3182,16 @@ function keepAsk(word, key, mine, q, choose) {
   if (!enqueue(q)) { lift(q); return; }
   mine.queued = true; drawAsk(word);
   if (choose) return;
-  toast(`⇄ ${word}: ` + (D.other ? "kept on this page: your library changed since it was made." : live() ? "Surasura's library is busy, it is sent again by itself." : D.state === "unopened" ? "kept on this page until you open it from Surasura." : "kept, its card is asked when you next open the journey from Surasura."), () => {
-    const cur = QUEUE.find((x) => x.tag === q.tag);      // (this press, or the sentence clicked since: the word's one entry)
-    if (!cur || cur.sent) { toast("Already sent to Surasura: press another sentence to change it."); return; }
-    dequeue(cur);
-    if (prior && !prior.sent) enqueue(prior);
-    for (const [k] of openAsks(word)) ASKS.delete(k);
-    putBack(word, key, mine);
-    flushQueue();
-  });
+  toast(`⇄ ${word}: ` + (D.other ? "kept on this page: your library changed since it was made." : live() ? "Surasura's library is busy, it is sent again by itself." : D.state === "unopened" ? "kept on this page until you open it from Surasura." : "kept, its card is asked when you next open the journey from Surasura."), offer("kept", { word, key, mine, prior, tag: q.tag }));
+}
+function undoKept({ word, key, mine, prior, tag }) {
+  const cur = QUEUE.find((x) => x.tag === tag);          // (this press, or the sentence clicked since: the word's one entry)
+  if (!cur || cur.sent) { toast("Already sent to Surasura: press another sentence to change it."); return; }
+  dequeue(cur);
+  if (prior && !prior.sent) enqueue(prior);
+  for (const [k] of openAsks(word)) ASKS.delete(k);
+  putBack(word, key, mine);
+  flushQueue();
 }
 async function sendAsk(route, id, word, key, mine, body, again, choose) {
   const q = { id: ++QN, route, body, tag: "a:" + word, sent: false };
@@ -3118,7 +3222,7 @@ async function sendAsk(route, id, word, key, mine, body, again, choose) {
   // again: the door answered the ask still open and tried Connect's start again (F4); the mark read back says the rest
   // (JOURNEY-ICONS, Sonic 12-10: the word first, never an English "'s" after it — it read as a stray "t"; PROVISIONAL)
   mine.swap = route === "swap/queue" || !!(a && a.swapped);   // (a card that was there before: never one to delete)
-  const undo = (moved) => undoAsk(route, id, word, key, mine, body, moved);
+  const undo = (moved) => { const d = { route, id, word, key, mine, body, moved }; return undoAsk(d) && offer("ask", d); };
   if (a && a.ok && mine.held) toast(`${word}: ${mine.held === ALL_HELD ? "" : "this sentence is "}${mine.held[0].toLowerCase()}${mine.held.slice(1)}.`, a.already ? undefined : undo(!!(a.after || a.moved)));   // sent as pressed (CARD-SENT), but no card comes of it
   else if (a && a.ok && again) toast(`${word}: asking Connect again to make its card.` + far);
   else if (a && a.ok && a.after) toast(`${word}: its card is being made. This sentence replaces it right after.` + far, undo(true));
@@ -3249,8 +3353,10 @@ async function start() {
   if (S.ep >= 0) { await loadEp(S.ep); if (S.filter) await loadEp(S.ep); }
   const s = S.ep >= 0 ? seq(S.ep) : [];
   if (s) S.wi = leftAt(s, LEFT, S.wi);
+  pickedBefore();
   drawWord(); if (S.list) toWord(true); rail.update("all");
   TIMES.firstWord = performance.now();
+  undoBefore();
   requestAnimationFrame(() => setTimeout(afterFirstWord, 0));
 }
 function afterFirstWord() {
@@ -3267,7 +3373,7 @@ function afterFirstWord() {
 window.__J = { S, page, normLine, readHeld, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, SHOWN_NEW, isNew, newCount, FLAGGED, ASKS, CHOSEN, setAsks, readSwaps, ASK_POLL_MS, BUSY_RETRY_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
   RC, go, step, drawWord, walk, walkNext, epStep, markWord, pickLine, selLine, chooseLine, hasCard, pickOff, srcOf, shownLines, drawPart, drawActs, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
   openSettings, openKeys, openFlag, flagLine, closeLayer, doAction, curWordId, wordNow, seq, loadEp, epReady, blob, blobNow, kanjiTip, lineId, lineItem, stoneSvg, setDoor, mediaUrl, playWord,
-  CHUNKS, RECORDED, SIDX, WORDS, SLN, buildSearch, findLines, goBack, placeNow, goPlace, restoreBack, backView, FOUND: () => ({ F, RES, RESI }), tipText, nextEp, listScrolled, D14_MS, get SWAP_SHOWN() { return SWAP_SHOWN; }, get OUTSIDE() { return OUTSIDE; }, MSIZES, msize, meaningSize, toggleMeaning, worthHtml, drawWorth };
+  CHUNKS, RECORDED, OVER, isNewer, drawNewer, showNewer, SIDX, WORDS, SLN, buildSearch, findLines, goBack, placeNow, goPlace, restoreBack, backView, FOUND: () => ({ F, RES, RESI }), tipText, nextEp, listScrolled, D14_MS, get SWAP_SHOWN() { return SWAP_SHOWN; }, get OUTSIDE() { return OUTSIDE; }, MSIZES, msize, meaningSize, toggleMeaning, worthHtml, drawWorth };
 start();
 </script>
 </body>

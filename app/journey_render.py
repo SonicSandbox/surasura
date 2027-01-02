@@ -1871,7 +1871,8 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
     library = facts.library if facts is not None and facts.library else ""
     head = {"v": SHAPE, "minor": SHAPE_MINOR, "lang": language,
             "stamp": str(stamp if stamp is not None else time.time_ns() // 1_000_000),
-            "library": library, "settings": shown_settings,
+            "library": library, "store": "",      # (`store` among the first: `render_stamp` reads no further)
+            "settings": shown_settings,
             "shows": shows, "eps": eps, "finished": [], "orders": {"freq": freq if freq is not None else []},
             "chunks": ranges, "dirs": [], "blobs": sorted(blobs),
             "counts": {"eps": len(eps), "words": len(words), "shows": len(shows),
@@ -2125,6 +2126,45 @@ def elements(out):
         yield (f'<script type="application/gzip-base64" id="j-{name}">'
                f'{base64.b64encode(out.blobs[name]).decode("ascii")}</script>\n')
     yield f'<script type="application/json" id="j-stones">{_json(out.stones)}</script>\n'
+
+
+# The head's first fields, as `build` writes them (a page an older version drew has `store` at its end: no match)
+_HEAD_FIRST = re.compile(rb'<script type="application/json" id="j-head">\{"v":(\d+),"minor":(\d+),"lang":"(\w+)",'
+                         rb'"stamp":"(\d+)","library":"(?:[^"\\]|\\.)*","store":("(?:[^"\\]|\\.)*")')
+_HEAD_WITHIN = 1 << 20          # the page's own HTML before its data is a fifth of this
+STAMP_WAIT_S = 0.5              # a page being put in place is waited for this long
+_STAMP = None                   # the last page read: ((path, mtime, size), lang, store, stamp)
+
+
+def render_stamp(language, library):
+    """`hello`'s "render_stamp" (JOURNEY-NEWER): when the journey in place now was drawn, ms since the epoch, out of the
+    page's own head — only while it is `language`'s and the library's of that name (`library_store.library_name`, None
+    without one); None for another's, no page, or one that doesn't say. A draw that failed put nothing in place, and a
+    Generate in its own process is seen all the same. Read once a page: under the page's lock, so it never stands in
+    the way of the next one being put there (Windows refuses to replace an open file)."""
+    global _STAMP
+    from app import locks
+    from app import static_html_generator as gen
+    path = os.path.join(gen.get_user_file("results"), gen.REPORT_NAME)
+
+    def there():
+        found = os.stat(path)
+        return path, found.st_mtime_ns, found.st_size
+    try:
+        last = _STAMP
+        if last is None or last[0] != there():
+            with locks.take(gen.PAGE_LOCK, "the journey's page", wait=STAMP_WAIT_S):
+                key = there()
+                with open(path, "rb") as f:
+                    head = _HEAD_FIRST.search(f.read(_HEAD_WITHIN))
+            last = (key, None, None, None)
+            if head is not None and int(head[1]) == SHAPE and int(head[2]) >= 1:     # (1.0's stamp was ns)
+                last = (key, head[3].decode("ascii"), json.loads(head[5]), int(head[4]))
+            _STAMP = last
+    except (OSError, locks.Busy):
+        return None
+    _key, lang, store, stamp = last
+    return stamp if lang == language and store == (library or "") else None
 
 
 def write_page(out, template, path):

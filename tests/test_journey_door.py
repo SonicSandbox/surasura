@@ -178,7 +178,7 @@ def test_a_built_route_is_found_from_its_owners_own_file(monkeypatch):
 
 def test_hello_lists_only_the_built_routes_and_the_pages_library(opened, lang, monkeypatch):
     stamp = types.ModuleType("app.journey_render")
-    stamp.render_stamp = lambda language: 1763770000123 if language == lang else None
+    stamp.render_stamp = lambda language, library: 1763770000123 if language == lang else None
     monkeypatch.setitem(sys.modules, "app.journey_render", stamp)
     status, answer = _post(opened, "hello", {"lang": lang})
     assert status == 200 and answer["ok"] is True and answer["version"] == door.VERSION

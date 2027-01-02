@@ -370,6 +370,20 @@ def test_a_reading_read_aloud_waits_for_ready_too(tmp_path):
     assert _deny({"tool_name": "mcp__irodori__list_voices", "transcript_path": story, "tool_input": {}}) is None
 
 
+def test_voices_written_to_files_pass_in_the_turn_that_set_up_a_round(tmp_path):
+    """A voice written to a file (`play` false: the phone's packs, made on the PC) is heard by no one now, so it needs
+    no ready; voicing aloud, the reader window and Surasura's own player still wait for it."""
+    story = _transcript(tmp_path, ("user", "Bygg dagens paket"), ("start", BRIEF), ("read", "夜の遠吠え…"))
+
+    def speak(name, given):
+        return _deny({"tool_name": name, "transcript_path": story, "tool_input": given})
+    for quiet in (False, "false", "False"):
+        assert speak("mcp__irodori__speak", {"text": "夜の遠吠え。", "play": quiet}) is None, quiet
+    for loud in ({"text": "夜の遠吠え。"}, {"text": "夜の遠吠え。", "play": True}, {"text": "…", "play": "true"}):
+        assert speak("mcp__irodori__speak", loud)["permissionDecision"] == "deny", loud
+    assert speak("mcp__irodori__open_reader", {"text": "…", "play": False})["permissionDecision"] == "deny"
+
+
 def test_the_voice_guard_is_in_the_plugins_pre_tool_matcher():
     import re
     matcher = json.loads(hooks.plugin_files("x")["piyo/hooks/hooks.json"])["hooks"]["PreToolUse"][0]["matcher"]

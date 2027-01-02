@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No plain HTTP anywhere, and no certificate authority is trusted for the link: Piyo pins Surasura's own
+     certificate itself (sync/Link.kt, docs/sync.md). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

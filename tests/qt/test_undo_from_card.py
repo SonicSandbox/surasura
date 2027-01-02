@@ -115,6 +115,7 @@ def test_a_refused_one_has_its_card_again_and_works_when_pressed_again(world, mo
     ny.refresh()
     settle(ny)
     assert _up(win) is None, "no message takes the card's place"
+    assert not ny._undoing, "no Undo is at work any more: the next news may come"
     assert [e.key for e in ny.shown_entries() if e.kind == service.SWAPPED] == [card.key]
     monkeypatch.setattr(swap, "act_undo", anki)
     anki.open_.clear()

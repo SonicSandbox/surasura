@@ -8,7 +8,7 @@ import time
 from collections.abc import Mapping
 from typing import Any, Callable, Dict, Optional
 from app import locks, plan_rules
-from app.path_utils import get_settings_path, read_text
+from app.path_utils import READ_WAITS, get_settings_path, read_text
 
 # *Length* (logic.context min_chars / preferred_max_chars, the length a learner likes best: the sentence choice's zone,
 # its spec § 4.6): its default's one home — every reader's fall-back asks `sentence_length_default()`. 14–30 (Medium,
@@ -554,10 +554,11 @@ def readable(wait: float = 0.0) -> bool:
             time.sleep(0.05)
 
 
-def load_settings(strict: bool = False) -> Dict[str, Any]:
+def load_settings(strict: bool = False, waits=READ_WAITS) -> Dict[str, Any]:
     """Loads settings from disk and merges with defaults (plus any present optional modules).
     `strict`: a settings.json that exists but can't be read raises `SettingsError` instead of falling back to the
-    defaults (the command line's `settings-unreadable`: a fallback a later save would write back, P0.3 05 §1)."""
+    defaults (the command line's `settings-unreadable`: a fallback a later save would write back, P0.3 05 §1). `waits`: `path_utils.read_text`'s (a
+    save on a window's thread: none)."""
     settings_path = get_settings_path()
     settings = copy.deepcopy(DEFAULT_SETTINGS)
     held_length = {}
@@ -568,7 +569,7 @@ def load_settings(strict: bool = False) -> Dict[str, Any]:
         try:
             # Hand-edited too (the reveal gates): read in its own encoding (path_utils.read_text), or a
             # BOM from Notepad loaded the defaults — which the dashboard's next save then wrote over it.
-            user_settings = json.loads(read_text(settings_path))
+            user_settings = json.loads(read_text(settings_path, waits=waits))
             held_length = user_settings if isinstance(user_settings, dict) else {}
             # Deep merge for 'logic'
             if "logic" in user_settings and isinstance(user_settings["logic"], dict):
@@ -782,7 +783,7 @@ def file_as_is() -> Optional[Dict[str, Any]]:
     can't be made, raises OSError: it was not read, so nothing may be written over it (SETTINGS-KEEP)."""
     path = get_settings_path()
     try:
-        text = read_text(path)                  # a BOM too, as load_settings
+        text = read_text(path, waits=())        # a BOM too, as load_settings
     except FileNotFoundError:
         return None
     try:
@@ -801,7 +802,7 @@ def _read_file_as_is(until: float = 0.0) -> Dict[str, Any]:
     while True:
         try:
             settings = file_as_is()
-            return load_settings() if settings is None else settings
+            return load_settings(waits=()) if settings is None else settings
         except OSError:
             if time.monotonic() >= until:
                 raise
@@ -888,7 +889,7 @@ def _queue(entry):
     try:
         settings = _read_file_as_is()
     except OSError:
-        settings = load_settings()              # (the file closed now: an answer to show, never written)
+        settings = load_settings(waits=())      # (the file closed now: an answer to show, never written)
     settings = _apply([*waiting, entry], settings)
     try:
         json.dumps(settings)

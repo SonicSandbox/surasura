@@ -1202,10 +1202,10 @@ def decode_text(raw, language=None, errors="replace", name=None, head=False):
 READ_WAITS = (0.01, 0.02, 0.04, 0.08)
 
 
-def _read_bytes(path):
-    """A file's bytes, tried again (`READ_WAITS`) while it is being replaced. One that isn't there, and a folder, raise
+def _read_bytes(path, waits=READ_WAITS):
+    """A file's bytes, tried again (`waits`) while it is being replaced. One that isn't there, and a folder, raise
     at once; one still refused after the last wait raises its own PermissionError."""
-    for wait in READ_WAITS + (None,):
+    for wait in waits + (None,):
         try:
             with open(path, "rb") as f:
                 return f.read()
@@ -1215,7 +1215,7 @@ def _read_bytes(path):
             time.sleep(wait)
 
 
-def read_text(path, language=None, errors="replace"):
+def read_text(path, language=None, errors="replace", waits=READ_WAITS):
     """The text of a file the user supplies or can edit — content, KnownWord.json, the word lists, a
     frequency list — decoded by the rule above for `language` ("ja" / "zh"; None tries no legacy
     encoding): `decode_text` on its bytes.
@@ -1223,8 +1223,8 @@ def read_text(path, language=None, errors="replace"):
     A file no encoding reads whole (damaged) is read as its BOM, else UTF-8, says, every bad sequence
     marked U+FFFD — never dropped — with a warning. errors="strict" raises UnicodeDecodeError instead:
     for a caller that writes the file back, where nothing may be lost to a guess. A file being replaced this moment is
-    read once the new one is there (`_read_bytes`)."""
-    return decode_text(_read_bytes(path), language, errors, name=os.path.basename(path))
+    read once the new one is there (`_read_bytes`; `waits=()`: one try, for a window's own thread)."""
+    return decode_text(_read_bytes(path, waits), language, errors, name=os.path.basename(path))
 
 
 # Adding to such a file is done in its own encoding — the one read_text reads it in — and with its own line ends:

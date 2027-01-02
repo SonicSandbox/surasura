@@ -86,6 +86,50 @@ def test_a_word_says_it_waits_only_while_its_card_really_comes_by_itself(lang):
     assert got["waits"] == got["again"] == [words[3]]           # the round's own left-out word: looked at again
 
 
+def _known(lang, *words):
+    """The known words as the last Generate or indexer run left them in the token store: what the ✓ chip counts by."""
+    from app import token_index
+    with token_index.open_store(lang) as s:
+        s.set_cached_known("sig", [], words)
+        s.conn.commit()
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_card_whose_word_is_learned_is_no_card_still_to_come(lang):
+    # why: 11 cards, ten learned, read "11 cards made · in about 3 days": only the one left comes then
+    item, words = _episode(lang)
+    undo.save_helpers(lang, {}, "plan", [{"per_day": 25, "notes": [101] + list(range(2000, 2050)) + [102]}])
+    assert _ask(lang, item, words)["learned"] is None               # never read yet: not "none learned"
+    _known(lang)
+    got = _ask(lang, item, words)
+    assert got["learned"] == [] and got["queue"] == {"limit": 25, "ahead": 0}
+    _known(lang, words[0], words[2])                                # (words[2]: its card is another episode's)
+    got = _ask(lang, item, words)
+    assert got["learned"] == [words[0]] and got["cards"] == {words[0]: None, words[1]: 3}
+    assert got["queue"] == {"limit": 25, "ahead": 51}, "counted to the first card left, never to a learned one's"
+    _known(lang, *words)
+    got = _ask(lang, item, words)
+    assert sorted(got["learned"]) == sorted(words[:2]) and got["queue"] is None
+    assert got["cards"] == dict.fromkeys(words[:2])                 # a day with no queue breaks a page drawn before
+
+
+def test_known_words_that_wont_read_are_not_known_never_none_learned(monkeypatch):
+    from app import token_index
+    item, words = _episode("ja")
+    _known("ja", words[0])
+
+    class Broken:
+        def get_meta(self, key):
+            raise OSError("locked")
+
+        def close(self):
+            closed.append(1)
+    closed = []
+    monkeypatch.setattr(token_index, "open_reader", lambda lang: Broken())
+    got = _ask("ja", item, words)
+    assert got["learned"] is None and set(got["cards"]) == set(words[:2]) and closed == [1]
+
+
 def test_the_days_are_the_limits_own_and_a_limit_of_none_promises_nothing():
     made = {"腰かける": [101], "台座": [102]}
 

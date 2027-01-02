@@ -2035,6 +2035,20 @@ function ecTip(w) {                                    // a word's own part, in 
   return x ? "\n" + esc(`${x[1] ? "⧗ No card yet" : "No card"}: ${x[0]}`) : "";
 }
 const EC_AGAIN = "↻ Looked at again by itself";
+/* Its made cards in a line (CARDS-SAY; words PROVISIONAL): how many, how many of them are left to study (the ✓ chip's
+   own count, a word marked ✓ here since too), and when those come. A day is said only of the cards it is true of. */
+function ecMade(a) {
+  const made = Object.keys(a.cards), n = made.length, q = a.queue;
+  const due = made.filter((w) => !(a.learned || []).includes(w)), left = due.filter((w) => MARK.get(w) !== "known");
+  const days = left.map((w) => a.cards[w]).filter((d) => d), lo = Math.min(...days), hi = Math.max(...days);
+  const same = lo === hi && days.length === left.length;   // (all of them that day; else the line says the next one's, the hover the last's)
+  const when = !left.length ? "" : q && !q.limit ? "Anki’s limit is 0 new cards a day" : !days.length ? "" : (same ? "" : "the next ") + ecDay(lo);
+  const before = when && q && q.limit && q.ahead && left.length === due.length ? `${q.ahead} before ${same && days.length > 1 ? "them" : "it"}` : "";
+  const tip = q ? esc(`Anki shows ${q.limit} new card${q.limit === 1 ? "" : "s"} a day here (your limit)\n${q.ahead} new card${q.ahead === 1 ? "" : "s"} stand${q.ahead === 1 ? "s" : ""} before the first of these${days.length && lo !== hi ? `\nThe last ${ecDay(hi)}` : ""}`) : "";
+  const count = !n || !a.learned ? "" : left.length ? `${left.length} left to study` : n === 1 ? "✓ learned" : "✓ all learned";
+  const say = [count, when, before].filter(Boolean).join(" · ");
+  return `<span class="${n ? "n" : "off"}">★ ${n} card${n === 1 ? "" : "s"} made</span>${say ? `<span${when && tip ? ` data-tip="${tip}"` : ""}>${say}</span>` : ""}`;
+}
 function cardsHtml(i) {
   if (!ecCan(i) || !built("episode/cards") || D.state !== "on" && !(EC.get(i) || {}).a) return "";
   const c = EC.get(i), a = c && c.a;
@@ -2042,12 +2056,9 @@ function cardsHtml(i) {
   const n = a.none ? 0 : Object.keys(a.cards).length;
   if (a.none || a.off && !n) return "";                 // (cards made for you off, none made: nothing to say)
   const rows = ecWords(i).map((w) => [w[0], ecWait(w, a)]).filter(([, x]) => x).sort((p, r) => r[1][1] - p[1][1]);
-  const wait = rows.filter(([, x]) => x[1]).length, none = rows.length - wait, q = a.queue, open = EC_OPEN.has(i);
-  const days = Object.values(a.cards).filter((d) => d), lo = Math.min(...days), hi = Math.max(...days);
-  const when = q && !q.limit ? "Anki’s limit is 0 new cards a day" : !days.length ? "" : lo === hi ? ecDay(lo) : `first ${ecDay(lo)}, last ${ecDay(hi)}`;
-  const tip = q ? esc(`Anki shows ${q.limit} new card${q.limit === 1 ? "" : "s"} a day here (your limit)\n${q.ahead} new card${q.ahead === 1 ? "" : "s"} stand${q.ahead === 1 ? "s" : ""} before the first of these`) : "";
+  const wait = rows.filter(([, x]) => x[1]).length, none = rows.length - wait, open = EC_OPEN.has(i);
   const say = [wait ? `⧗ ${wait} waiting` : "", none ? `${none} without a card` : ""].filter(Boolean).join(" · ");
-  return `<div class="ec" data-ec="${i}"><div class="l"><span class="${n ? "n" : "off"}">★ ${n} card${n === 1 ? "" : "s"} made</span>${when ? `<span data-tip="${tip}">${when}${q.ahead && q.limit ? ` · ${q.ahead} before ${n === 1 ? "it" : "them"}` : ""}</span>` : ""}</div>` +
+  return `<div class="ec" data-ec="${i}"><div class="l">${ecMade(a)}</div>` +
     `<div class="l">${say ? `<button class="w${wait ? "" : " none"}" data-ecards="${i}" aria-expanded="${open}">${say} ${open ? "▴" : "▾"}</button>` : ""}</div>` +
     (open && say ? `<ul>${rows.map(([w, x]) => `<li${x[1] ? "" : ' class="none"'}><b lang="${LANG}">${esc(w)}</b><span>${esc(x[0])}${x[2] ? ` <i data-tip="${EC_AGAIN}">↻</i>` : ""}</span></li>`).join("")}${rows.some(([, x]) => x[2]) ? `<li class="key">${EC_AGAIN}</li>` : ""}</ul>` : "") + `</div>`;
 }
@@ -3264,7 +3275,7 @@ function afterFirstWord() {
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && D.state !== "unopened") hello(); });
   if (window.JSELFTEST && /[?&]selftest=/.test(location.search)) setTimeout(() => window.JSELFTEST(window.__J), 50);
 }
-window.__J = { S, page, normLine, readHeld, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, SHOWN_NEW, isNew, newCount, FLAGGED, ASKS, CHOSEN, setAsks, readSwaps, ASK_POLL_MS, BUSY_RETRY_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
+window.__J = { S, EC, page, normLine, readHeld, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, SHOWN_NEW, isNew, newCount, FLAGGED, ASKS, CHOSEN, setAsks, readSwaps, ASK_POLL_MS, BUSY_RETRY_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
   RC, go, step, drawWord, walk, walkNext, epStep, markWord, pickLine, selLine, chooseLine, hasCard, pickOff, srcOf, shownLines, drawPart, drawActs, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
   openSettings, openKeys, openFlag, flagLine, closeLayer, doAction, curWordId, wordNow, seq, loadEp, epReady, blob, blobNow, kanjiTip, lineId, lineItem, stoneSvg, setDoor, mediaUrl, playWord,
   CHUNKS, RECORDED, SIDX, WORDS, SLN, buildSearch, findLines, goBack, placeNow, goPlace, restoreBack, backView, FOUND: () => ({ F, RES, RESI }), tipText, nextEp, listScrolled, D14_MS, get SWAP_SHOWN() { return SWAP_SHOWN; }, get OUTSIDE() { return OUTSIDE; }, MSIZES, msize, meaningSize, toggleMeaning, worthHtml, drawWorth };

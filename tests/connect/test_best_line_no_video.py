@@ -150,3 +150,31 @@ def test_a_picker_or_a_ledger_that_fails_moves_nothing_and_an_open_job_keeps_onl
         assert runner._rehome(steps, ledger, "ja", job) is False and words() == was
     assert runner._rehome(steps, ledger, "ja", job) is False, "one still waits"
     assert words() == {13: [two], 14: [one], 15: [("老婆", "ロウバ")]}
+
+
+@pytest.mark.parametrize("gone_too", [False, True], ids=["every word moved", "one left behind"])
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_word_moved_to_another_episode_no_longer_waits_on_the_one_it_left(tmp_path, ledger, monkeypatch, lang, gone_too):
+    # why: a word that waited until you watched its episode gets a job there at the next look; moved away and still
+    # waiting there, every look (one after each job) asked again, for ever: Connect never came to its end
+    from app.connect.ledger import LEFT_ELSEWHERE, LEFT_WAITS, waiting_of
+    from tests.test_library_store_support import migrated
+    from tests.test_spoiler_safe import _episodes, _generated, _left, _mined
+    one, two = WORDS[lang]
+    _picker(monkeypatch, {one: [901], **({} if gone_too else {two: [902]})})
+    store = migrated(lang, shows=1, episodes=3, loose=0, tiers=("now",))
+    with store:
+        item = _episodes(store)[0][1]
+        _generated(store)
+        mined = _mined(ledger, lang, item, [_left(one, LEFT_WAITS), _left(two, LEFT_WAITS)])
+        look = lambda: level.unwait(store, lang, ledger, {one, two}, None)      # noqa: E731
+        assert look() == [item]
+        job = ledger.job_by_id(ledger.job(lang, item)["id"])
+        steps = FakeSteps(str(tmp_path), {"line": {lang: []}, "videos": {str(item): None}})
+        assert runner._rehome(steps, ledger, lang, job) is not gone_too
+        ledger.set_state(job["id"], "skipped")                  # (the one left behind: its job ends one day too)
+        assert waiting_of(ledger.conn, lang) == ({item: [two]} if gone_too else {})
+        assert look() == ([item] if gone_too else []), "only a word still there is asked for there again"
+        if gone_too:
+            assert ledger.job_by_id(ledger.job(lang, item)["id"])["words"] == [two]
+        assert next(w["why"] for w in ledger.picked(mined)["left"] if w["word"] == one[0]) == LEFT_ELSEWHERE

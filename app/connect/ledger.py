@@ -1236,9 +1236,10 @@ class Ledger:
                                          (language,)).fetchone()[0] if _has(self.conn, table) else 0)
         return out
 
-    def unwait_gone(self, language, item_id, keys):
+    def unwait_gone(self, language, item_id, keys, why=LEFT_OFF_LIST):
         """SPOILER-SAFE (Sonic, 12-09): the item's waiting `keys` that left the list stop waiting — each pick's `left`
-        entry for one of them that waits says `LEFT_OFF_LIST` instead (the newest pick naming it decides, as
+        entry for one of them that waits says `why` instead (VIDEO-SEASON: `LEFT_ELSEWHERE`, moved to another episode's
+        line; the newest pick naming it decides, as
         `waiting_of` reads; Anki Miner's answers, `outcomes`, untouched) -> the picks rewritten. Inside the caller's
         transaction; only the item's picks that ever waited are read."""
         gone, n = set(keys), 0
@@ -1253,7 +1254,7 @@ class Ledger:
             for w in left if isinstance(left, list) else ():
                 if isinstance(w, dict) and w.get("why") == LEFT_WAITS and \
                         (str(w.get("word")), str(w.get("reading") or "")) in gone:
-                    w["why"], hit = LEFT_OFF_LIST, True
+                    w["why"], hit = why, True
             if hit:
                 self.conn.execute("UPDATE jobs SET picked = ? WHERE id = ?",
                                   (json.dumps(picked, ensure_ascii=False), job_id))

@@ -2448,8 +2448,10 @@ def _rehome(steps, ledger, lang, job):
     every word went (this job skipped, `REHOMED`), all in one write (`tidy.requeue`'s way). False: another level job, or
     a word is left — no such line, an open job in the way — and this job keeps those alone, waiting quietly as before,
     asked again at the next start; any failure moves nothing. A word known, ignored or carded since is the other
-    episode's pick's to turn down."""
+    episode's pick's to turn down. A moved word that waited here (`LEFT_WAITS`) waits no more: still waiting, each look
+    would ask for it here again (`level.unwait`), and move it again, without end."""
     from app.connect import level, sentences
+    from app.connect.ledger import LEFT_ELSEWHERE
     keys = [tuple(k) for k in job.get("words") or ()]
     if job.get("source") != level.BEST or not keys or ledger.outcomes(job["id"]):   # (one that made a card stays)
         return False
@@ -2473,6 +2475,7 @@ def _rehome(steps, ledger, lang, job):
             for item_id, its in sorted(there.items()):
                 if ledger.queue_level(lang, item_id, its, source=level.BEST, store_id=job.get("store_id")) is None:
                     left += its         # (that episode's own open job can't take it now)
+            ledger.unwait_gone(lang, job["item_id"], [k for k in keys if k not in left], why=LEFT_ELSEWHERE)
             if not left:
                 ledger.set_state(job["id"], "skipped", reason=REHOMED, skipped={"mining": REHOMED})
             elif len(left) < len(keys):
@@ -4572,7 +4575,7 @@ class Steps:
             return
         with store:
             connect_verbs._store_write(lambda: inbox.consume(store, lang, ledger), WAIT_S)
-            got = connect_verbs._level(store, lang, self.loaded)
+            got = connect_verbs._level(store, lang, self.loaded, held=self.prestudied_only(lang))
         return bool(got and got.get("marks_wait")) and locks.in_use("results")
 
     def unread(self, lang):

@@ -194,3 +194,41 @@ def test_an_earlier_fill_cut_short_is_said_before_any_long_look():
               kind="backfill")
     report = _run(fake, session)
     assert not report["ok"] and "did not finish" in report["problems"][0] and not session.looks
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+@pytest.mark.parametrize("ends", [True, False], ids=["it ends", "it goes on"])
+def test_connects_own_fill_under_way_is_waited_for_and_never_read_as_one_cut_short(language, ends):
+    # why: its undo file stands unfinished while it writes. Read without Anki held, that said *An automatic fill did
+    # not finish. Press Restore first*: a Restore would have taken good fields off
+    case = next(c for c in CASES if c[0] == language)
+    fake, go, met = _cards(case), threading.Event(), threading.Event()
+    fields = {tb.FIRST_NOTE + 50: {"Patterns": {"before": "", "after": "x"}}}
+
+    def connect():
+        with anki_connect.writer("Connect's mine step"):
+            undo.save([], ["TheBank"], language=language, fields=fields, kind="backfill", run_id="connect-7")
+            met.set()
+            go.wait(20)
+            undo.mark_complete(language, kind="backfill", run_id="connect-7")
+    thread = threading.Thread(target=connect)
+    thread.start()
+    assert met.wait(20)
+    try:
+        report = _run(fake, _Thinks(language), **({"on_wait": lambda holder: go.set()} if ends else {"wait": 0.0}))
+    finally:
+        go.set()
+        thread.join(20)
+    if ends:
+        assert report["ok"] and sorted(report["written"]) == [tb.FIRST_NOTE, tb.FIRST_NOTE + 1]
+    else:
+        assert report["busy"] and not report.get("unfinished") and not fake.note_writes    # "busy": said to nobody
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_one_of_connects_fills_cut_short_is_still_said(language):
+    undo.save([], ["TheBank"], language=language, fields={tb.FIRST_NOTE: {"Patterns": {"before": "", "after": "x"}}},
+              kind="backfill", run_id="connect-8")
+    session = _Thinks(language)
+    report = _run(_cards(next(c for c in CASES if c[0] == language)), session)
+    assert not report["ok"] and report["unfinished"] == "connect-8" and not report.get("busy") and not session.looks

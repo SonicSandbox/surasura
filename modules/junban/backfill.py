@@ -929,12 +929,18 @@ def run(settings, session, planned=None, progress=None, auto=False, wait=0.0, ca
         return _run(settings, session, planned, progress, auto)
 
 
-def _refused(url, language):
-    """The report of a fill that can't start — Anki not there, or an earlier fill cut short — else None."""
+def _unreached(url):
+    """The report of a fill that can't start because Anki isn't there, else None."""
     probe = anki_connect.probe(url, required=REQUIRED_ACTIONS)
     if not probe.get("ok"):
         return _report(False, "Nothing was filled.",
                        problems=[probe.get("error") or f"Could not reach Anki at {url}."])
+    return None
+
+
+def _cut_short(language):
+    """The report of a fill that can't start because an earlier one was cut short, else None. True only inside the
+    Anki-write lock: a fill under way in another program (Connect's) stands unfinished on disk too."""
     previous = undo.load(language, kind="backfill")
     if previous and previous.get("complete") is False:
         return _report(False, "Nothing was filled.",
@@ -955,7 +961,7 @@ def _run(settings, session, planned=None, progress=None, auto=False):
     Without it the scope is read and planned here."""
     url = _url(settings)
     language = session.language
-    refused = _refused(url, language)
+    refused = _unreached(url) or _cut_short(language)
     if refused is not None:
         return refused
     previous = undo.load(language, kind="backfill")
@@ -1077,7 +1083,13 @@ def run_auto(settings, wait=AUTO_WAIT_S, cancel=None, on_wait=None, verb=anki_co
             rebuild_in_background(reposition._language(settings), settings.get("reinforce_segmentation") is True,
                                   when_grown=True)
         session = Session(settings)
-        refused = _refused(_url(settings), session.language)
+        refused = _unreached(_url(settings))
+        if refused is None and _cut_short(session.language) is not None:    # or one under way: the lock says which
+            held, problem = anki_connect.take_writer(verb, _url(settings), wait, cancel, on_wait)
+            if held is None:
+                return _report(False, "Nothing was filled.", problems=[problem], busy=True)
+            with held:
+                refused = _cut_short(session.language)
         if refused is not None:
             return refused
         planned = preview(settings, session, auto=True)

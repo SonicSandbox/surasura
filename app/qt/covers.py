@@ -264,6 +264,9 @@ def _read_file(path):
     buf.open(QIODevice.OpenModeFlag.ReadOnly)
     reader = QImageReader(buf)
     reader.setAutoTransform(True)
+    # Its decoder is chosen here, Python's lock held. Chosen inside `read()`, which lets go of it, Qt would hold its own
+    # lock while it peeks into `buf` and waits for Python's: another worker in `size()` holds that one, and waits for Qt's.
+    reader.size()
     return reader, buf, path, (st.st_size, st.st_mtime_ns)
 
 

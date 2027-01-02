@@ -144,7 +144,7 @@ class Wall(rows.RowsView):
         self.lip = (rows.c("case-lip").rgb(), rows.c("case-lip-hi").rgb())
         self.hole = None                            # an empty place, drawn once at this size
         self.tiles = covers.Tiles(self._covers_in, owner=self)
-        self.large = covers.Tiles(lambda _refs: self.viewport().update(), room_mb=8, owner=self)
+        self.large = covers.Tiles(self._large_in, room_mb=8, owner=self)
         self.usher = motion.Usher(self, self._lit)
         self.art = title_art.TitleArt(self, self._art_moved)
         self.ghosts, self.figures = (), {}          # Goal's covers for the empty places · `stats.finished_page`'s answer
@@ -468,6 +468,16 @@ class Wall(rows.RowsView):
             if self.usher.began is not None and not any(self.tiles.coming(r) for r in self._refs(*self._in_sight())):
                 self.usher.over()                   # the last one on screen is in
             self._lit(refs)                         # in the next frame, whatever its light
+
+    def _large_in(self, _refs):
+        """An open title's cover at its panel's size: painted where it is, the rest of the wall stays."""
+        where = QRegion()
+        for x in self.panels:
+            r = self.panel_rect(x.key)
+            if r is not None:
+                where += r
+                where += self._flying(x, r).toAlignedRect().adjusted(-1, -1, 1, 1)
+        self.viewport().update(where)
 
     def _lit(self, keys):
         """The places of `keys` (covers, or titles with none) painted again; None: every place, or as the page opens those

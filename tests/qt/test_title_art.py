@@ -124,6 +124,58 @@ def test_a_title_opens_without_waiting_and_its_art_is_made_once_then_read(page, 
     assert lst.art.made == 1
 
 
+@pytest.fixture
+def held_clock():
+    """Time stands still until the test moves it."""
+    c, frozen = motion.clock(), freeze.frozen()
+    was = c.mode.setting
+    freeze.set_frozen(False)
+    c.mode.set_setting("full")
+    yield c
+    for a in c.active:
+        a.stop()
+    c.use_real_time()
+    c.mode.set_setting(was)
+    freeze.set_frozen(None if frozen else False)
+
+
+def test_the_art_is_begun_at_the_press_not_once_the_panel_stands(page, held_clock):
+    lst, _online = page()
+    held_clock.use_test_time(0.0)
+    lst.open_title(_row(lst).key)
+    assert wait_until(lambda: lst.art.made == 1, 8) and lst._moving()
+    held_clock.advance(900, 16)
+    _rest(lst)
+
+
+def test_every_picture_has_its_decoder_before_a_worker_reads_it(page):
+    """Chosen inside `read()`, two workers can wait for each other for ever: the page stands still."""
+    lst, _online = page()
+    _reader, buf, _path, _stat = covers._read_image(_row(lst).cover, "ja", None)
+    assert buf.pos() > 0, "the file's head is read"
+
+
+def test_art_that_comes_for_a_title_that_closes_waits_for_its_next_opening(page, monkeypatch, held_clock):
+    """In the closing panel it would flash up for a few frames."""
+    lst, _online = page()
+    go, real, c = threading.Event(), title_art._make, held_clock
+    monkeypatch.setattr(title_art, "_make", lambda *a: (go.wait(5), real(*a))[1])
+    row = _row(lst)
+    lst.open_title(row.key)
+    assert wait_until(lambda: not lst._moving(), 8)
+    c.use_test_time(0.0)
+    lst.open_title(None)
+    c.advance(50)
+    go.set()
+    assert wait_until(lambda: (row.key, row.cover) in lst.art.held, 8)
+    assert lst._moving() and lst.art.of(row) is None
+    c.advance(900)
+    c.use_real_time()
+    lst.open_title(row.key)
+    assert lst.art.of(row)[1:] == (True, 1.0)
+    _rest(lst)
+
+
 def test_the_hand_alone_makes_nothing_and_asks_nobody(page):
     lst, online = page()
     lst.art.near(_row(lst))

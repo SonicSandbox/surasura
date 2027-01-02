@@ -8,6 +8,7 @@ opening. `night.py` turns the picture into its panel's night; `wall.py` paints w
   them, one file each in the kept pictures' folder (`<local data>/first_covers/art-*.jpg`, `KEPT_MB`, the longest unused out
   first: the folder can be thrown away at any time). A title under the hand has its kept one read, so an opening shows it
   from its first frame; nothing is made or asked for before a title is opened.
+- **Beside the opening:** made from the press on, and on the screen before it is written to disk.
 - **One at a time:** a worker makes what was asked last; what isn't wanted any more lands in nothing.
 """
 import hashlib
@@ -85,20 +86,20 @@ class TitleArt(QObject):
         return None if got is None or key in self._early else (got[0], got[1] == self._look(row), self.lit if key == self._rising else 1.0)
 
     def open(self, row):
-        """`row`'s title opens (None: what stood open closes). Its kept art is read at once; it is made only when the panel
-        stands (`stands`): beside the opening both would take twice as long."""
+        """`row`'s title opens (None: what stood open closes). Its art is read, or made, from the press on, beside the
+        opening: it comes up as soon as it is there."""
         self.key, self._open_row = None if row is None else (row.key, row.cover), row
         if row is not None:
             self._early.discard(self.key)
             if self.key in self.held:
                 self.held.move_to_end(self.key)
-            self._want(row, make=False)
+            self._want(row, make=True)
 
     def stands(self):
-        """The opening, or the closing, is over: the art of what stands is made, or looked at again (its picture may have
-        changed); one that closed is let go when its banner came meanwhile."""
+        """The opening, or the closing, is over: what stands is looked at again (its picture may have changed), its banner
+        asked for where it has none; one that closed is let go when its banner came meanwhile."""
         if self._open_row is not None:
-            self._want(self._open_row, make=True)
+            self._want(self._open_row, make=True, ask=True)
         for key in self._stale - {self.key}:
             self._stale.discard(key)
             self.held.pop(key, None)
@@ -148,11 +149,11 @@ class TitleArt(QObject):
 
     def _again(self):
         if self._open_row is not None:
-            self._want(self._open_row, make=True)
+            self._want(self._open_row, make=True, ask=True)
 
-    def _want(self, row, make):
+    def _want(self, row, make, ask=False):
         if self.look is not None:
-            self._next = (row, make)
+            self._next = (row, make, ask)
             self._go()
 
     def _go(self):
@@ -160,24 +161,27 @@ class TitleArt(QObject):
             return
         from app.qt import bridge
         from app.services import window_idle
-        (row, make), self._next = self._next, None
+        (row, make, ask), self._next = self._next, None
         self._running, key, look, turn = True, (row.key, row.cover), self._look(row), self._turn
         had = self.held.get(key)
         had = had[2] if had is not None and had[1] == look else None
         bridge.run_in_worker(_picture, row.work_id, row.cover, row.cover_title, look, make, had, _where(),
-                             then=lambda got: self._landed(row, key, look, turn, make, got),
+                             then=lambda got: self._landed(row, key, look, turn, ask, got),
                              failed=lambda info: self._failed(info), tier=window_idle.T1)
 
     def _failed(self, info):
         print(f"A title's wide art couldn't be made: {info[1]!r}")
+        self._done()
+
+    def _done(self):
         self._running = False
         self._go()
 
-    def _landed(self, row, key, look, turn, make, got):
-        self._running = False
+    def _landed(self, row, key, look, turn, ask, got):
+        keep = None
         if turn == self._turn and got is not None:
-            image, source, wide, made = got
-            self.made += made
+            image, source, wide, keep = got
+            self.made += keep is not None
             if image is not None and look == self._look(row):
                 fresh = key not in self.held
                 self.held[key] = (QPixmap.fromImage(image), look, source)
@@ -190,9 +194,13 @@ class TitleArt(QObject):
                     if fresh:
                         self._come_up(key)
                     self.changed()
-            if make and not wide and key == self.key:
+            if ask and not wide and key == self.key:
                 self._ask(row, turn)
-        self._go()
+        if keep is None:
+            return self._done()
+        from app.qt import bridge
+        from app.services import window_idle
+        bridge.run_in_worker(_keep, *keep, then=lambda _: self._done(), failed=self._failed, tier=window_idle.T1)
 
     def _let_go(self, new=None):
         """The longest unused past `HELD` go; one whose title still stands in the wall, or closes, stays."""
@@ -259,23 +267,24 @@ def _file(ref, want, language, data_dir):
 
 
 def _picture(work_id, ref, title, look, make, had, where):
-    """-> (the picture as the wall paints it, what it was made from, whether that is its wide picture, 1 if it was made
-    now), or None. No picture when it is the one the wall has (`had`), or none is kept and `make` is False."""
+    """-> (the picture as the wall paints it, what it was made from, whether that is its wide picture, what is to be kept
+    (`_keep`) when it was made now), or None. No picture when it is the one the wall has (`had`), or none is kept and
+    `make` is False."""
     language, data_dir, resolve = where
     want = _want_of(work_id, resolve)
     path, wide = _file(ref, want, language, data_dir)
     source = [path, *_stat(path)] if path else [title]
     if source == had:
-        return None, source, wide, 0
+        return None, source, wide, None
     video = is_video(ref)
     kept = _kept(look, source, video)
-    image, made = _read_kept(kept), 0
+    image, keep = _read_kept(kept), None
     if image is None:
         if not make:
             return None
-        image, made = _make(path, title, look, video), 1
-        _keep(kept, image)
-    return _dress(image, look), source, wide, made
+        image = _make(path, title, look, video)
+        keep = kept, image
+    return _dress(image, look), source, wide, keep
 
 
 def _ask_wide(work_id, ref, title, look, fetcher, where):
@@ -283,7 +292,10 @@ def _ask_wide(work_id, ref, title, look, fetcher, where):
     want = _want_of(work_id, where[2])
     if want is None or fetcher.wide(want) is None:
         return False
-    return _picture(work_id, ref, title, look, True, None, where) is not None
+    got = _picture(work_id, ref, title, look, True, None, where)
+    if got is not None and got[3] is not None:
+        _keep(*got[3])
+    return got is not None
 
 
 def _stat(path):

@@ -211,6 +211,18 @@ def test_every_frame_of_an_opening_leaves_the_screen_as_a_whole_repaint_would(wa
     assert moved > 5, "the lines are moved, not painted again"
 
 
+def test_an_open_titles_large_cover_coming_in_paints_its_own_place_only(wall, monkeypatch):
+    """It lands in the middle of the opening: the whole wall painted for it was the opening's longest frame."""
+    _seed, _win, lst = wall()
+    lst.open_title(_row(lst).key)
+    assert wait_until(lambda: not lst._moving())
+    painted = []
+    monkeypatch.setattr(lst.viewport(), "update", lambda *w: painted.extend(w or ["all"]))
+    lst.large.on_ready([])
+    assert painted and painted[0].contains(lst.panel_rect(_row(lst).key))
+    assert not painted[0].contains(lst.place_rect(1).center())
+
+
 # --- the heading's hours ------------------------------------------------------------------------------------------------ #
 def test_the_heading_shows_the_banked_hours_at_once_then_what_was_read_and_reads_once(fin, monkeypatch):     # noqa: F811
     asked = []

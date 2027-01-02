@@ -335,3 +335,23 @@ def test_what_opens_after_a_language_follows_it_and_a_size_picked_then_still_rea
         assert label.font().families() == _families("zh")
     style.follow_language(app, "ja")
     assert title.font().families() == late.font().families() == _families("ja")
+
+
+def test_a_sentence_drawn_from_its_own_document_follows_another_language_and_is_laid_out_once_for_it(opened):
+    """Settings' example sentences keep a document with a font of its own: no widget's font reaches it, so after a
+    switch they were drawn, and measured, in the face of the language left (the page 37 px off at text size L)."""
+    from app.qt.settings_ch_sentences import _Line
+    win, _services = opened
+    line = _Line(parent=win)
+    line.set_line({"text": "やっと気がついた。", "word": [3, 6]})
+    line.show()
+    QApplication.processEvents()
+    built = []
+    build = line._build
+    line._build = lambda: (built.append(1), build())
+    for language in ("zh", "ja"):
+        built.clear()
+        style.follow_language(QApplication.instance(), language)
+        assert line.doc.defaultFont().families() == _families(language)
+        assert line.doc.toPlainText() == "やっと気がついた。"
+        assert len(built) == 1

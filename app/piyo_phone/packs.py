@@ -1,6 +1,6 @@
 """The packs a phone can fetch: `User Files/<lang>/practice/packs/*.piyo` (piyo-pack/0,
-the Piyo app's `docs/formats.md`), put there by hand until Surasura makes them. A pack is named by the id inside
-it, never by a path the phone sends, and only one this list holds is handed out. Reads only: nothing is written here.
+the Piyo app's `docs/formats.md`), made by `prepare` or put there by hand. A pack is named by the id inside it,
+never by a path the phone sends, and only one this list holds is handed out. Reads only: nothing is written here.
 
 `tests/test_piyo_phone_packs.py`.
 """
@@ -11,7 +11,7 @@ import os
 import re
 import zipfile
 import zlib
-from datetime import date
+from datetime import date, timedelta
 
 from app import practice_rounds
 
@@ -21,6 +21,7 @@ SUFFIX = ".piyo"
 LANGUAGES = ("ja", "zh")
 JSON_MOST = 2 * 1024 * 1024         # the phone's own caps (formats.md)
 PACK_MOST = 300 * 1024 * 1024
+KEPT_DAYS = 7                       # as the phone keeps one it has played (PackStore.prune)
 PACK_ID = re.compile(r"[A-Za-z0-9_-]{1,80}\Z")
 
 log = logging.getLogger(__name__)
@@ -39,6 +40,60 @@ def listing():
 def path_of(pack_id):
     """The file of the pack listed as `pack_id`, else None."""
     return next((path for line, path in _packs() if line["id"] == pack_id), None)
+
+
+def fetchable(today):
+    """`listing` without the packs dated over KEPT_DAYS before `today` (a date): a phone removes those once they are
+    played, and would fetch them again at every sync."""
+    oldest = (today - timedelta(days=KEPT_DAYS)).isoformat()
+    return [line for line in listing() if line.get("date", oldest) >= oldest]
+
+
+def dated(today):
+    """The packs of the days from `today` (a date) on, one a day (the newest), the soonest first -> [(day, line, path)]."""
+    found = {}
+    for line, path in _packs():
+        if line.get("date", "") >= today.isoformat():
+            found.setdefault(line["date"], (line["date"], line, path))
+    return [found[day] for day in sorted(found)]
+
+
+def words_of(path):
+    """The new words the pack at `path` was made for, each once. Every one is in its cloze and in its dictation rounds
+    (`rules.asked`); a word only one of the two has came from Claude Code."""
+    of = {kind: list(dict.fromkeys(item["word"].strip() for r in _rounds(path) if r.get("kind") == kind
+                                   for item in (r["items"] if isinstance(r.get("items"), list) else ())
+                                   if isinstance(item, dict) and isinstance(item.get("word"), str)))
+          for kind in ("cloze", "dictation")}
+    return [w for w in of["cloze"] if w in of["dictation"]] if all(of.values()) else of["cloze"] or of["dictation"]
+
+
+def reviews_from(day, but=()):
+    """The ids of the reviews in the packs dated `day` (YYYY-MM-DD) or later, but not on the dates `but`."""
+    found = set()
+    for line, path in _packs():
+        if line.get("date", "") >= day and line["date"] not in but:
+            for r in _rounds(path):
+                for item in r["items"] if isinstance(r.get("items"), list) else ():
+                    if isinstance(item, dict) and isinstance(item.get("review"), str):
+                        found.add(item["review"])
+    return found
+
+
+def round_of(pack_id, round_id):
+    """The round `round_id` as the pack `pack_id` has it, or None: no such pack here any more, or no such round."""
+    path = path_of(pack_id)
+    return next((r for r in _rounds(path) if r.get("round_id") == round_id), None) if path else None
+
+
+def _rounds(path):
+    """The rounds in the pack at `path`; none when it can't be read."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            rounds = json.loads(z.read("pack.json").decode("utf-8")).get("rounds")
+    except (OSError, ValueError, KeyError, AttributeError, zipfile.BadZipFile, zlib.error):
+        return []
+    return [r for r in rounds if isinstance(r, dict)] if isinstance(rounds, list) else []
 
 
 def _packs():

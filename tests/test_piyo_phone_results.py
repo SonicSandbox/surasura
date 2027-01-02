@@ -313,3 +313,38 @@ def test_a_round_of_a_sample_or_test_pack_is_received_and_never_kept(which):
     answer = _receive(dict(_played(None), **which))
     assert answer == {"received": ["phone-0b8e3b1e-0001"], "problems": []}
     assert not os.path.isdir(pr.folder("ja")) or _rounds() == []
+
+
+def test_a_round_first_kept_when_it_is_played_takes_its_id_and_words_from_its_pack():
+    from tests.test_piyo_phone_packs import _pack
+    round_id = "20261120-070001-00000001"
+    items = [{"type": "cloze", "word": w} for w in ("打ち切る", "樽", "打ち切る", 7, None)] + ["x"]
+    _pack("2026-11-20-day.piyo", rounds=[{"round_id": round_id, "kind": "cloze", "items": items}])
+    assert _receive(_played(round_id))["problems"] == []
+    data = pr.load("ja", round_id)
+    assert [w["word"] for w in data["words"]] == ["打ち切る", "樽", "7"]
+    assert data["round"] == {"words": 3, "role": "friend", "kind": "cloze", "source": "list"}
+    assert (data["started"], data["ended"]) == ("2026-11-20T08:10:02", "2026-11-20T08:14:40")
+    _receive(_played(round_id), _played(round_id, id="phone-0b8e3b1e-0002"))         # again, and played once more
+    assert _rounds() == [round_id + ".json"] and len(pr.load("ja", round_id)["results"]) == 3
+
+
+@pytest.mark.parametrize("rounds", [[], {}, None, [{"round_id": "20261120-070001-00000001", "kind": "cloze"}]])
+def test_a_pack_that_is_gone_or_says_nothing_never_loses_a_played_round(rounds):
+    from tests.test_piyo_phone_packs import _pack
+    _pack("2026-11-20-day.piyo", rounds=rounds)
+    assert _receive(_played("20261120-070001-00000001"))["received"] and len(_rounds()) == 1
+
+
+def test_a_round_whose_pack_was_made_again_keeps_the_words_its_results_name():
+    from tests.test_piyo_phone_packs import _pack
+    _pack("2026-11-20-day.piyo", rounds=[{"round_id": "20261120-090000-00000009", "kind": "cloze", "items": []}])
+    assert _receive(_played("20261120-070001-00000001"))["problems"] == []
+    data = pr.load("ja", _rounds()[0][:-5])
+    assert [w["word"] for w in data["words"]] == ["打ち切る", "樽"] and data["round"]["source"] == "list"
+
+
+def test_questions_are_never_taken_for_words_when_the_pack_is_gone():
+    play = _played("20261120-070001-00000001")
+    _receive(dict(play, kind="reading", results=[{"word": "Q1", "ok": True, "attempt": 1}]))
+    assert pr.load("ja", _rounds()[0][:-5])["words"] == []

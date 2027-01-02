@@ -14,6 +14,7 @@ learned today only when no other note of it was either (Piyo-T). The word of a n
 Qt-free and Tk-free; no settings key of its own (the decks and fields are the known sync's, `anki_sync_decks` /
 `anki_sync_fields`). Never writes Anki. `tests/test_anki_words.py`.
 """
+import re
 from dataclasses import dataclass
 
 from app import anki_connect, anki_sync
@@ -235,6 +236,62 @@ def waiting_today(url, decks, skip=()):
     return out
 
 
+def coming(language, settings, days):
+    """The new words of `days` days from Anki's today, in the order Anki will show them -> [[word, …], …], today first:
+    today is the cards first studied today, topped up to New cards a day with those still waiting; each later day is
+    the next New cards a day of the queue (not suspended or buried, by position), a word once; a note's second card
+    takes a place of its own only where the deck doesn't bury it. From Junban's deck when it is one of the decks the
+    known sync reads (the deck the learner's new words come in), else from all of those. Reads only. Raises NoDecks, or
+    AnkiError (closed, busy, a search this Anki refuses, or a deck whose options show new cards in another order)."""
+    from app import anki_deck_options
+    url, decks, fields = _scope(settings, language)
+    decks = anki_sync._clean_decks(decks)
+    own = anki_deck_options.deck_for(settings)
+    if own and any(own == d or own.startswith(d + "::") for d in decks):
+        decks = [own]
+    have = set(anki_connect.deck_names(url)) if decks else set()
+    decks = [d for d in decks if d in have and not any(d.startswith(o + "::") for o in decks if o != d)]
+    if not decks:
+        raise NoDecks("no Anki deck chosen")
+    blocks, taken = [[] for _ in range(days)], set()
+
+    def notes_of(ids):
+        cards = sorted(anki_connect.cards_info(url, ids), key=lambda c: (c.get("due", 0), c.get("ord", 0)))
+        return [card["note"] for card in cards if isinstance(card.get("note"), int)]
+
+    for deck in decks:
+        config = anki_connect.invoke("getDeckConfig", url, deck=deck)
+        new = config.get("new") if isinstance(config, dict) else None
+        per_day = new.get("perDay") if isinstance(new, dict) else None
+        if not isinstance(per_day, int) or isinstance(per_day, bool) or per_day <= 0:
+            continue
+        if config.get("newGatherPriority") in (2, 3, 4, 5) or config.get("newSortOrder") in (2, 3, 4):
+            raise AnkiError(f"{deck} doesn't show its new cards by position. In its options, set New card gather order "
+                            "to Ascending position and New card sort order to Order gathered.", kind="order")
+        once = (lambda notes: list(dict.fromkeys(notes))) if new.get("bury", True) else list
+        term = f'deck:"{anki_connect.escape_query(deck)}"'
+        base = f"{term} is:new -is:suspended -is:buried"
+        lists = []
+        for reply in anki_connect.multi([{"action": "findCards", "params": {"query": q}}
+                                         for q in (f"{term} introduced:1", base)], url):
+            if not (isinstance(reply, dict) and reply.get("error") is None and isinstance(reply.get("result"), list)):
+                raise anki_connect.refusal("findCards", (reply.get("error") if isinstance(reply, dict) else None)
+                                           or "no answer")
+            lists.append(anki_connect._int_ids(reply["result"]))
+        studied, ids = once(notes_of(lists[0]))[:per_day], lists[1]
+        if len(ids) > FEW_NEW:
+            ids = _first_by_position(url, base, per_day * days * 2)      # two cards of a note: twice as many
+        row = once(studied + notes_of(ids))
+        for n in range(days):
+            for note_id in row[n * per_day:(n + 1) * per_day]:
+                if note_id not in taken:
+                    taken.add(note_id)
+                    blocks[n].append(note_id)
+    every = [note_id for block in blocks for note_id in block]
+    word_of = {note_id: word for word, note_id in words(url, every, fields, language, len(every))} if every else {}
+    return [[word_of[n] for n in block if n in word_of] for block in blocks]
+
+
 def ranked(reading, source):
     """The note ids `source` (SOURCES) practises, in its order: struggling — Anki's leeches first, then the most
     lapses, then the hardest, then the newest note; today — the notes learned today, the newest first; known —
@@ -317,6 +374,29 @@ def practise(language, source, limit, settings):
             row["studied_today"] = note_id in studied
         out.append(row)
     return out
+
+
+def named(language, wanted, settings):
+    """[(word, note id)] for each of `wanted` that is a card in the chosen decks, studied or not (a new card too), in
+    the order given; a word with no card there is left out. One search for every word (in any field; the word field
+    then decides, as `words` reads it), then the found notes' words. Raises NoDecks or AnkiError."""
+    url, decks, fields = _scope(settings, language)
+    if not anki_sync._clean_decks(decks):
+        raise NoDecks("no Anki deck chosen")
+    wanted = [str(w) for w in wanted]
+    if not wanted:
+        return []
+    terms = " OR ".join(f'"{anki_connect.escape_query(w)}"' for w in wanted)
+    ids = anki_connect.find_notes(url or anki_connect.DEFAULT_URL, f"{_terms(decks)} ({terms})")
+    have = dict(words(url, ids, fields, language, len(ids))) if ids else {}
+    rest = [w for w in wanted if w not in have]
+    if rest:                            # a word field with furigana (食[た]べる, <ruby>) never holds the word as it is
+        between = r"(<rt>[^<]*</rt>|<[^>]*>|\[[^\]]*\]| )*"
+        terms = " OR ".join('"re:%s"' % between.join(re.escape(c) for c in w).replace('"', '\\"')
+                            for w in rest)
+        ids = anki_connect.find_notes(url or anki_connect.DEFAULT_URL, f"{_terms(decks)} ({terms})")
+        have = {**(dict(words(url, ids, fields, language, len(ids))) if ids else {}), **have}
+    return [(w, have[w]) for w in wanted if w in have]
 
 
 def word_states(language, settings, url=None):

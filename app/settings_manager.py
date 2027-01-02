@@ -537,28 +537,11 @@ class SettingsError(Exception):
     """settings.json exists but can't be read (`load_settings(strict=True)`)."""
 
 
-def readable(wait: float = 0.0) -> bool:
-    """Whether settings.json can be opened, asked again for `wait` seconds while it is refused (a virus scan holding the
-    file just written): False only where it is there and stays refused, when `load_settings` would answer the
-    defaults."""
-    until = time.monotonic() + wait
-    while True:
-        try:
-            with open(get_settings_path(), "rb"):
-                return True
-        except FileNotFoundError:
-            return True
-        except OSError:
-            if time.monotonic() >= until:
-                return False
-            time.sleep(0.05)
-
-
 def load_settings(strict: bool = False, waits=READ_WAITS) -> Dict[str, Any]:
     """Loads settings from disk and merges with defaults (plus any present optional modules).
     `strict`: a settings.json that exists but can't be read raises `SettingsError` instead of falling back to the
-    defaults (the command line's `settings-unreadable`: a fallback a later save would write back, P0.3 05 §1). `waits`: `path_utils.read_text`'s (a
-    save on a window's thread: none)."""
+    defaults (the command line's `settings-unreadable`: a fallback a later save would write back, P0.3 05 §1).
+    `waits`: `path_utils.read_text`'s (on a window's own thread: none)."""
     settings_path = get_settings_path()
     settings = copy.deepcopy(DEFAULT_SETTINGS)
     held_length = {}

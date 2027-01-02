@@ -13,19 +13,19 @@ import sys
 
 import pytest
 
-from app import settings_manager
+from app import analyzer, settings_manager
 from tests import cli_helpers as h
 
 LANGS = pytest.mark.parametrize("lang", ["ja", "zh"])
 MINE = {"weights": {"high": 77}, "context": {"min_chars": 3, "max_chars": 44}, "tiers": {"thresholds": [11, 22, 33, 44]}}
-# the child: its first `times` opens of settings.json are refused, as while `os.replace` is at work
+# the child: after `after` opens of settings.json, the next `times` are refused, as while `os.replace` is at work
 CHILD = """
 import builtins, json, os, sys
-times, opened, real = int(sys.argv[1]), [0], builtins.open
+(after, times), opened, real = json.loads(sys.argv[1]), [0], builtins.open
 def refusing(file, *a, **k):
     if os.path.basename(str(file)) == "settings.json":
         opened[0] += 1
-        if opened[0] <= times:
+        if after < opened[0] <= after + times:
             raise PermissionError(13, "Permission denied", file)
     return real(file, *a, **k)
 builtins.open = refusing
@@ -44,8 +44,8 @@ def _settings(lang):
     return h.write_settings(target_language=lang, level="native", logic=MINE)
 
 
-def _child(times, *args):
-    got = subprocess.run([sys.executable, "-X", "utf8", "-c", CHILD, str(times), *args], cwd=h.PROJECT_ROOT,
+def _child(times, *args, after=0):
+    got = subprocess.run([sys.executable, "-X", "utf8", "-c", CHILD, json.dumps([after, times]), *args], cwd=h.PROJECT_ROOT,
                          env=h.child_env(PYTHONIOENCODING="utf-8"), capture_output=True, text=True, encoding="utf-8",
                          timeout=200)
     seen = [json.loads(line[4:]) for line in got.stdout.splitlines() if line.startswith("LOOK")]
@@ -91,17 +91,41 @@ def test_held_longer_as_it_starts_a_run_reads_them_again_before_it_makes_the_lis
 
 
 @LANGS
-def test_settings_that_stay_refused_stop_the_run_and_the_list_stands(lang):
+@pytest.mark.parametrize("after", [1, 2, 3])
+def test_held_only_once_the_run_has_begun_the_list_is_still_the_learners(lang, after):
+    # the import read them; a new hold, longer than one read's tries, comes later in the run: the same settings as the
+    # run before, so nothing to do (the defaults would sign another list, and write it)
+    h.seed_library(lang)
+    _settings(lang)
+    assert _child(0, "--language", lang, "--progress-json")[0].returncode == 0
+    before = _list()
+    got, _seen = _child(12, "--language", lang, "--progress-json", after=after)
+    last = json.loads([x for x in got.stdout.splitlines() if not x.startswith("LOOK")][-1])
+    assert got.returncode == 0 and last["ran"] is False, (last, got.stderr[-800:])
+    assert before and _list() == before
+
+
+@LANGS
+@pytest.mark.parametrize("after", [0, 1])
+def test_settings_that_stay_refused_stop_the_run_and_the_list_stands(lang, after):
     h.seed_library(lang)
     _settings(lang)
     assert _child(0, "--language", lang, "--progress-json")[0].returncode == 0
     before = _list()
     os.utime(os.path.join(h.root(), "settings.json"), (1, 1))
     _settings(lang)
-    got, _seen = _child(10 ** 6, "--language", lang, "--progress-json")
+    got, _seen = _child(10 ** 6, "--language", lang, "--progress-json", after=after)
     last = json.loads([x for x in got.stdout.splitlines() if not x.startswith("LOOK")][-1])
     assert got.returncode == 1 and last["type"] == "error" and "your settings can't be read" in last["message"], last
     assert before and _list() == before, "never a list made with the default settings"
+
+
+def test_settings_that_stay_refused_draw_no_report_either():
+    h.seed_library("ja")
+    _settings("ja")
+    got, _seen = _child(10 ** 6, "--static-only", "--progress-json", after=1)
+    assert got.returncode == 1 and "your settings can't be read" in got.stdout
+    assert not os.path.exists(os.path.join(h.root(), "results", "reading_list_static.html"))
 
 
 def test_no_settings_file_is_the_defaults_at_once(monkeypatch):
@@ -109,8 +133,7 @@ def test_no_settings_file_is_the_defaults_at_once(monkeypatch):
     if os.path.exists(path):
         os.remove(path)
     monkeypatch.setattr(settings_manager.time, "sleep", lambda _s: pytest.fail("waited for a file that isn't there"))
-    assert settings_manager.readable(5)
-    assert settings_manager.load_settings()["target_language"] == settings_manager.DEFAULT_SETTINGS["target_language"]
+    assert analyzer._run_settings()["target_language"] == settings_manager.DEFAULT_SETTINGS["target_language"]
 
 
 @LANGS
@@ -119,3 +142,4 @@ def test_a_damaged_file_reads_as_the_defaults_as_ever(lang):
         f.write('{"target_language": "' + lang)
     got, seen = _child(0, "look")
     assert seen[2] == 10, got.stderr[-800:]
+    assert analyzer._run_settings()["logic"]["weights"]["high"] == 10, "a damaged file never stops a run"
